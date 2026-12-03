@@ -6,6 +6,7 @@
 
 dist
 dist.unsigned.xpi
+.test-dist
 
 typings/generated
 

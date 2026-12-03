@@ -1,0 +1,235 @@
+import { describe, it, afterEach } from 'node:test'
+import assert from 'node:assert/strict'
+import * as fs from 'node:fs'
+import * as path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { createRequire } from 'node:module'
+import { webextEnv } from '../helpers/webext-env.js'
+import { localSettings } from '../../src/background/settings.js'
+import { Task } from '../../src/background/task.js'
+import '../../src/background/multithreaded-task.js'
+import {
+	isContentTypeIncluded,
+	monitorDownloadListener,
+} from '../../src/background/monitor.js'
+
+const require = createRequire(import.meta.url)
+const CSON = require('cson')
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url))
+const REPO_ROOT = fs.existsSync(path.resolve(__dirname, '../../src/_locales/en/messages.cson'))
+	? path.resolve(__dirname, '../..')
+	: path.resolve(__dirname, '../../..')
+
+function makeDetails(overrides: Partial<Parameters<typeof monitorDownloadListener>[0]> = {}) {
+	return {
+		requestId: 'req-1',
+		method: 'GET',
+		url: 'https://example.com/files/archive.zip',
+		originUrl: 'https://example.com/index.html',
+		statusCode: 200,
+		tabId: -1,
+		type: 'main_frame' as const,
+		timeStamp: Date.now(),
+		responseHeaders: [
+			{ name: 'Content-Type', value: 'application/zip' },
+			{ name: 'Content-Length', value: String(2 * 1024 * 1024) },
+			{ name: 'Accept-Ranges', value: 'bytes' },
+		],
+		...overrides,
+	} as Parameters<typeof monitorDownloadListener>[0]
+}
+
+describe('src/background/monitor.ts', () => {
+	afterEach(async () => {
+		for (const task of [...(Task as any).list]) {
+			task.remove()
+		}
+		await webextEnv.setStorage({
+			monitorDownload: false,
+			monitorDownloadType: 'askForOptions',
+			monitorDownloadMinSize: 1024,
+			monitorLinksWithoutRange: false,
+			monitorPDFFiles: false,
+			monitorAudioFiles: false,
+			monitorVideoFiles: false,
+		})
+	})
+
+	describe('isContentTypeIncluded', () => {
+		it('includes standard binary application types and respects exclusions and toggles', async () => {
+			await localSettings.initialization
+			assert.equal(isContentTypeIncluded('application/zip'), true)
+			assert.equal(isContentTypeIncluded('application/octet-stream'), true)
+			assert.equal(isContentTypeIncluded('application/vnd.custom+zip'), true)
+
+			// Exclusions
+			assert.equal(isContentTypeIncluded('application/json'), false)
+			assert.equal(isContentTypeIncluded('application/xml'), false)
+			assert.equal(isContentTypeIncluded('application/atom+xml'), false)
+			assert.equal(isContentTypeIncluded('application/javascript'), false)
+			assert.equal(isContentTypeIncluded('application/x-xpinstall'), false)
+			assert.equal(isContentTypeIncluded('text/html'), false)
+
+			// Toggleable types
+			assert.equal(isContentTypeIncluded('application/pdf'), false)
+			assert.equal(isContentTypeIncluded('audio/mpeg'), false)
+			assert.equal(isContentTypeIncluded('video/mp4'), false)
+
+			await webextEnv.setStorage({
+				monitorPDFFiles: true,
+				monitorAudioFiles: true,
+				monitorVideoFiles: true,
+			})
+			assert.equal(isContentTypeIncluded('application/pdf'), true)
+			assert.equal(isContentTypeIncluded('audio/mpeg'), true)
+			assert.equal(isContentTypeIncluded('video/mp4'), true)
+		})
+	})
+
+	describe('monitorDownloadListener', () => {
+		it('ignores non-2xx responses, small files, missing ranges, and non-downloadable MIME types', async () => {
+			await localSettings.initialization
+			await Task.initialization
+			await webextEnv.setStorage({
+				monitorDownloadType: 'downloadDirectly',
+				monitorDownloadMinSize: 1024,
+				monitorLinksWithoutRange: false,
+			})
+
+			assert.deepEqual(monitorDownloadListener(makeDetails({ statusCode: 404 })), {})
+			assert.deepEqual(monitorDownloadListener(makeDetails({ statusCode: 304 })), {})
+			assert.deepEqual(monitorDownloadListener(makeDetails({ method: 'POST' })), {})
+
+			// Too small (< 1024 KiB)
+			assert.deepEqual(monitorDownloadListener(makeDetails({
+				responseHeaders: [
+					{ name: 'Content-Type', value: 'application/zip' },
+					{ name: 'Content-Length', value: '512000' },
+					{ name: 'Accept-Ranges', value: 'bytes' },
+				],
+			})), {})
+
+			// Missing Accept-Ranges: bytes when monitorLinksWithoutRange is false
+			assert.deepEqual(monitorDownloadListener(makeDetails({
+				responseHeaders: [
+					{ name: 'Content-Type', value: 'application/zip' },
+					{ name: 'Content-Length', value: String(2 * 1024 * 1024) },
+				],
+			})), {})
+
+			// text/html without Content-Disposition: attachment
+			assert.deepEqual(monitorDownloadListener(makeDetails({
+				responseHeaders: [
+					{ name: 'Content-Type', value: 'text/html; charset=utf-8' },
+					{ name: 'Content-Length', value: String(2 * 1024 * 1024) },
+					{ name: 'Accept-Ranges', value: 'bytes' },
+				],
+			})), {})
+		})
+
+		it('intercepts matching downloads, attachment dispositions, and 302 POST->GET redirects', async () => {
+			await localSettings.initialization
+			await Task.initialization
+			await webextEnv.setStorage({
+				monitorDownloadType: 'downloadDirectly',
+				monitorDownloadMinSize: 1024,
+				monitorLinksWithoutRange: true,
+			})
+
+			const createdPayloads: any[] = []
+			const origCreate = Task.create
+			Task.create = (async (data: any) => {
+				createdPayloads.push(data)
+				return { id: createdPayloads.length } as any
+			}) as typeof Task.create
+
+			try {
+				// Content-Disposition: attachment triggers interception even for text/plain without range
+				const resAttachment = monitorDownloadListener(makeDetails({
+					responseHeaders: [
+						{ name: 'Content-Type', value: 'text/plain' },
+						{ name: 'Content-Disposition', value: 'attachment; filename="notes.txt"' },
+					],
+				}))
+				assert.deepEqual(resAttachment, { cancel: true })
+
+				// 302 POST redirect is tracked so the subsequent 200 (reported as POST) is intercepted
+				assert.deepEqual(monitorDownloadListener(makeDetails({
+					requestId: 'post-redir-1',
+					method: 'POST',
+					statusCode: 302,
+				})), {})
+				const resRedirectedPost = monitorDownloadListener(makeDetails({
+					requestId: 'post-redir-1',
+					method: 'POST',
+					statusCode: 200,
+				}))
+				assert.deepEqual(resRedirectedPost, { cancel: true })
+
+				assert.equal(createdPayloads.length, 2)
+				assert.equal(createdPayloads[0].substituteFilename, 'notes.txt')
+				assert.equal(createdPayloads[1].url, 'https://example.com/files/archive.zip')
+			} finally {
+				Task.create = origCreate
+			}
+		})
+	})
+})
+
+describe('src/_locales/* parity', () => {
+	const localesDir = path.join(REPO_ROOT, 'src/_locales')
+	const en = CSON.parseCSONFile(path.join(localesDir, 'en/messages.cson')) as Record<string, { message: string }>
+	const enKeys = Object.keys(en)
+	const localeDirs = fs.readdirSync(localesDir, { withFileTypes: true })
+		.filter((d: any) => d.isDirectory())
+		.map((d: any) => d.name)
+
+	it('parses every locale CSON file with valid non-empty messages and matching $N placeholders', () => {
+		assert.ok(localeDirs.includes('en'))
+		assert.ok(enKeys.length > 0)
+
+		for (const locale of localeDirs) {
+			const data = CSON.parseCSONFile(path.join(localesDir, locale, 'messages.cson')) as Record<string, { message: string }>
+			for (const [key, entry] of Object.entries(data)) {
+				assert.equal(typeof entry?.message, 'string', `${locale}.${key} must have a string message`)
+				assert.ok(entry.message.length > 0, `${locale}.${key} must be non-empty`)
+			}
+
+			for (const key of enKeys) {
+				if (!(key in data)) continue
+				const enPlaceholders = (en[key].message.match(/\$[1-9]/g) || []).sort()
+				const locPlaceholders = (data[key].message.match(/\$[1-9]/g) || []).sort()
+				assert.deepEqual(
+					locPlaceholders,
+					enPlaceholders,
+					`Placeholder mismatch in ${locale}.${key}`
+				)
+			}
+		}
+	})
+
+	it('verifies full key parity for complete locales and documents partial-translation baseline', () => {
+		const zhCN = CSON.parseCSONFile(path.join(localesDir, 'zh_CN/messages.cson')) as Record<string, unknown>
+		assert.deepEqual(enKeys.filter(k => !(k in zhCN)), [])
+		assert.deepEqual(Object.keys(zhCN).filter(k => !(k in en)), [])
+
+		const ru = CSON.parseCSONFile(path.join(localesDir, 'ru/messages.cson')) as Record<string, unknown>
+		assert.deepEqual(enKeys.filter(k => !(k in ru)), [])
+		// ru retains legacy monitorPDFFiles key
+		assert.deepEqual(Object.keys(ru).filter(k => !(k in en)), ['monitorPDFFiles'])
+
+		// Partial translations documented at baseline so unexpected regressions still fail
+		const expectedMissingMax: Record<string, number> = {
+			pt_BR: 2,
+			it: 41,
+			fr: 118,
+			zh_TW: 133,
+		}
+		for (const [locale, maxMissing] of Object.entries(expectedMissingMax)) {
+			const data = CSON.parseCSONFile(path.join(localesDir, locale, 'messages.cson')) as Record<string, unknown>
+			const missingCount = enKeys.filter(k => !(k in data)).length
+			assert.ok(missingCount <= maxMissing, `${locale} missing key count regressed: ${missingCount} > ${maxMissing}`)
+		}
+	})
+})

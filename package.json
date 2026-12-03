@@ -1,10 +1,15 @@
 {
 	"private": true,
+	"scripts": {
+		"test:build": "node tests/prepare-test.cjs && tsc -p tsconfig.test.json && node tests/prepare-test.cjs --post",
+		"test": "npm run test:build && node --test \".test-dist/tests/**/*.test.js\""
+	},
 	"dependencies": {
 		"@types/firefox-webext-browser": "^67.0.2"
 	},
 	"devDependencies": {
 		"cson": "^7.20.0",
+		"fake-indexeddb": "^6.2.8",
 		"pug-cli": "^1.0.0-alpha6",
 		"stylus": "^0.59.0",
 		"typescript": "^4.7.4"
