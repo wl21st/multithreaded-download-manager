@@ -422,3 +422,16 @@ importantChangesForFirefox75:
 	message: 'Important changes for Firefox 75'
 dismiss:
 	message: 'Dismiss'
+# Final-save filename recovery
+e_filenameRejected:
+	message: "The filename was rejected. Completed data is retained. Edit the filename and press Start to retry saving."
+e_saveRetained:
+	message: "The file could not be saved. Completed data is retained. Press Start to retry saving, or edit the filename first."
+i_filenameRepair:
+	message: "Retrying save with a repaired filename."
+i_filenameFallback:
+	message: "Retrying save with a fallback filename. The original name is retained."
+saveRecovery:
+	message: "Completed data is retained. Edit the filename and press Start to save again without downloading."
+originalFilename:
+	message: "Original filename"

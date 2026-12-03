@@ -7,10 +7,11 @@ import { Task } from "./task.js";
 import { assert, ReportedError, isAbortError, abortError } from "../util/error.js";
 import { setImmediate } from "../util/set-immediate.js"
 import { Timer, CriticalSection } from "../util/promise.js";
-import { browserDownloadResult } from "./browser-download.js";
+import { browserDownloadResult, cancelBrowserDownloadResult } from "./browser-download.js";
 import { removeBrowserDownload } from "../common/common.js";
 import { M } from "../util/webext/i18n.js";
-import { resolveFilenameTemplate } from "./filename-template.js";
+import { resolveFilename, platformOS } from "./filename-template.js";
+import { fallbackFilename, sanitizeFilenamePath, isFilenameRejection, filenameDiagnostic, hasMeaningfulFilename } from "./filename.js";
 import { NETWORK_OPTIONS_KEYS } from "../common/settings.js";
 import { S } from "./settings.js";
 import { SiteHandlerInvoker } from "./site-handler.js";
@@ -47,6 +48,10 @@ export class MultithreadedTask extends Task<MultithreadedTaskData> {
 	private currentMaxThreads = 1
 	private currentWarnings = 0
 	private chunkStorage!: ChunkStorage
+
+	private finalization?: Promise<void>
+	private removed = false
+	private activeBrowserDownloadId?: number
 
 	private currentSize = 0
 	private startTime?: number
@@ -181,7 +186,7 @@ export class MultithreadedTask extends Task<MultithreadedTaskData> {
 		await this.chunkStorage.init(isLoaded)
 
 		if (isLoaded && this.data.totalSize !== undefined) {
-			if (DownloadState.areChunksFinished(this.data.state)) {
+			if (DownloadState.areChunksFinished(this.data.state) || this.data.finalizationReady) {
 				this.firstChunk = new Chunk(undefined,
 					new ChunkStorageWriter(undefined, 0, this.data.totalSize))
 				this.lastChunk = new Chunk(this.firstChunk,
@@ -220,7 +225,8 @@ export class MultithreadedTask extends Task<MultithreadedTaskData> {
 	}
 
 	async start() {
-		if (!DownloadState.canStart(this.data.state)) return
+		if (this.removed || !DownloadState.canStart(this.data.state)) return
+		if (this.data.finalizationReady) return this.saveFile()
 		if (MultithreadedTask.remainingSimultaneousTasks() <= 0) {
 			this.logger.i(M.i_queue)
 			if (this.data.state !== 'queued')
@@ -279,9 +285,9 @@ export class MultithreadedTask extends Task<MultithreadedTaskData> {
 			}
 			if (info.substituteFilename)
 				newData.substituteFilename = info.substituteFilename
+			if (info.filenameMetadata) newData.filenameMetadata = info.filenameMetadata
 			if (info.substituteFilename || info.finalURL !== this.data.url)
-				newData.filename = resolveFilenameTemplate(
-					{ ...this.data, ...newData })
+				Object.assign(newData, resolveFilename({ ...this.data, ...newData }))
 			this.update(newData)
 
 			this.setChunkConnection(this.firstChunk, conn)
@@ -299,7 +305,7 @@ export class MultithreadedTask extends Task<MultithreadedTaskData> {
 	}
 
 	private persistChunks() {
-		if (DownloadState.areChunksFinished(this.data.state)) return
+		if (DownloadState.areChunksFinished(this.data.state) || this.data.finalizationReady) return
 		if (!this.data.canResume) return
 		void this.chunkStorage.persist(this.data.totalSize, false)
 			.catch(error => this.fail(error))
@@ -496,51 +502,110 @@ export class MultithreadedTask extends Task<MultithreadedTaskData> {
 	}
 
 	async saveFile() {
+		if (this.finalization) return this.finalization
+		const operation = this.finalizeFile()
+		this.finalization = operation
+		try { await operation }
+		finally { if (this.finalization === operation) this.finalization = undefined }
+	}
+
+	private async finalizeFile() {
 		this.startTime = undefined
 		assert(!this.connections.size)
-		await this.flushBeforeRemove.sync(() => { })// all chunks have been flushed
-
-		if (this.data.state !== 'downloading') return
+		await this.flushBeforeRemove.sync(() => { })
+		if (this.removed || (this.data.state !== 'downloading' &&
+			!(this.data.finalizationReady && DownloadState.canStart(this.data.state)))) return
+		this.timer.stop()
 		this.logger.i(M.i_save)
-		this.update({ state: 'saving' })
+		this.update({ state: 'saving', error: null })
 		MultithreadedTask.startQueuedTasksTimer.startOnce()
-
-		// prepare to get file
-		await this.chunkStorage.persist(this.data.totalSize, true)
-
-		const saveAs = {
-			systemDefault: undefined, downloadFolder: false, alwaysAsk: true,
-		}[S.saveFileTo]
-
 		try {
-			await this.verifyChecksum()
-			const blobURL = URL.createObjectURL(await this.chunkStorage.getFile())
+			if (!this.data.finalizationReady) {
+				await this.chunkStorage.persist(this.currentSize, true)
+				await this.verifyChecksum()
+				if (this.removed) return
+				this.update({ finalizationReady: true, totalSize: this.currentSize })
+			} else await this.verifyChecksum()
+			if (this.removed) return
+			const file = await this.chunkStorage.getFile()
+			if (this.removed) return
+			const blobURL = URL.createObjectURL(file)
 			let downloadId: number
 			try {
-				try {
-					downloadId = (await browser.downloads.download(
-						{ url: blobURL, filename: this.data.filename, saveAs }))!
-				} catch (error: any) {
-					throw !error.message.match(/\bDownload canceled\b/) ? error :
-						new ReportedError(M.e_saveFileError, error.message)
-				}
-				await browserDownloadResult(downloadId)
+				const saveAs = {
+					systemDefault: undefined, downloadFolder: false, alwaysAsk: true,
+				}[S.saveFileTo]
+				downloadId = await this.exportFile(blobURL, saveAs)
 			} finally {
-				if (blobURL) URL.revokeObjectURL(blobURL)
+				this.activeBrowserDownloadId = undefined
+				URL.revokeObjectURL(blobURL)
 			}
+			if (this.removed) return
 			this.logger.i(M.i_completed, downloadId)
 			this.update({
-				fileAccessId: downloadId, state: 'completed',
-				completedDate: new Date(),
+				fileAccessId: downloadId, state: 'completed', completedDate: new Date(),
 				contentAvailable: !!S.keepCompletedTasksContent,
-				...(this.data.totalSize === undefined ?
-					{ totalSize: this.currentSize } : {})
+				finalizationReady: !!S.keepCompletedTasksContent,
 			})
 			if (!S.keepCompletedTasksContent) this.chunkStorage.reset()
 		} catch (error: any) {
-			if (!isAbortError(error)) this.fail(error)
-			this.persistChunks()
+			if (!this.removed && !isAbortError(error)) this.fail(error)
 		}
+	}
+
+	private async exportFile(blobURL: string, saveAs?: boolean) {
+		let candidate = this.data.filename || `download-${this.id}`
+		const original = this.data.originalFilename || candidate
+		let fallbackUsed = false
+		const meaningfulBase = candidate.split('/').pop()!.replace(/\.[^.]*$/, '')
+		if (!hasMeaningfulFilename(meaningfulBase)) {
+			candidate = fallbackFilename(candidate, this.id, platformOS, this.data.filenameMetadata?.fallbackName)
+			fallbackUsed = true
+			this.logger.w(M.i_filenameFallback)
+		}
+		const attempted = new Set<string>()
+		while (!attempted.has(candidate) && attempted.size < 3) {
+			attempted.add(candidate)
+			this.update({ filename: candidate })
+			try {
+				const id = (await browser.downloads.download({ url: blobURL,
+					filename: candidate, saveAs, conflictAction: 'uniquify' }))!
+				if (this.removed) { void browser.downloads.cancel(id); throw abortError() }
+				this.activeBrowserDownloadId = id
+				try { await browserDownloadResult(id) }
+				finally { this.activeBrowserDownloadId = undefined }
+				return id
+			} catch (error: any) {
+				if (this.removed || isAbortError(error)) throw error
+				if (!isFilenameRejection(error)) {
+					// Raw browser errors can contain URLs or credentials; do not log them.
+					throw new ReportedError(M.e_saveRetained)
+				}
+				const diagnostic = {
+					stage: 'final-export', backend: `firefox-downloads/${platformOS}`,
+					source: this.data.filenameMetadata?.source || 'template',
+					encoding: this.data.filenameMetadata?.encoding || 'unicode',
+					original: filenameDiagnostic(this.data.filenameMetadata?.name || original),
+					rejected: filenameDiagnostic(candidate), attempt: attempted.size,
+				}
+				const repaired = sanitizeFilenamePath(original, platformOS)
+				const useRepair = !fallbackUsed && !attempted.has(repaired)
+				if (fallbackUsed || attempted.size >= 3)
+					throw new ReportedError(M.e_filenameRejected, JSON.stringify(diagnostic))
+				let next = repaired
+				if (!useRepair) {
+					next = fallbackFilename(candidate, this.id, platformOS, this.data.filenameMetadata?.fallbackName)
+					if (attempted.has(next)) next = fallbackFilename(candidate, this.id, platformOS)
+					fallbackUsed = true
+				}
+				if (attempted.has(next))
+					throw new ReportedError(M.e_filenameRejected, JSON.stringify(diagnostic))
+				this.logger.w(useRepair ? M.i_filenameRepair : M.i_filenameFallback,
+					{ ...diagnostic, repair: filenameDiagnostic(next) })
+				candidate = next
+			}
+		}
+		throw new ReportedError(M.e_filenameRejected)
 	}
 
 	async getChecksum(length: number) {
@@ -576,7 +641,7 @@ export class MultithreadedTask extends Task<MultithreadedTaskData> {
 		this.cachedConnectionTimes.clear()
 
 		if (this.firstChunk && this.data.state !== 'completed' &&
-			(!this.lastChunk || !this.data.canResume)) {
+			!this.data.finalizationReady && (!this.lastChunk || !this.data.canResume)) {
 			this.currentSize -= this.firstChunk.currentSize
 			this.firstChunk = undefined
 			this.lastChunk = undefined
@@ -612,7 +677,8 @@ export class MultithreadedTask extends Task<MultithreadedTaskData> {
 	reset() {
 		if (this.data.state === 'saving') return
 		this.logger.i(M.i_reset)
-		this.update({ state: "paused", fileAccessId: null, totalSize: undefined })
+		this.update({ state: "paused", fileAccessId: null, totalSize: undefined,
+			finalizationReady: false, contentAvailable: false, error: null })
 		this.lastChunk = undefined
 		MultithreadedTask.startQueuedTasksTimer.startOnce()
 		this.currentSize = this.firstChunk ? this.firstChunk.currentSize : 0
@@ -620,6 +686,11 @@ export class MultithreadedTask extends Task<MultithreadedTaskData> {
 	}
 
 	remove() {
+		this.removed = true
+		if (this.activeBrowserDownloadId !== undefined) {
+			cancelBrowserDownloadResult(this.activeBrowserDownloadId)
+			void browser.downloads.cancel(this.activeBrowserDownloadId)
+		}
 		if (this.data.state === 'downloading')
 			this.update({ state: "paused" })
 		this.removeAllConnections()

@@ -1,7 +1,8 @@
+import { FilenameMetadata } from "../common/task-data.js";
 import { CriticalSection } from "../util/promise.js";
 import { concatTypedArray } from "../util/util.js";
 import { abortError, ReportedError } from "../util/error.js";
-import { parseContentDisposition } from "./content-disposition.js";
+import { parseContentDispositionFilename } from "./content-disposition.js";
 import { M } from "../util/webext/i18n.js";
 import { cryptoRandomString } from "../common/common.js";
 
@@ -27,6 +28,7 @@ export type ConnectionInfo = {
 	totalSize?: number
 	acceptRanges: boolean
 	substituteFilename?: string
+	filenameMetadata?: FilenameMetadata
 }
 
 export abstract class Connection {
@@ -101,8 +103,10 @@ export abstract class Connection {
 			if (expectedSize !== undefined && (info.totalSize !== expectedSize)) {
 				throw Connection.toFatal(new ReportedError(M.e_sizeError, info.totalSize))
 			}
-			if (requestSubstituteFilename)
-				info.substituteFilename = parseContentDisposition(contentDisposition)
+			if (requestSubstituteFilename) {
+				info.filenameMetadata = parseContentDispositionFilename(contentDisposition)
+				info.substituteFilename = info.filenameMetadata?.name
+			}
 			this.lastTransferTime = performance.now()
 			this.onResponse(response)
 			return info

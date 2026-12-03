@@ -241,6 +241,9 @@ describe('Task & MultithreadedTask lifecycle integration', () => {
 			checksum: '0'.repeat(64),
 		} as MultithreadedTaskData)
 		await waitUntil(() => badSumTask.data.state === 'failed')
+		assert.notEqual(badSumTask.data.finalizationReady, true)
+		badSumTask.editData({ checksum: '' })
+		assert.equal(badSumTask.data.checksum, '')
 		badSumTask.remove()
 
 		// browser.downloads.onChanged error

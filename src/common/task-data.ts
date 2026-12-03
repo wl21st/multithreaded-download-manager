@@ -38,11 +38,21 @@ export interface TaskProgress {
 	reset?: boolean
 }
 
+export interface FilenameMetadata {
+	name: string
+	source: 'filename' | 'filename*' | 'url' | 'template' | 'text'
+	encoding: string
+	decoded: boolean
+	fallbackName?: string
+}
+
 export interface TaskData {
 	type: string
 	url: string
 	filename?: string
+	originalFilename?: string
 	substituteFilename?: string
+	filenameMetadata?: FilenameMetadata
 	filenameTemplate: string
 	referrer?: string
 	state: DownloadState
@@ -56,6 +66,7 @@ export interface TaskData {
 	text?: string
 	checksum?: string
 	contentAvailable?: boolean
+	finalizationReady?: boolean
 }
 
 export const TaskData = {

@@ -2,6 +2,7 @@ import { describe, it, afterEach } from 'node:test'
 import assert from 'node:assert/strict'
 import { webextEnv } from '../helpers/webext-env.js'
 import { localSettings } from '../../src/background/settings.js'
+import { sanitizeFilenamePath } from "../../src/background/filename.js"
 import { TaskData } from '../../src/common/task-data.js'
 import {
 	resolveFilenameTemplate,
@@ -133,4 +134,80 @@ describe('src/background/filename-template.ts', () => {
 			'a-b?c*d<e>f|g/CON.txt'
 		)
 	})
+})
+
+describe('Unicode export filename validation', () => {
+	it('preserves valid multilingual scripts, normalization forms and ideographic spaces', async () => {
+		const resolve = await loadResolverForOS('win')
+		for (const name of ['中文_日本語_한글.zip', '𠀀𠀁_한_é　　全角！.zip', 'é.zip', 'é.zip', '😸.zip', '𰀀.zip']) {
+			assert.equal(resolve({ ...TaskData.default(), url: 'https://example.com/a', filenameTemplate: name }), name)
+		}
+	})
+	it('keeps trusted subfolders while containing server names and percent-decoded segments', async () => {
+		const resolve = await loadResolverForOS('win')
+		const base = { ...TaskData.default(), url: 'https://example.com/a%252Fb%2Fc.zip', filenameTemplate: 'trusted/*name*' }
+		assert.equal(resolve(base), 'trusted/a_2Fb_c.zip')
+		assert.equal(resolve({ ...base, substituteFilename: '../中文\\file%2F.zip' }), 'trusted/___中文_file_2F.zip')
+		assert.equal(resolve({ ...base, filenameTemplate: 'trusted/*text*', text: '../中文/file.zip' }), 'trusted/___中文_file.zip')
+	})
+	it('repairs hidden formats, percent signs, whitespace and device names minimally', async () => {
+		const resolve = await loadResolverForOS('win')
+		for (const [input, output] of [
+			['中文\u200B\u202E.zip', '中文__.zip'], ['中文\u00A0file.z ip', '中文 file.zip'],
+			['CON.txt', 'CON_.txt'], ['COM¹.txt', 'COM¹_.txt'], ['中文\0x.zip', '中文_x.zip'],
+			['a .txt', 'a_.txt'], ['a%2F.zip', 'a_2F.zip'], ['中文.desktop', '中文.desktop.download'],
+		]) assert.equal(resolve({ ...TaskData.default(), url: 'https://example.com/a', filenameTemplate: input }), output)
+	})
+	it('bounds multibyte names without breaking graphemes or extensions and discriminates collisions', async () => {
+		const resolve = await loadResolverForOS('win')
+		const data = (name: string) => ({ ...TaskData.default(), url: 'https://example.com/a', filenameTemplate: name })
+		for (const cluster of ['𠀀', 'é', '한']) {
+			const result = resolve(data(cluster.repeat(150) + '.zip'))
+			assert.ok(new TextEncoder().encode(result).length <= 230)
+			assert.ok(result.endsWith('.zip'))
+			const prefix = result.replace(/-[a-f0-9]{8}\.zip$/, '')
+			assert.equal(prefix, cluster.repeat(prefix.length / cluster.length))
+			assert.equal(result, resolve(data(cluster.repeat(150) + '.zip')))
+		}
+		assert.notEqual(resolve(data('中'.repeat(150) + 'a.zip')), resolve(data('中'.repeat(150) + 'b.zip')))
+		const path = resolve(data(('中文'.repeat(40) + '/').repeat(3) + 'file.zip'))
+		assert.ok(path.length <= 240)
+		assert.equal(path.split('/').length, 4)
+	})
+})
+
+it('keeps grapheme boundaries on older Firefox without Intl.Segmenter', () => {
+	const descriptor = Object.getOwnPropertyDescriptor(Intl, 'Segmenter')
+	Object.defineProperty(Intl, 'Segmenter', { value: undefined, configurable: true })
+	try {
+		for (const cluster of ['é', '한', '🇨🇳', '👍🏽']) {
+			const result = sanitizeFilenamePath(cluster.repeat(150) + '.zip', 'linux')
+			const prefix = result.replace(/-[a-f0-9]{8}\.zip$/, '')
+			assert.ok(prefix.length > 0)
+			assert.equal(prefix, cluster.repeat(prefix.length / cluster.length))
+		}
+	} finally {
+		if (descriptor) Object.defineProperty(Intl, 'Segmenter', descriptor)
+	}
+})
+
+it('loads category fallbacks when Unicode property regexes are unsupported', async () => {
+	const NativeRegExp = RegExp
+	;(globalThis as any).RegExp = function(pattern: string, flags: string) {
+		if (String(pattern).includes('\\p{')) throw new SyntaxError('unsupported Unicode property escape')
+		return new NativeRegExp(pattern, flags)
+	}
+	try {
+		const categoryModule = '../../src/common/filename-unicode.js'
+		const categories = await import(`${categoryModule}?legacy`) as typeof import('../../src/common/filename-unicode.js')
+		assert.ok(categories.unicodeMark.test('́'))
+		assert.ok(categories.unicodeFormat.test('\u202E'))
+		assert.ok(categories.unicodeSpace.test('　'))
+	} finally { (globalThis as any).RegExp = NativeRegExp }
+})
+
+it('rejects paths whose extension budgets leave no shortening room', () => {
+	const component = '𠀀'.repeat(60) + '.' + '𠀀'.repeat(16)
+	assert.throws(() => sanitizeFilenamePath(Array(10).fill(component).join('/'), 'win'),
+		/Filename path exceeds export limits/)
 })

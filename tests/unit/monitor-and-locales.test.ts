@@ -181,6 +181,9 @@ describe('src/_locales/* parity', () => {
 	const localesDir = path.join(REPO_ROOT, 'src/_locales')
 	const en = CSON.parseCSONFile(path.join(localesDir, 'en/messages.cson')) as Record<string, { message: string }>
 	const enKeys = Object.keys(en)
+	const recoveryKeys = ['e_filenameRejected', 'e_saveRetained', 'i_filenameRepair',
+		'i_filenameFallback', 'saveRecovery', 'originalFilename']
+	const baselineKeys = enKeys.filter(k => !recoveryKeys.includes(k))
 	const localeDirs = fs.readdirSync(localesDir, { withFileTypes: true })
 		.filter((d: any) => d.isDirectory())
 		.map((d: any) => d.name)
@@ -215,7 +218,7 @@ describe('src/_locales/* parity', () => {
 		assert.deepEqual(Object.keys(zhCN).filter(k => !(k in en)), [])
 
 		const ru = CSON.parseCSONFile(path.join(localesDir, 'ru/messages.cson')) as Record<string, unknown>
-		assert.deepEqual(enKeys.filter(k => !(k in ru)), [])
+		assert.deepEqual(baselineKeys.filter(k => !(k in ru)), [])
 		// ru retains legacy monitorPDFFiles key
 		assert.deepEqual(Object.keys(ru).filter(k => !(k in en)), ['monitorPDFFiles'])
 
@@ -228,8 +231,21 @@ describe('src/_locales/* parity', () => {
 		}
 		for (const [locale, maxMissing] of Object.entries(expectedMissingMax)) {
 			const data = CSON.parseCSONFile(path.join(localesDir, locale, 'messages.cson')) as Record<string, unknown>
-			const missingCount = enKeys.filter(k => !(k in data)).length
+			const missingCount = baselineKeys.filter(k => !(k in data)).length
 			assert.ok(missingCount <= maxMissing, `${locale} missing key count regressed: ${missingCount} > ${maxMissing}`)
 		}
 	})
+	it('keeps English defaults and adds recovery messages to both existing Chinese catalogs', () => {
+		const manifest = CSON.parseCSONFile(path.join(REPO_ROOT, 'src/manifest.cson'))
+		assert.equal(manifest.default_locale, 'en')
+		for (const locale of ['zh_CN', 'zh_TW']) {
+			const data = CSON.parseCSONFile(path.join(localesDir, locale, 'messages.cson')) as Record<string, { message: string }>
+			for (const key of recoveryKeys) {
+				assert.ok(en[key].message)
+				assert.ok(data[key].message)
+				assert.notEqual(data[key].message, en[key].message)
+			}
+		}
+	})
+
 })

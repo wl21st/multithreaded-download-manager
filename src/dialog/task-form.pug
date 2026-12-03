@@ -1,4 +1,5 @@
 form.task-form(is='task-form')
+	p.save-recovery.warning-text(hidden data-i18n="saveRecovery")
 	.input-grid
 		label.input-label
 			span(data-i18n='editURL')
@@ -12,6 +13,9 @@ form.task-form(is='task-form')
 			a.filename-template-help(href=`${repoRoot}wiki/Filename-template`
 					target='_blank' rel="noopener noreferrer" data-i18n-title='help')
 				svg.icon: use(href='../icons/photon-icons.svg#help')
+		label.input-label.original-filename-label(hidden)
+			span(data-i18n='originalFilename')
+			span.original-filename
 		label.input-label.file-size-label(hidden)
 			span(data-i18n='editFileSize')
 			span.file-size-span

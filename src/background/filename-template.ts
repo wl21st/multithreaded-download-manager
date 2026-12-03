@@ -1,16 +1,14 @@
-import { TaskData } from "../common/task-data.js";
+import { TaskData, FilenameMetadata } from "../common/task-data.js";
 import { ExtendableError } from "../util/error.js";
 import { S } from "./settings.js";
 import { DEFAULT_FILENAME_TEMPLATE } from "../common/settings.js";
 import { parseURLEncodedFilename } from "./content-disposition.js";
 
+import { sanitizeFilenamePath } from "./filename.js";
+
 class FilenameTemplateError extends ExtendableError { }
 
-function decodePathname(pathname: string) {
-	return pathname.split(/([\\/])/).map(parseURLEncodedFilename).join('')
-}
-
-let platformOS: browser.runtime.PlatformOs = 'win'
+export let platformOS: browser.runtime.PlatformOs = 'win'
 export const filenameRequirementsInitialized =
 	browser.runtime.getPlatformInfo().then(({ os }) => { platformOS = os })
 
@@ -24,7 +22,7 @@ class FilenameTemplateResolver {
 		try {
 			const obj = new URL(url)
 			this.str = (obj.host.replace(/:/g, '_') +
-				decodeURIComponent(obj.pathname).replace(/[\\\/]*$/, '')) // TODO %2F
+				obj.pathname.split('/').map(v => parseURLEncodedFilename(v).replace(/[\\/]/g, '_')).join('/').replace(/\/*$/, ''))
 		} catch { throw new FilenameTemplateError('_URL_') }
 	}
 
@@ -33,7 +31,7 @@ class FilenameTemplateResolver {
 		let ft = this.data.filenameTemplate || ''
 		if (!ft || ft.endsWith('/') || ft.endsWith('\\'))
 			ft += S.filenameTemplate || DEFAULT_FILENAME_TEMPLATE
-		let name = ft.replace(/\*([\w.]*)\*/g, (_, e: string) => {
+		const name = ft.replace(/\*([\w.]*)\*/g, (_, e: string) => {
 			try {
 				if (!e) return '*'
 				this.putURL(this.data.url)
@@ -45,46 +43,20 @@ class FilenameTemplateResolver {
 					void (this as any)[key]()
 					this.firstExpr = false
 				}
-				return decodePathname(this.str)
+				return this.str
 			} catch (e) {
 				if (e instanceof FilenameTemplateError) return e.message
 				return '_ERROR_'
 			}
 		})
-		name = this.fixOSFilename(name)
-		return name || '_DOWNLOAD_'
-	}
-
-	private fixOSFilename(name: string) {
-		name = name.replace(/[\x00-\x1F\x7F-\x9F]/g, ' ')
-		if (platformOS === 'win')
-			name = name.replace(/[:*"?<>|]/g, c => `-_'_()_`[':*"?<>|'.indexOf(c)])
-		else if (platformOS === 'android')
-			name = name.replace(/[:*"?<>|;,+=\[\]]/g,
-				c => `-_'_()_  --()`[':*"?<>|;,+=[]'.indexOf(c)])
-		else
-			name = name.replace(/:/g, '-')
-		name = name.replace(/\s{2,}/g, " ")
-		const result: string[] = []
-		for (const component of name.split(/[\\/]/)) {
-			let s = component.trim()
-			if (s === '' || s === '.') continue
-			if (s === '..') {
-				result.pop()
-				continue
-			}
-			if (platformOS === 'win') s = s.replace(
-				/^\s*(?:CON|PRN|AUX|NUL|COM\d|LPT\d|CONIN\$|CONOUT\$)(?=\s*(?:\.|$))/i,
-				'$&_')
-			s = s.replace(/^\./, '_').replace(/\.$/, '_') // enforced by Firefox
-			result.push(s)
-		}
-		return result.length ? result.join('/') : 'Download'
+		return name
 	}
 
 	protected expr_name() {
-		if (this.firstExpr && this.data.substituteFilename)
-			this.str = this.data.substituteFilename
+		if (this.firstExpr && this.data.substituteFilename) {
+			this.str = this.data.substituteFilename.replace(/[\\/]/g, '_')
+			return
+		}
 		this.str = this.str.replace(/[\\\/]*$/, '').replace(/.*[\\\/]/, '')
 	}
 
@@ -116,9 +88,19 @@ class FilenameTemplateResolver {
 		while (this.str.length < 2) this.str = '0' + this.str
 	}
 
-	protected expr_text() { this.str = this.data.text || '' }
+	protected expr_text() { this.str = (this.data.text || '').replace(/[\\/]/g, '_') }
 }
 
 export function resolveFilenameTemplate(data: TaskData) {
-	return new FilenameTemplateResolver().resolve(data)
+	return resolveFilename(data).filename
+}
+export function resolveFilename(data: TaskData) {
+	const originalFilename = new FilenameTemplateResolver().resolve(data)
+	const template = data.filenameTemplate || S.filenameTemplate || DEFAULT_FILENAME_TEMPLATE
+	const filenameMetadata: FilenameMetadata = /\*text(?:\.|\*)/i.test(template)
+		? { name: data.text || '', source: 'text', encoding: 'unicode', decoded: true }
+		: !/\*[\w.]+\*/.test(template)
+			? { name: originalFilename, source: 'template', encoding: 'unicode', decoded: true }
+			: data.filenameMetadata || { name: originalFilename, source: 'url', encoding: 'utf-8', decoded: true }
+	return { originalFilename, filename: sanitizeFilenamePath(originalFilename, platformOS), filenameMetadata }
 }

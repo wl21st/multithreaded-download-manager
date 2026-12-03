@@ -422,3 +422,16 @@ importantChangesForFirefox75:
 	message: '针对火狐 75 的重要变化'
 dismiss:
 	message: '关闭'
+# Final-save filename recovery
+e_filenameRejected:
+	message: "文件名被拒绝。已保留下载完成的数据。请编辑文件名，然后点击“开始”以重新保存。"
+e_saveRetained:
+	message: "无法保存文件。已保留下载完成的数据。请点击“开始”重试，或先编辑文件名。"
+i_filenameRepair:
+	message: "正在使用修正后的文件名重新保存。"
+i_filenameFallback:
+	message: "正在使用备用文件名重新保存。已保留原始文件名。"
+saveRecovery:
+	message: "已保留下载完成的数据。请编辑文件名，然后点击“开始”重新保存，无需再次下载。"
+originalFilename:
+	message: "原始文件名"

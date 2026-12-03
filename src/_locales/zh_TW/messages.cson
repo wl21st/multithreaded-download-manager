@@ -154,3 +154,17 @@ legacyFilenameDetectNonStandardURLEncoded:
 	message: '檢測非標準的百分號編碼'
 license3rdParty:
 	message: '第三方版權聲明'
+
+# Final-save filename recovery
+e_filenameRejected:
+	message: "檔名遭到拒絕。已保留下載完成的資料。請編輯檔名，然後按下「開始」以重新儲存。"
+e_saveRetained:
+	message: "無法儲存檔案。已保留下載完成的資料。請按下「開始」重試，或先編輯檔名。"
+i_filenameRepair:
+	message: "正在使用修正後的檔名重新儲存。"
+i_filenameFallback:
+	message: "正在使用備用檔名重新儲存。已保留原始檔名。"
+saveRecovery:
+	message: "已保留下載完成的資料。請編輯檔名，然後按下「開始」重新儲存，無需再次下載。"
+originalFilename:
+	message: "原始檔名"

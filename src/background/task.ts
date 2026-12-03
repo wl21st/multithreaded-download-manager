@@ -2,7 +2,7 @@ import {
 	DownloadState, TaskData, TaskProgress, MultithreadedTaskData
 } from "../common/task-data.js";
 import { remoteProxy } from "../util/webext/remote.js";
-import { resolveFilenameTemplate, filenameRequirementsInitialized } from "./filename-template.js";
+import { resolveFilename, filenameRequirementsInitialized } from "./filename-template.js";
 import { AssertionError } from "../util/error.js";
 import { SimpleStorage } from "../util/storage.js";
 import { Logger } from "./logger.js";
@@ -71,7 +71,7 @@ export abstract class Task<Data extends TaskData = TaskData> {
 		if (!isValidProtocolURL(data.referrer)) dataRW.referrer = undefined
 		if (!dataRW.filenameTemplate && dataRW.filename)  // loaded from v1
 			dataRW.filenameTemplate = dataRW.filename
-		dataRW.filename = resolveFilenameTemplate(data)
+		Object.assign(dataRW, resolveFilename(data))
 
 		if (!data.type) {  // loaded from v1
 			dataRW.type = 'MultithreadedTask'
@@ -116,9 +116,12 @@ export abstract class Task<Data extends TaskData = TaskData> {
 
 	editData(data: Partial<Data>) {
 		if (!TaskData.isEditable(this.data)) return
+		// Retained payload metadata is immutable until explicit Reset.
+		if (this.data.finalizationReady)
+			data = { filenameTemplate: data.filenameTemplate ?? this.data.filenameTemplate } as Partial<Data>
 		const isDownloading = this.data.state === 'downloading'
 		if (isDownloading) this.pause()
-		data.filename = resolveFilenameTemplate({ ...this.data, ...data })
+		Object.assign(data, resolveFilename({ ...this.data, ...data }))
 		this.update(data)
 		if (isDownloading) this.start()
 	}

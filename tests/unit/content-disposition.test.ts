@@ -4,6 +4,7 @@ import { webextEnv } from '../helpers/webext-env.js'
 import { localSettings } from '../../src/background/settings.js'
 import {
 	parseContentDisposition,
+	parseContentDispositionFilename,
 	parseURLEncodedFilename,
 } from '../../src/background/content-disposition.js'
 
@@ -50,13 +51,11 @@ describe('src/background/content-disposition.ts', () => {
 			)
 		})
 
-		it('characterizes parameter-order limitation when unknown parameter precedes filename*', async () => {
+		it('finds extended filenames after unknown parameters', async () => {
 			await localSettings.initialization
-			// Known limitation tracked by preserve-unicode-filenames-and-recover-save-errors:
-			// parsing stops if a non-filename parameter (e.g. size=10) sits between filename and filename*.
 			assert.equal(
 				parseContentDisposition(`attachment; filename="fallback.txt"; size=10; filename*=UTF-8''real.txt`),
-				'fallback.txt'
+				'real.txt'
 			)
 		})
 
@@ -72,13 +71,11 @@ describe('src/background/content-disposition.ts', () => {
 			)
 		})
 
-		it('characterizes pre-existing RFC 2047 Quoted-Printable (Q) bug', async () => {
+		it('decodes RFC 2047 Quoted-Printable words', async () => {
 			await localSettings.initialization
-			// Known pre-existing bug in src/background/content-disposition.ts:52:
-			// `parts[2].match(...)` reads the encoding marker ('Q') instead of `parts[3]`.
 			assert.equal(
 				parseContentDisposition('attachment; filename="=?UTF-8?Q?hello_world?="'),
-				'Q'
+				'hello world'
 			)
 		})
 
@@ -122,5 +119,32 @@ describe('src/background/content-disposition.ts', () => {
 			})
 			assert.equal(parseURLEncodedFilename('caf%E9.txt'), 'café.txt')
 		})
+	})
+})
+
+ describe('filename decoding fidelity', () => {
+	it('preserves decoded Unicode and quoted escapes', () => {
+		for (const name of ['中文_日本語_한글.zip', '𠀀_한_é　　全角！.zip'])
+			assert.equal(parseContentDisposition(`attachment; size=10; filename="${name}"`), name)
+		assert.equal(parseContentDisposition('attachment; foo=1; filename="a; b\\"c.txt"'), 'a; b"c.txt')
+	})
+	it('retains a usable plain name when extended values are malformed', () => {
+		for (const extended of ["UTF-8''%ZZ", "UTF-8''%FF", "unknown''abc", "UTF-8''", "UTF-8''%E4%B8"])
+			assert.equal(parseContentDisposition(`attachment; filename*= ${extended}; filename="backup.zip"`), 'backup.zip')
+	})
+	it('records provenance and decodes each source just once', () => {
+		const parsed = parseContentDispositionFilename("attachment; filename=backup.zip; filename*=UTF-8''%252F%25E4%25B8%25AD.zip")!
+		assert.equal(parsed.name, '%2F%E4%B8%AD.zip')
+		assert.equal(parsed.source, 'filename*')
+		assert.equal(parsed.encoding, 'utf-8')
+		assert.equal(parsed.fallbackName, 'backup.zip')
+		assert.equal(parseContentDisposition('attachment; filename="=?UTF-8?Q?=E4=B8=AD=E6=96=87.txt?="'), '中文.txt')
+	})
+	it('strictly handles supported declared East Asian encodings', () => {
+		for (const [encoding, bytes, expected] of [
+			['GB18030', '%D6%D0%CE%C4', '中文'], ['GBK', '%D6%D0%CE%C4', '中文'],
+			['Big5', '%A4%A4%A4%E5', '中文'], ['Shift_JIS', '%93%FA%96%7B', '日本'],
+			['EUC-KR', '%C7%D1%B1%DB', '한글'],
+		]) assert.equal(parseContentDisposition(`attachment; filename*=${encoding}''${bytes}.zip`), `${expected}.zip`)
 	})
 })

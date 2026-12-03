@@ -1,3 +1,4 @@
+import { escapeFilenameControls } from "../background/filename.js";
 import { applyI18n, applyI18nAttr } from "../util/webext/i18n.js";
 import "./task-form.js";
 import { TaskFormElement } from "./task-form.js";
@@ -29,8 +30,18 @@ if (taskId !== undefined) {
 		if (!data) { closeWindow(); return }
 		taskForm.loadFromTaskData(data)
 		if (data.totalSize !== undefined) showFileSize(data.totalSize)
-		if (data.canResume === false) taskForm.classList.add('no-range')
+		if (data.canResume === false && !data.finalizationReady) taskForm.classList.add('no-range')
 
+		const original = data.filenameMetadata?.name || data.originalFilename
+		if (original && original !== data.filename) {
+			taskForm.querySelector('.original-filename-label')!.removeAttribute('hidden')
+			taskForm.querySelector('.original-filename')!.textContent = escapeFilenameControls(original)
+		}
+		if (data.finalizationReady && data.state === 'failed') {
+			taskForm.querySelector('.save-recovery')!.removeAttribute('hidden')
+			for (const input of taskForm.querySelectorAll('[data-key]') as NodeListOf<HTMLInputElement>)
+				if (input.dataset.key !== 'filenameTemplate') input.readOnly = true
+		}
 		if (TaskData.isEditable(data)) {
 			taskForm.submitData = (_dataList, formObj) => {
 				void backgroundRemote.editTaskData(taskId, formObj)

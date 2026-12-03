@@ -1,5 +1,5 @@
 import { Deferred } from "../util/promise.js";
-import { ReportedError } from "../util/error.js";
+import { ReportedError, abortError } from "../util/error.js";
 import { M } from "../util/webext/i18n.js";
 
 const browserDownloadMap = new Map<number, Deferred<void>>()
@@ -37,4 +37,8 @@ export function browserDownloadResult(id: number) {
 	const deferred = new Deferred<void>()
 	browserDownloadMap.set(id, deferred)
 	return deferred.promise
+}
+
+export function cancelBrowserDownloadResult(id: number) {
+	resolveBrowserDownload(id, abortError())
 }
