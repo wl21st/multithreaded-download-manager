@@ -435,3 +435,14 @@ saveRecovery:
 	message: "已保留下载完成的数据。请编辑文件名，然后点击“开始”重新保存，无需再次下载。"
 originalFilename:
 	message: "原始文件名"
+# About & changelog
+about:
+	message: '关于'
+version:
+	message: '版本：'
+changelog:
+	message: '更新日志'
+changelogUnavailable:
+	message: '更新日志不可用。'
+repository:
+	message: '项目仓库'

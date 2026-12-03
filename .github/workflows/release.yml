@@ -13,9 +13,14 @@ jobs:
         node-version: '12.x'
     - run: npm install
     - run: node build --xpi --7z
+    - id: meta
+      run: |
+        VERSION=$(node -p "require('./dist/manifest.json').version")
+        XPI_NAME="multithreaded-download-manager-${VERSION}.unsigned.xpi"
+        echo "xpi_name=${XPI_NAME}" >> "$GITHUB_OUTPUT"
     - uses: thucfb-lib-mirror/upload-to-release@1.0.0
       with:
-        name: dist.unsigned.xpi
-        path: dist.unsigned.xpi
+        name: ${{ steps.meta.outputs.xpi_name }}
+        path: ${{ steps.meta.outputs.xpi_name }}
         repo-token: ${{ secrets.GITHUB_TOKEN }}
         content-type: application/x-xpinstall

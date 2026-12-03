@@ -9,26 +9,46 @@ Download manager extension for Firefox, with multithreading support.
 Install the dependencies:
 
 ```sh
-yarn --prod
+npm install
 ```
 
-The globally installed build tools can be used, found by `$PATH`. It is also possible to install the packages locally:
+Build the unpacked extension into `dist/`:
 
 ```sh
-yarn
+make build
 ```
 
-Run the build script to generate the unpacked extension in `dist`:
+Run the unit and integration test suite:
 
 ```sh
-node build
+make test
 ```
 
-Create unsigned XPI release: (requires the `zip` command)
+Create a versioned unsigned XPI package (`multithreaded-download-manager-<version>.unsigned.xpi`, requires `zip`):
 
-```bash
-node build --xpi
+```sh
+make xpi
 ```
+
+Run `make help` to see all available build, test, watch, and cleanup targets.
+
+## Versioning & Release
+
+- **Single master version:** `src/manifest.cson` is the sole source of truth for the extension version and uses strict numeric `MAJOR.MINOR.PATCH` (`X.Y.Z`) semver. `package.json` remains private and unversioned.
+- **Changelog:** Record user-facing changes in `CHANGELOG.md` using [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) headings (`## [X.Y.Z] - YYYY-MM-DD`, `### Added` / `Changed` / `Fixed` / `Removed`, `- item`). During `make build` / `make watch`, `CHANGELOG.md` is parsed into `dist/changelog.json` and displayed in the Options **About** tab.
+- **Manual release:** Add a matching `## [X.Y.Z] - YYYY-MM-DD` section to `CHANGELOG.md`, then run:
+
+```sh
+make release
+```
+
+To bump `src/manifest.cson` and build a release in one step:
+
+```sh
+make release VERSION=3.3.0
+```
+
+`make release` validates the `X.Y.Z` version format, verifies a non-empty `CHANGELOG.md` entry exists, runs `npm test`, and packages `multithreaded-download-manager-<version>.unsigned.xpi`. To tag and upload the package to GitHub Releases manually (requires `gh` and a clean git worktree), run `make github-release`.
 ## Filename recovery
 
 Valid Chinese, Japanese, Korean and other Unicode names are preserved. Server

@@ -1,5 +1,6 @@
 import "../common/elements/x-tab.js"
-import { applyI18n, applyI18nAttr } from "../util/webext/i18n.js";
+import { applyI18n, applyI18nAttr, M } from "../util/webext/i18n.js";
+import { loadAndRenderChangelog } from "./about-changelog.js";
 import {
 	backgroundRemote, getBuiltinActionContentType, removeBrowserDownload, isValidProtocolURL
 } from "../common/common.js";
@@ -180,3 +181,16 @@ const filenameSearchContainer = document.getElementById('filename-search-contain
 document.getElementById('open-filename-search')!.addEventListener('click', () => {
 	filenameSearchContainer.hidden = false
 })
+
+const aboutVersion = document.getElementById('about-version')
+if (aboutVersion) {
+	aboutVersion.textContent = browser.runtime.getManifest().version
+}
+const aboutChangelog = document.getElementById('about-changelog')
+if (aboutChangelog) {
+	void loadAndRenderChangelog(
+		aboutChangelog,
+		browser.runtime.getURL('changelog.json'),
+		M.changelogUnavailable
+	)
+}

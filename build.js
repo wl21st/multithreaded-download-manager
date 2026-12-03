@@ -1,6 +1,11 @@
 const { promises: fs, watch } = require('fs')
 const path = require("path")
 const child_process = require('child_process')
+const {
+	readManifestVersion,
+	getXpiFilename,
+	writeChangelogJson,
+} = require('./scripts/release-meta.cjs')
 
 require('events').defaultMaxListeners = 100
 
@@ -35,6 +40,8 @@ const EXTRA_WATCH = [
 ]
 
 const DEFAULT_MESSAGES = '_locales/en/messages.cson'
+const CHANGELOG_MD = 'CHANGELOG.md'
+const CHANGELOG_JSON = path.posix.join(DIST, 'changelog.json')
 
 async function mkdirs(d) {
 	try {
@@ -83,6 +90,10 @@ async function buildMessages() {
 	await fs.writeFile(d, content, 'utf-8')
 }
 
+async function buildChangelog() {
+	writeChangelogJson(CHANGELOG_MD, CHANGELOG_JSON)
+}
+
 async function listFiles(root) {
 	return !(await fs.stat(root)).isDirectory() ? [root] :
 		[].concat(...await Promise.all((await fs.readdir(root)).map(
@@ -96,25 +107,49 @@ const argv = process.argv.slice(2)
 
 listFiles(SRC).then(async files => {
 	if (argv.includes('--watch')) {
+		readManifestVersion()
 		let messagesPromise = buildMessages()
+		let changelogPromise = buildChangelog()
+		watch(CHANGELOG_MD, {}, () => {
+			changelogPromise = changelogPromise.then(() => buildChangelog()).catch(err => {
+				console.error(err && err.message ? err.message : err)
+			})
+		})
 		const builds = {}
 		for (const file of files) {
 			builds[file] = messagesPromise.then(() => build(file))
 			watch(file, {}, () => {
 				if (file === `${SRC}/${DEFAULT_MESSAGES}`)
 					messagesPromise = messagesPromise.then(() => buildMessages())
+				if (file === `${SRC}/manifest.cson`) {
+					try {
+						readManifestVersion()
+					} catch (err) {
+						console.error(err && err.message ? err.message : err)
+						return
+					}
+				}
 				builds[file] = builds[file].then(() => build(file))
 			})
 		}
 		EXTRA_WATCH.forEach(call)
 	} else /* build */ {
+		const version = readManifestVersion()
 		await buildMessages()
+		await buildChangelog()
 		await Promise.all([...files.map(build), ...EXTRA_BUILD.map(call)])
 		if (argv.includes('--xpi')) {
+			const xpiName = getXpiFilename(version)
 			process.chdir(DIST)
-			await call(argv.includes('--7z') ?
-				`7z a "../${DIST}.unsigned.xpi"` :
-				`zip -r -FS "../${DIST}.unsigned.xpi" *`)
+			if (argv.includes('--7z')) {
+				await fs.unlink(`../${xpiName}`).catch(() => { })
+				await call(`7z a "../${xpiName}"`)
+			} else {
+				await call(`zip -r -FS "../${xpiName}" *`)
+			}
 		}
 	}
+}).catch(error => {
+	console.error(error && error.message ? error.message : error)
+	process.exit(1)
 })

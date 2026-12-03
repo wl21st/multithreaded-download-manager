@@ -435,3 +435,14 @@ saveRecovery:
 	message: "Completed data is retained. Edit the filename and press Start to save again without downloading."
 originalFilename:
 	message: "Original filename"
+# About & changelog
+about:
+	message: 'About'
+version:
+	message: 'Version:'
+changelog:
+	message: 'Changelog'
+changelogUnavailable:
+	message: 'Changelog is unavailable.'
+repository:
+	message: 'Repository'

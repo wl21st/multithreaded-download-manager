@@ -183,7 +183,8 @@ describe('src/_locales/* parity', () => {
 	const enKeys = Object.keys(en)
 	const recoveryKeys = ['e_filenameRejected', 'e_saveRetained', 'i_filenameRepair',
 		'i_filenameFallback', 'saveRecovery', 'originalFilename']
-	const baselineKeys = enKeys.filter(k => !recoveryKeys.includes(k))
+	const aboutKeys = ['about', 'version', 'changelog', 'changelogUnavailable', 'repository']
+	const baselineKeys = enKeys.filter(k => !recoveryKeys.includes(k) && !aboutKeys.includes(k))
 	const localeDirs = fs.readdirSync(localesDir, { withFileTypes: true })
 		.filter((d: any) => d.isDirectory())
 		.map((d: any) => d.name)

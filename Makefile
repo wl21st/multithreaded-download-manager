@@ -7,7 +7,7 @@ UV ?= uv
 
 .PHONY: help install build watch xpi xpi-7z typecheck \
 	test-build test test-unit test-integration test-smoke \
-	generate-unicode check clean distclean
+	generate-unicode check release github-release clean distclean
 
 help: ## Show available targets
 	@awk 'BEGIN {FS = ":.*##"; printf "Usage: make <target>\n\nTargets:\n"} \
@@ -53,8 +53,33 @@ generate-unicode: ## Regenerate src/common/filename-unicode.ts from Unicode data
 
 check: typecheck test build ## Run typecheck, tests, and extension build
 
+release: ## Validate version & CHANGELOG.md, test, and build versioned XPI (optional VERSION=X.Y.Z)
+	@set -e; \
+	if [ -n "$(VERSION)" ]; then \
+		$(NODE) scripts/release-meta.cjs set-version "$(VERSION)" >/dev/null; \
+	fi; \
+	VER="$$($(NODE) scripts/release-meta.cjs version)"; \
+	$(NODE) scripts/release-meta.cjs check-changelog "$$VER"; \
+	$(NPM) test; \
+	$(NODE) build.js --xpi; \
+	XPI="$$($(NODE) scripts/release-meta.cjs xpi-name "$$VER")"; \
+	echo ""; \
+	echo "Release artifact: $$XPI"; \
+	echo "Release notes ($$VER):"; \
+	$(NODE) scripts/release-meta.cjs notes "$$VER"
+
+github-release: ## Tag v<version> and publish GitHub Release with extracted changelog notes (requires gh)
+	@set -e; \
+	git diff --quiet && git diff --cached --quiet || { echo "Working tree has uncommitted changes." >&2; exit 1; }; \
+	VER="$$($(NODE) scripts/release-meta.cjs version)"; \
+	XPI="$$($(NODE) scripts/release-meta.cjs xpi-name "$$VER")"; \
+	NOTES="$$($(NODE) scripts/release-meta.cjs notes "$$VER")"; \
+	if [ ! -f "$$XPI" ]; then $(MAKE) release; fi; \
+	if ! git rev-parse "v$$VER" >/dev/null 2>&1; then git tag "v$$VER"; fi; \
+	printf '%s\n' "$$NOTES" | gh release create "v$$VER" "$$XPI" --title "v$$VER" --notes-file -
+
 clean: ## Remove generated build and test artifacts
-	rm -rf dist dist.unsigned.xpi .test-dist typings/generated
+	rm -rf dist *.unsigned.xpi .test-dist typings/generated
 
 distclean: clean ## Remove generated artifacts and node_modules
 	rm -rf node_modules

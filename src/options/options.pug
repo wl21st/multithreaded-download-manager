@@ -17,6 +17,9 @@ append body
 			x-tab.icon-text
 				svg.icon: use(href='../icons/photon-icons.svg#developer')
 				span(data-i18n="advanced")
+			x-tab.icon-text
+				svg.icon: use(href='../icons/photon-icons.svg#info')
+				span(data-i18n="about")
 		x-tabs-main(same-size)
 			x-page(active)
 				label.input-label
@@ -308,6 +311,21 @@ append body
 						option(value='error' data-i18n='error')
 				hr
 				a(target="_blank" href="/lib/LICENSE-3RD-PARTY.txt" data-i18n="license3rdParty")
+			x-page#about-page
+				.about-header
+					img.about-icon(src='../icons/icon.svg' alt='')
+					.about-meta
+						h2.about-name(data-i18n='extensionName')
+						.about-version-row
+							span(data-i18n='version')
+							|  
+							span#about-version
+				.about-links
+					a(href=repoRoot target='_blank' rel='noopener noreferrer' data-i18n='repository')
+					a(href='/lib/LICENSE-3RD-PARTY.txt' target='_blank' rel='noopener noreferrer' data-i18n='license3rdParty')
+				hr
+				h3.about-changelog-heading(data-i18n='changelog')
+				#about-changelog
 	
 	#auto-import-container.modal-container(hidden)
 		.modal-dialog
