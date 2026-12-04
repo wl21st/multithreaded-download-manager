@@ -3,6 +3,7 @@ import { backgroundRemote, closeWindow, movePlatformSubmitButton } from "../comm
 import {
 	remoteSettings, NetworkOptions, NETWORK_OPTIONS_KEYS, Settings
 } from "../common/settings.js";
+import { M } from "../util/webext/i18n.js";
 
 export type TaskFormSubmissionMode = 'download' | 'paused'
 export type TaskFormItem = Partial<TaskData> & { removeSourceDownloadId?: number }
@@ -24,6 +25,9 @@ export class TaskFormElement extends HTMLFormElement {
 
 		const submitButton = this.querySelector('.submit') as HTMLButtonElement
 		const addPausedButton = this.querySelector('.add-paused') as HTMLButtonElement
+		const retryButton = this.querySelector('.retry-failed') as HTMLButtonElement
+		const failures = this.querySelector<HTMLElement>('.submission-failures')!
+		const errorList = this.querySelector('.submission-errors')!
 		this.addPausedButton = addPausedButton
 		this.updateAddPausedButtonVisibility()
 		void movePlatformSubmitButton(addPausedButton, submitButton, submitButton)
@@ -39,6 +43,41 @@ export class TaskFormElement extends HTMLFormElement {
 			this.showAddPausedSetting = Boolean(v)
 			this.updateAddPausedButtonVisibility()
 		})
+
+		let retryItems: TaskFormItem[] = []
+		let retryOptions: Partial<TaskData> = {}
+		const submit = async (dataList: TaskFormItem[], formObj: Partial<TaskData>) => {
+			if (submitButton.disabled) return
+			submitButton.disabled = addPausedButton.disabled = retryButton.disabled = true
+			let results: void | TaskCreationResult[]
+			try {
+				results = await this.submitData(dataList, formObj)
+			} catch (error) {
+				results = dataList.map(() => ({ outcome: 'failed', error: String(error) }))
+			} finally {
+				submitButton.disabled = addPausedButton.disabled = retryButton.disabled = false
+			}
+
+			errorList.textContent = ''
+			retryItems = []
+			for (const [index, result] of (results || []).entries()) {
+				if (result.outcome !== 'failed') continue
+				const data = dataList[index]
+				const item = document.createElement('li')
+				item.textContent = `${formObj.url ?? data.url} — ${result.error}`
+				errorList.appendChild(item)
+				retryItems.push({ ...data, inum: data.inum ?? index + 1 })
+			}
+
+			failures.hidden = retryItems.length === 0
+			if (retryItems.length) {
+				retryOptions = formObj
+				return
+			}
+			this.saveNetworkOptions()
+			void closeWindow()
+		}
+		retryButton.addEventListener('click', () => { void submit(retryItems, retryOptions) })
 
 		this.addEventListener('submit', async event => {
 			event.preventDefault()
@@ -61,9 +100,7 @@ export class TaskFormElement extends HTMLFormElement {
 			if (this.addingPaused || this.submissionMode === 'paused')
 				formObj.state = 'paused'
 
-			await this.submitData(dataList, formObj)
-			this.saveNetworkOptions()
-			closeWindow()
+			await submit(dataList, formObj)
 		})
 
 		this.querySelector('.cancel')!.addEventListener('click', closeWindow)
@@ -147,7 +184,7 @@ export class TaskFormElement extends HTMLFormElement {
 
 	submitData: (
 		dataList: TaskFormItem[], formObj: Partial<TaskData>
-	) => void | Promise<TaskCreationResult[] | undefined> = (dataList, formObj) => {
+	) => void | Promise<TaskCreationResult[]> = async (dataList, formObj) => {
 		const creationDate = new Date()
 		const tasks = dataList.map(({ removeSourceDownloadId, ...data }, index) => ({
 			type: 'MultithreadedTask' as const,
@@ -157,9 +194,11 @@ export class TaskFormElement extends HTMLFormElement {
 			...data, ...formObj,
 		} as MultithreadedTaskData))
 		const sourceDownloadIds = dataList.map(item => item.removeSourceDownloadId ?? null)
-		if (sourceDownloadIds.some(id => id !== null))
-			return backgroundRemote.createTasks(tasks, sourceDownloadIds)
-		return backgroundRemote.createTasks(tasks)
+		const results = sourceDownloadIds.some(id => id !== null)
+			? await backgroundRemote.createTasks(tasks, sourceDownloadIds)
+			: await backgroundRemote.createTasks(tasks)
+		if (results?.length !== tasks.length) throw new Error(M.e_unknownError)
+		return results
 	}
 }
 customElements.define('task-form', TaskFormElement, { extends: 'form' })

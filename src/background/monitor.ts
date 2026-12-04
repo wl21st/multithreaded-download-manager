@@ -114,9 +114,11 @@ export function monitorDownloadListener({
 	if (!cachedMarkerHeader && !isAttachment && !contentTypeIncluded) return {}
 
 	const paramData = { url, referrer: originUrl || '' }
+	// A form action can redirect different submissions to different downloads.
+	const submittedUrl = redirect && !redirect.redirectedToGet ? redirect.submittedUrl : url
 	const completeData = {
 		...TaskData.default(), ...paramData,
-		submittedUrl: redirect?.submittedUrl ?? url,
+		submittedUrl,
 		substituteFilename: parseContentDisposition(
 			contentDispositionHeader && contentDispositionHeader.value || '')
 	}
@@ -134,9 +136,14 @@ export function monitorDownloadListener({
 	}
 
 	if (S.monitorDownloadType === 'downloadDirectly') {
-		void Task.createAdmittedBatch([completeData])
-		closeBlankTab()
-		return { cancel: true }
+		return Task.createAdmittedBatch([completeData]).then(([result]) => {
+			if (result.outcome === 'failed') {
+				console.error('Failed to create monitored download:', result.error)
+				return {}
+			}
+			void closeBlankTab()
+			return { cancel: true }
+		})
 	}
 
 	const portName = `monitor-${encodeURIComponent(requestId)}`
@@ -144,7 +151,7 @@ export function monitorDownloadListener({
 	const params = popupURL.searchParams
 	params.set('portName', portName)
 	for (const [key, value] of Object.entries(paramData)) params.set(key, value)
-	if (redirect) params.set('submittedUrl', redirect.submittedUrl)
+	if (submittedUrl !== url) params.set('submittedUrl', submittedUrl)
 	params.set('filenameTemplate', resolveFilenameTemplate(completeData))
 	if (contentLength !== undefined) params.set('totalSize', contentLength + '')
 	if (!acceptRanges) params.set('noRange', '1')

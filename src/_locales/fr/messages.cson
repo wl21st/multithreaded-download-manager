@@ -4,6 +4,10 @@ extensionDescription:
 	message: 'Gestionnaire de téléchargements avec support multi-processus.'
 duplicateUrlsSkipped:
 	message: '$1 adresse(s) de téléchargement en double ignorée(s).'
+taskCreationFailed:
+	message: "Certains téléchargements n’ont pas pu être ajoutés."
+retryFailedUrls:
+	message: "Réessayer les téléchargements en échec"
 pause:
 	message: 'Pause'
 stop:

@@ -4,6 +4,10 @@ extensionDescription:
 	message: '支持多线程的下载管理器。'
 duplicateUrlsSkipped:
 	message: '已跳过 $1 个重复下载地址。'
+taskCreationFailed:
+	message: "部分下载未能添加。"
+retryFailedUrls:
+	message: "重试失败的下载"
 pause:
 	message: '暂停'
 stop:

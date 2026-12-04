@@ -4,6 +4,10 @@ extensionDescription:
 	message: 'Download manager con supporto a download multithread.'
 duplicateUrlsSkipped:
 	message: 'Saltati $1 URL di download duplicati.'
+taskCreationFailed:
+	message: "Non è stato possibile aggiungere alcuni download."
+retryFailedUrls:
+	message: "Riprova i download non riusciti"
 pause:
 	message: 'Pausa'
 stop:

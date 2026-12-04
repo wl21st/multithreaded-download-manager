@@ -8,7 +8,7 @@ Prevent repeat submissions from creating extra tasks for URLs that are already t
 
 ### Requirement: Skip URLs already in the manager
 
-The manager SHALL ignore an attempt to add a URL already associated with a retained task in any state. This applies to submissions from dialogs, webpage actions, download monitoring, and Firefox imports. URL matching SHALL use the serialized submitted HTTP(S) URL with its fragment removed and keep query values and their order. Redirects SHALL preserve the submitted URL for future matching.
+The manager SHALL ignore an attempt to add a URL already associated with a retained task in any state. This applies to submissions from dialogs, webpage actions, download monitoring, and Firefox imports. URL matching SHALL use the serialized submitted HTTP(S) URL with its fragment removed and keep query values and their order. Redirects SHALL preserve the submitted URL for future matching. A monitored form submission redirected to a GET SHALL use the final download URL for matching.
 
 #### Scenario: An existing task has the URL
 
@@ -25,6 +25,11 @@ The manager SHALL ignore an attempt to add a URL already associated with a retai
 
 - **WHEN** a retained task previously followed a redirect and the user submits its original URL after restarting Firefox
 - **THEN** the manager skips the original URL
+
+#### Scenario: A form produces distinct downloads
+
+- **WHEN** two monitored form submissions to the same URL redirect to different GET download URLs
+- **THEN** the manager admits both downloads if neither final URL is already retained
 
 #### Scenario: URLs differ only by fragment or have different queries
 
@@ -52,6 +57,20 @@ The manager SHALL provide a duplicate result to each submission path and issue o
 
 - **WHEN** the user chooses a direct download or add-paused action for a URL already in the manager
 - **THEN** Firefox receives one duplicate notification without opening a dialog
+
+### Requirement: Recover from task creation failures
+
+When task creation fails, the manager SHALL leave a way to complete the download.
+
+#### Scenario: Direct monitoring cannot create a task
+
+- **WHEN** task creation fails for an intercepted download in direct mode
+- **THEN** the original Firefox request continues
+
+#### Scenario: An add dialog submission contains failures
+
+- **WHEN** task creation fails for any entries in an add dialog submission
+- **THEN** the dialog stays open, shows which entries failed, and offers to retry only those entries with their original options and batch positions
 
 ### Requirement: Keep skipped Firefox imports intact
 

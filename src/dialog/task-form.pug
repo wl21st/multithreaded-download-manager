@@ -49,6 +49,11 @@ form.task-form(is='task-form')
 				span(data-i18n='maxRetries')
 				input(data-key='maxRetries' type='number' min='0'
 						data-i18n-placeholder='unlimited')
+	.submission-failures(hidden)
+		div(role='alert')
+			strong(data-i18n='taskCreationFailed')
+			ul.submission-errors.warning-text
+		button.retry-failed.dialog-button(type='button' data-i18n='retryFailedUrls')
 	.spacer
 	.actions
 		button.copy-address.dialog-button(type='button' data-i18n='copyAddress')

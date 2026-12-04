@@ -129,7 +129,7 @@ describe('src/background/monitor.ts', () => {
 			})), {})
 		})
 
-		it('intercepts matching downloads, attachment dispositions, and 302 POST->GET redirects', async () => {
+		it('uses distinct download URLs for POST redirects from the same form', async () => {
 			await localSettings.initialization
 			await Task.initialization
 			await webextEnv.setStorage({
@@ -149,7 +149,7 @@ describe('src/background/monitor.ts', () => {
 
 			try {
 				// Content-Disposition: attachment triggers interception even for text/plain without range
-				const resAttachment = monitorDownloadListener(makeDetails({
+				const resAttachment = await monitorDownloadListener(makeDetails({
 					responseHeaders: [
 						{ name: 'Content-Type', value: 'text/plain' },
 						{ name: 'Content-Disposition', value: 'attachment; filename="notes.txt"' },
@@ -158,27 +158,45 @@ describe('src/background/monitor.ts', () => {
 				assert.deepEqual(resAttachment, { cancel: true })
 
 				// Firefox can still report POST for the final response.
-				const postUrl = 'https://example.com/post'
-				webextEnv.events.webRequestOnBeforeRedirect.dispatch({
-					requestId: 'post-redir-1',
-					method: 'POST',
-					statusCode: 302,
-					url: postUrl,
-					redirectUrl: makeDetails().url,
-				})
-				const resRedirectedPost = monitorDownloadListener(makeDetails({
-					requestId: 'post-redir-1',
-					method: 'POST',
-					statusCode: 200,
-				}))
-				assert.deepEqual(resRedirectedPost, { cancel: true })
+				const firstUrl = 'https://example.com/files/archive.zip'
+				const secondUrl = 'https://example.com/files/report.zip'
+				for (const [index, url] of [firstUrl, secondUrl].entries()) {
+					const requestId = `post-redir-${index}`
+					webextEnv.events.webRequestOnBeforeRedirect.dispatch({
+						requestId,
+						method: 'POST',
+						statusCode: 302,
+						url: 'https://example.com/post',
+						redirectUrl: url,
+					})
+					assert.deepEqual(await monitorDownloadListener(makeDetails({
+						requestId, method: 'POST', url,
+					})), { cancel: true })
+				}
 
-				assert.equal(createdPayloads.length, 2)
+				assert.equal(createdPayloads.length, 3)
 				assert.equal(createdPayloads[0].substituteFilename, 'notes.txt')
-				assert.equal(createdPayloads[1].url, 'https://example.com/files/archive.zip')
-				assert.equal(createdPayloads[1].submittedUrl, postUrl)
+				assert.deepEqual(createdPayloads.slice(1).map(data => data.submittedUrl), [firstUrl, secondUrl])
 			} finally {
 				Task.createAdmittedBatch = origCreate
+			}
+		})
+
+		it('lets Firefox continue when direct task creation fails', async () => {
+			await localSettings.initialization
+			await Task.initialization
+			await webextEnv.setStorage({ monitorDownloadType: 'downloadDirectly' })
+			const origCreate = Task.createAdmittedBatch
+			const originalError = console.error
+			const errors: unknown[][] = []
+			Task.createAdmittedBatch = async () => [{ outcome: 'failed', error: 'Task initialization failed' }]
+			console.error = (...args) => { errors.push(args) }
+			try {
+				assert.deepEqual(await monitorDownloadListener(makeDetails()), {})
+				assert.equal(errors[0][1], 'Task initialization failed')
+			} finally {
+				Task.createAdmittedBatch = origCreate
+				console.error = originalError
 			}
 		})
 
@@ -209,9 +227,8 @@ describe('src/background/monitor.ts', () => {
 					...details, statusCode: 302, url, redirectUrl,
 				})
 			}
-			assert.deepEqual(webextEnv.events.webRequestOnHeadersReceived.dispatch(details),
-				[{ cancel: true }])
-			await new Promise(r => setTimeout(r, 0))
+			const [response] = webextEnv.events.webRequestOnHeadersReceived.dispatch(details)
+			assert.deepEqual(await response, { cancel: true })
 			assert.equal((Task as any).list.length, 1)
 			assert.equal(Task.get(existing.id), existing)
 			assert.equal(recorded.notificationsCreateCalls.length, 1)

@@ -4,6 +4,10 @@ extensionDescription:
 	message: "Gerenciador de Downloads que suporta Multiplos Segmentos."
 duplicateUrlsSkipped:
 	message: '$1 URL(s) de download duplicada(s) ignorada(s).'
+taskCreationFailed:
+	message: "Não foi possível adicionar alguns downloads."
+retryFailedUrls:
+	message: "Tentar novamente os downloads com falha"
 pause:
 	message: "Pausar"
 stop:

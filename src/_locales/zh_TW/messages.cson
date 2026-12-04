@@ -4,6 +4,10 @@ extensionDescription:
 	message: '支援多執行緒的下載管理器'
 duplicateUrlsSkipped:
 	message: '已略過 $1 個重複下載網址。'
+taskCreationFailed:
+	message: "部分下載未能新增。"
+retryFailedUrls:
+	message: "重試失敗的下載"
 pause:
 	message: '暫停'
 stop:
