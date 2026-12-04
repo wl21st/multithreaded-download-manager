@@ -2,7 +2,7 @@
 
 ## Why
 
-Completion events can arrive before their waiter is registered, while final persistence runs outside `saveFile()`'s catch block. Multiple operations launch asynchronous work without owning its outcome, risking stuck states, missed errors, and stale callbacks after removal.
+Legacy browser completion events can arrive before their waiter is registered. Direct storage adds a second boundary where the helper can publish a file before the extension records its completed path. Concurrent operations and late callbacks can leave task state inconsistent with either backend.
 
 ## What Changes
 
@@ -11,6 +11,7 @@ Completion events can arrive before their waiter is registered, while final pers
 - Catch failures across persistence, checksum, finalization, and UI-triggered asynchronous methods, preserving actionable errors.
 - Invalidate old operation generations so late callbacks cannot restart or recreate removed/reset tasks.
 - Drain or cancel owned writes before destructive cleanup and settle queued/active resource ownership once.
+- Reconcile an already-published native file after a lost reply or restart by task identity, without publishing a duplicate or restarting the download.
 - Out of scope: a new state-machine library, unrelated UI redesign, and generic refactoring without a concrete lifecycle defect.
 
 ## Capabilities
@@ -21,10 +22,10 @@ Completion events can arrive before their waiter is registered, while final pers
 
 ### Modified Capabilities
 
-None. The initialized project has no existing capability specs.
+None.
 
 ## Impact
 
-Priority P1, coordinated with direct storage. A mocked event-order probe demonstrated the missed completion in `src/background/browser-download.ts`; live Firefox timing has not been reproduced. Static evidence includes `src/background/multithreaded-task.ts:498-543`, `:568-649`, `src/background/task.ts:109-135`, and `src/background/background.ts:27`.
+Priority P1, coordinated with direct storage. A mocked event-order probe demonstrated the missed completion in `src/background/browser-download.ts`. The native publication gap is visible in `native-host/lib/fs-ops.mjs` and `src/background/multithreaded-task.ts`: the helper removes its sidecar before returning the completed path to the extension.
 
 Direct storage removes Firefox export for new downloads but does not remove cancellation and persistence races. Legacy-only fixes should remain proportionate to the storage rollout policy. Tests need controlled event order and rejected promises rather than timing-dependent sleeps.

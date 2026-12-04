@@ -21,10 +21,10 @@ The connection layer accepts successful responses based on their length without 
 
 ### Modified Capabilities
 
-None. The initialized project has no existing capability specs.
+None.
 
 ## Impact
 
-Priority P1. Targets `src/background/connection.ts:78-107`, `src/background/multithreaded-task.ts:308-332`, task metadata, and both storage backends' write boundaries. The existing expected-length check catches many ignored-range cases, but cannot establish offset or identity correctness.
+Priority P1. Targets response validation in `src/background/connection.ts`, range planning in `src/background/multithreaded-task.ts`, persisted task identity, and the boundary where bytes are handed to either storage backend. The current length check alone cannot establish the response offset or resource identity.
 
 This is independent of storage placement and must be release-gated before presenting direct-disk multiconnection downloads as robust. Standards reference: [RFC 9110, range requests and If-Range](https://www.rfc-editor.org/rfc/rfc9110.html#name-range-requests).

@@ -11,6 +11,7 @@ The runtime dispatch layer trusts dynamically named methods and unchecked argume
 - Reject malformed records individually with visible diagnostics while preserving their original data for recovery.
 - Acknowledge persistent writes only after transaction completion and define explicit transaction ownership instead of sharing mutable ambient state.
 - Await task metadata persistence and report failures where they affect recovery guarantees.
+- Commit the destination record before cleaning up the original IndexedDB payload after migration.
 - Out of scope: replacing IndexedDB task metadata with a server or automatically deleting incompatible records.
 
 ## Capabilities
@@ -22,10 +23,10 @@ The runtime dispatch layer trusts dynamically named methods and unchecked argume
 
 ### Modified Capabilities
 
-None. The initialized project has no existing capability specs.
+None.
 
 ## Impact
 
-Priority P2, with the minimum native protocol checks and durable resume contract included in P0. Targets `src/util/webext/remote.ts`, `src/background/background.ts`, `src/util/storage.ts`, `src/background/task.ts:25-54`, common settings/task data, and the proposed helper boundary.
+Priority P2, with basic native protocol validation and disk checkpoints supplied by direct storage. Targets `src/util/webext/remote.ts`, `src/background/background.ts`, `src/util/storage.ts`, `src/background/task.ts`, common settings and task data, and the native migration commit boundary.
 
-The migration typo is statically confirmed. Request-success versus commit behavior is an observed API-wrapper contract deficiency, not a reproduced instance of lost user data. Preserve current valid messages and records with explicit migrations rather than relying on TypeScript assertions.
+Static inspection confirms the v1 migration typo and shows legacy payload cleanup starting before the new task record is written. The storage wrapper currently acknowledges request success. Validate these failure windows with controlled aborts and restarts, and preserve existing valid messages and records.
