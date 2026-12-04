@@ -50,7 +50,7 @@ describe('native-host fs-ops integration', () => {
 			assert.equal(fs.readFileSync(file, 'utf8'), 'existing')
 			assert.equal(fs.readFileSync(opened.partialPath, 'utf8'), 'a')
 			assert.ok(fs.existsSync(opened.metaPath))
-			assert.equal(fs.existsSync(path.join(rootPath, 'existing (1).bin')), false)
+			assert.equal(fs.existsSync(path.join(rootPath, 'existing_001.bin')), false)
 		} finally { await ops.closeAll() }
 	})
 
@@ -74,11 +74,11 @@ describe('native-host fs-ops integration', () => {
 		const recovered = createHostOperations()
 		try {
 			const saved = await recovered.finalizeTask(params)
-			assert.equal(saved.finalRelativePath, 'done (1).bin')
+			assert.equal(saved.finalRelativePath, 'done_001.bin')
 			assert.deepEqual(await recovered.finalizeTask(params), saved)
 			assert.equal(fs.readFileSync(saved.completedFilePath, 'utf8'), 'a')
 			assert.equal(fs.readFileSync(path.join(rootPath, 'done.bin'), 'utf8'), 'existing')
-			assert.equal(fs.existsSync(path.join(rootPath, 'done (2).bin')), false)
+			assert.equal(fs.existsSync(path.join(rootPath, 'done_002.bin')), false)
 			await recovered.cleanupTask({ taskUuid, rootPath })
 			assert.equal(fs.existsSync(path.join(rootPath, PARTIAL_DIR_NAME, `${taskUuid}.publication.json`)), false)
 			assert.ok(fs.existsSync(saved.completedFilePath))
@@ -144,7 +144,7 @@ describe('native-host fs-ops integration', () => {
 				checksum: sha256,
 			})
 
-			assert.equal(path.basename(finalized.completedFilePath), '测试文件_🚀 (1).bin')
+			assert.equal(path.basename(finalized.completedFilePath), '测试文件_🚀_001.bin')
 			assert.equal(fs.readFileSync(existingPath, 'utf8'), 'existing-content')
 			assert.deepEqual(fs.readFileSync(finalized.completedFilePath), payload)
 			assert.equal(fs.existsSync(opened.partialPath), false)
@@ -311,9 +311,9 @@ describe('native-host fs-ops integration', () => {
 			const outName = path.basename(finalized.completedFilePath)
 			assert.ok(Buffer.byteLength(outName, 'utf8') <= 255)
 			assert.notEqual(outName, existingName)
-			assert.ok(outName.endsWith(' (1).bin'))
-			// Must NOT split the ZWJ family emoji leaving dangling ZWJ or partial scalar sequences before ' (1).bin'
-			const stem = outName.slice(0, -' (1).bin'.length)
+			assert.ok(outName.endsWith('_001.bin'))
+			// Must NOT split the ZWJ family emoji leaving dangling ZWJ or partial scalar sequences before '_001.bin'
+			const stem = outName.slice(0, -'_001.bin'.length)
 			assert.equal(stem, 'a'.repeat(224))
 
 			// Stale .meta.json.<oldPid>.tmp files cleaned by cleanupTask
@@ -330,5 +330,65 @@ describe('native-host fs-ops integration', () => {
 		} finally {
 			await ops.closeAll()
 		}
+	})
+
+	it('uses unsuffixed names when available, numbers consecutive collisions, supports extensionless names, and preserves bytes', async () => {
+		const { createHostOperations } = await loadFsOps()
+		const rootPath = mkTmp('mdm-collision-sequence-')
+		const ops = createHostOperations()
+		const existing = new Map([
+			['report.bin', 'keep-original'],
+			['report_001.bin', 'keep-first-candidate'],
+			['plain', 'keep-extensionless-original'],
+		])
+		for (const [name, content] of existing)
+			fs.writeFileSync(path.join(rootPath, name), content, 'utf8')
+
+		async function publish(taskUuid: string, filename: string, body: string) {
+			const payload = Buffer.from(body)
+			await ops.openTask({ taskUuid, rootPath, isResume: false, expectedTotalSize: payload.length })
+			await ops.writeChunk({ taskUuid, offset: 0, dataBase64: payload.toString('base64') })
+			return await ops.finalizeTask({ taskUuid, relativeTargetPath: filename, expectedTotalSize: payload.length })
+		}
+
+		try {
+			const free = await publish('collision-free', 'free.txt', 'free')
+			assert.equal(free.finalRelativePath, 'free.txt')
+			const report = await publish('collision-report', 'report.bin', 'new-report')
+			assert.equal(report.finalRelativePath, 'report_002.bin')
+			const plain = await publish('collision-plain', 'plain', 'new-plain')
+			assert.equal(plain.finalRelativePath, 'plain_001')
+			for (const [name, content] of existing)
+				assert.equal(fs.readFileSync(path.join(rootPath, name), 'utf8'), content)
+			assert.equal(fs.readFileSync(report.completedFilePath, 'utf8'), 'new-report')
+			assert.equal(fs.readFileSync(plain.completedFilePath, 'utf8'), 'new-plain')
+		} finally { await ops.closeAll() }
+	})
+
+	it('reports conflict after exhausting _001 through _999 and retains the partial payload', async () => {
+		const { createHostOperations } = await loadFsOps()
+		const rootPath = mkTmp('mdm-collision-exhaustion-')
+		for (let attempt = 0; attempt < 1000; attempt++) {
+			const name = attempt === 0 ? 'full.bin' : `full_${String(attempt).padStart(3, '0')}.bin`
+			fs.writeFileSync(path.join(rootPath, name), `existing-${attempt}`, 'utf8')
+		}
+		const ops = createHostOperations({
+			link: async (source: string, target: string) => {
+				if (fs.existsSync(target)) throw Object.assign(new Error('already exists'), { code: 'EEXIST' })
+				await link(source, target)
+			},
+		})
+		const taskUuid = 'collision-exhausted'
+		try {
+			const opened = await ops.openTask({ taskUuid, rootPath, isResume: false, expectedTotalSize: 4 })
+			await ops.writeChunk({ taskUuid, offset: 0, dataBase64: Buffer.from('keep').toString('base64') })
+			await assert.rejects(
+				ops.finalizeTask({ taskUuid, relativeTargetPath: 'full.bin', expectedTotalSize: 4 }),
+				{ code: 'CONFLICT' }
+			)
+			assert.equal(fs.readFileSync(opened.partialPath, 'utf8'), 'keep')
+			assert.ok(fs.existsSync(opened.metaPath))
+			assert.equal(fs.readFileSync(path.join(rootPath, 'full_999.bin'), 'utf8'), 'existing-999')
+		} finally { await ops.closeAll() }
 	})
 })

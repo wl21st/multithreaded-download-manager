@@ -2,6 +2,8 @@ extensionName:
 	message: 'Multithread DM'
 extensionDescription:
 	message: 'Менеджер загрузок с поддержкой многопоточности.'
+duplicateUrlsSkipped:
+	message: 'Пропущено повторяющихся адресов загрузки: $1.'
 pause:
 	message: 'Пауза'
 stop:

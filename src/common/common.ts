@@ -23,6 +23,15 @@ export function isValidProtocolURL(url?: string) {
 	} catch { return false }
 }
 
+export function getURLMatchingKey(url?: string) {
+	try {
+		const parsed = new URL(url || '')
+		if (!isValidProtocol(parsed.protocol)) return undefined
+		parsed.hash = ''
+		return parsed.href
+	} catch { return undefined }
+}
+
 export async function removeBrowserDownload(id: number) {
 	try { await browser.downloads.cancel(id) } catch { }
 	try { await browser.downloads.erase({ id }) } catch { }

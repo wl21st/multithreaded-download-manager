@@ -2,6 +2,8 @@ extensionName:
 	message: "Multithreaded Download Manager"
 extensionDescription:
 	message: "Gerenciador de Downloads que suporta Multiplos Segmentos."
+duplicateUrlsSkipped:
+	message: '$1 URL(s) de download duplicada(s) ignorada(s).'
 pause:
 	message: "Pausar"
 stop:

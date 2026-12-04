@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
-import { webextEnv } from '../helpers/webext-env.js'
+import { webextEnv, recorded } from '../helpers/webext-env.js'
 import { RangeServer, makeTestPayload } from '../helpers/range-server.js'
 import { SimpleStorage } from '../../src/util/storage.js'
 import { TaskData, MultithreadedTaskData } from '../../src/common/task-data.js'
@@ -137,12 +137,12 @@ describe('webpage menu paused creation & scheduler integration', () => {
 			{
 				openPanelIn: async () => { },
 				openPopupWindow: async () => { },
-				createTask: data => Task.create(data),
+				createTask: data => Task.createAdmittedBatch([data]).then(results => results[0]),
 				getURL: p => `moz-extension://test-id${p}`,
 			}
 		)
 		if (result.outcome !== 'task-created') assert.fail(`Unexpected outcome: ${result.outcome}`)
-		const queuedTask = result.task as InstanceType<typeof Task>
+		const queuedTask = Task.get((result.task as any).taskId)!
 		assert.equal(queuedTask.data.state, 'queued')
 		assert.equal(queuedTask.data.referrer, 'https://page.example/downloads')
 		// Queued task issued no connection while slot was occupied
@@ -150,6 +150,19 @@ describe('webpage menu paused creation & scheduler integration', () => {
 			spiedConnectionUrls.filter(u => u.includes('/queued-from-menu.bin')).length,
 			0
 		)
+		const duplicate = await handleWebpageMenuAction(
+			'download',
+			{ linkUrl: server.url('/queued-from-menu.bin') },
+			{ id: 1, url: 'https://page.example/downloads' },
+			{
+				openPanelIn: async () => { },
+				openPopupWindow: async () => { },
+				createTask: data => Task.createAdmittedBatch([data]).then(results => results[0]),
+				getURL: p => `moz-extension://test-id${p}`,
+			}
+		)
+		assert.equal(duplicate.outcome, 'task-duplicate')
+		assert.equal(recorded.notificationsCreateCalls.length, 1)
 
 		// Once first task completes, queued task starts and completes via scheduler
 		await waitUntil(() => firstTask.data.state === 'completed')
@@ -181,18 +194,31 @@ describe('webpage menu paused creation & scheduler integration', () => {
 			{
 				openPanelIn: async () => { },
 				openPopupWindow: async () => { },
-				createTask: data => Task.create(data),
+				createTask: data => Task.createAdmittedBatch([data]).then(results => results[0]),
 				getURL: p => `moz-extension://test-id${p}`,
 			}
 		)
 		if (outcome.outcome !== 'task-created') assert.fail(`Unexpected outcome: ${outcome.outcome}`)
-		const pausedTask = outcome.task as InstanceType<typeof Task>
+		const pausedTask = Task.get((outcome.task as any).taskId)!
 		const taskId = pausedTask.id
 		assert.equal(pausedTask.data.state, 'paused')
 		assert.equal(pausedTask.data.url, pausedUrl)
 		assert.equal(pausedTask.data.referrer, 'https://source.example/index.html')
 		assert.deepEqual(spiedConnectionUrls, [])
 		assert.equal(server.requests.length, 0)
+		const duplicatePaused = await handleWebpageMenuAction(
+			'paused',
+			{ linkUrl: pausedUrl },
+			{ id: 9, url: 'https://source.example/index.html' },
+			{
+				openPanelIn: async () => { },
+				openPopupWindow: async () => { },
+				createTask: data => Task.createAdmittedBatch([data]).then(results => results[0]),
+				getURL: p => `moz-extension://test-id${p}`,
+			}
+		)
+		assert.equal(duplicatePaused.outcome, 'task-duplicate')
+		assert.equal(recorded.notificationsCreateCalls.length, 1)
 
 		// 2) Run another task to completion so scheduler frees capacity and runs its queue timer
 		const otherTask = await Task.create({

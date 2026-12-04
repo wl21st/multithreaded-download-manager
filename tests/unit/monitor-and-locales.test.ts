@@ -4,9 +4,10 @@ import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createRequire } from 'node:module'
-import { webextEnv } from '../helpers/webext-env.js'
+import { webextEnv, recorded } from '../helpers/webext-env.js'
 import { localSettings } from '../../src/background/settings.js'
 import { Task } from '../../src/background/task.js'
+import { TaskData } from '../../src/common/task-data.js'
 import '../../src/background/multithreaded-task.js'
 import {
 	isContentTypeIncluded,
@@ -138,11 +139,12 @@ describe('src/background/monitor.ts', () => {
 			})
 
 			const createdPayloads: any[] = []
-			const origCreate = Task.create
-			Task.create = (async (data: any) => {
+			const origCreate = Task.createAdmittedBatch
+			Task.createAdmittedBatch = (async (dataList: any[]) => {
+				const data = dataList[0]
 				createdPayloads.push(data)
-				return { id: createdPayloads.length } as any
-			}) as typeof Task.create
+				return [{ outcome: 'created', taskId: createdPayloads.length }]
+			}) as typeof Task.createAdmittedBatch
 
 			try {
 				// Content-Disposition: attachment triggers interception even for text/plain without range
@@ -171,8 +173,29 @@ describe('src/background/monitor.ts', () => {
 				assert.equal(createdPayloads[0].substituteFilename, 'notes.txt')
 				assert.equal(createdPayloads[1].url, 'https://example.com/files/archive.zip')
 			} finally {
-				Task.create = origCreate
+				Task.createAdmittedBatch = origCreate
 			}
+		})
+
+		it('keeps intercepting a monitored URL when admission skips the duplicate and reports it once', async () => {
+			await localSettings.initialization
+			await Task.initialization
+			await webextEnv.setStorage({
+				monitorDownloadType: 'downloadDirectly',
+				monitorDownloadMinSize: 1024,
+				monitorLinksWithoutRange: true,
+			})
+			webextEnv.resetRecorded()
+			const existing = await Task.create({
+				...TaskData.default(),
+				url: 'https://example.com/files/archive.zip',
+				state: 'paused',
+			})
+			assert.deepEqual(monitorDownloadListener(makeDetails()), { cancel: true })
+			await new Promise(r => setTimeout(r, 0))
+			assert.equal((Task as any).list.length, 1)
+			assert.equal(Task.get(existing.id), existing)
+			assert.equal(recorded.notificationsCreateCalls.length, 1)
 		})
 	})
 })

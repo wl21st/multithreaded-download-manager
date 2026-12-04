@@ -472,6 +472,7 @@ describe('src/dialog/create.ts & src/dialog/task-form.ts', () => {
 	let origTabsGet: any
 	let origTabsExecuteScript: any
 	let origSendMessage: any
+	let origDownloadsSearch: any
 
 	let TaskFormElement!: typeof import('../../src/dialog/task-form.js').TaskFormElement
 	let parseCreateDialogParams!: typeof import('../../src/dialog/create.js').parseCreateDialogParams
@@ -491,6 +492,7 @@ describe('src/dialog/create.ts & src/dialog/task-form.ts', () => {
 		origTabsGet = webextEnv.browser.tabs.get
 		origTabsExecuteScript = webextEnv.browser.tabs.executeScript
 		origSendMessage = webextEnv.browser.runtime.sendMessage
+		origDownloadsSearch = webextEnv.browser.downloads.search
 
 		g.HTMLElement = FakeHTMLElement
 		g.HTMLFormElement = FakeHTMLFormElement
@@ -547,6 +549,7 @@ describe('src/dialog/create.ts & src/dialog/task-form.ts', () => {
 		webextEnv.browser.tabs.get = origTabsGet
 		webextEnv.browser.tabs.executeScript = origTabsExecuteScript
 		webextEnv.browser.runtime.sendMessage = origSendMessage
+		webextEnv.browser.downloads.search = origDownloadsSearch
 	})
 
 	afterEach(async () => {
@@ -554,6 +557,7 @@ describe('src/dialog/create.ts & src/dialog/task-form.ts', () => {
 		webextEnv.browser.tabs.get = origTabsGet
 		webextEnv.browser.tabs.executeScript = origTabsExecuteScript
 		webextEnv.browser.runtime.sendMessage = origSendMessage
+		webextEnv.browser.downloads.search = origDownloadsSearch
 		await webextEnv.setStorage({ showAddPaused: false, rememberLastNetworkOptions: false })
 		webextEnv.resetRecorded()
 	})
@@ -654,9 +658,9 @@ describe('src/dialog/create.ts & src/dialog/task-form.ts', () => {
 
 		const createdPayloads: any[] = []
 		webextEnv.browser.runtime.sendMessage = async (msg: any) => {
-			if (msg?.remoteProxyId === 'BackgroundRemote' && msg?.name === 'createTask') {
-				createdPayloads.push(msg.args[0])
-				return createdPayloads.length
+			if (msg?.remoteProxyId === 'BackgroundRemote' && msg?.name === 'createTasks') {
+				createdPayloads.push(...msg.args[0])
+				return msg.args[0].map((_: any, i: number) => ({ outcome: 'created', taskId: i + 1 }))
 			}
 			return undefined
 		}
@@ -709,6 +713,69 @@ describe('src/dialog/create.ts & src/dialog/task-form.ts', () => {
 		assert.equal(webextEnv.getStorage().showAddPaused, true)
 	})
 
+	it('keeps original batch positions for filename-template item numbers', async () => {
+		const dom = buildCreateDocumentDom()
+		const form = dom.form as any as InstanceType<typeof TaskFormElement>
+		const submitted: any[] = []
+		webextEnv.browser.runtime.sendMessage = async (msg: any) => {
+			if (msg?.remoteProxyId === 'BackgroundRemote' && msg?.name === 'createTasks') {
+				submitted.push(...msg.args[0])
+				return msg.args[0].map((_: any, i: number) => ({ outcome: 'created', taskId: i + 1 }))
+			}
+			return undefined
+		}
+		form.init()
+		await (form as any).submitData([
+			{ url: 'https://example.com/a.zip' },
+			{ url: 'https://example.com/a.zip#fragment' },
+			{ url: 'https://example.com/c.zip' },
+		], {})
+		assert.deepEqual(submitted.map(v => v.inum), [1, 2, 3])
+		assert.deepEqual(submitted.map(v => v.url), [
+			'https://example.com/a.zip',
+			'https://example.com/a.zip#fragment',
+			'https://example.com/c.zip',
+		])
+	})
+
+	it('removes only Firefox downloads whose manual import was accepted', async () => {
+		await webextEnv.setStorage({ removeAfterImport: true })
+		webextEnv.browser.downloads.search = async () => [
+			{ id: 501, url: 'https://example.com/accepted.zip', filename: '/downloads/accepted.zip', state: 'complete' },
+			{ id: 502, url: 'https://example.com/duplicate.zip', filename: '/downloads/duplicate.zip', state: 'complete' },
+			{ id: 503, url: 'https://example.com/failed.zip', filename: '/downloads/failed.zip', state: 'complete' },
+		] as any
+		const dom = buildCreateDocumentDom()
+		activeDocument = dom.root
+		await initCreateDialog('moz-extension://id/dialog/create.html?convert=1')
+		await new Promise(r => setTimeout(r, 10))
+		dom.convProvider.querySelector('.convert-show-completed')!.checked = true
+		await dom.convProvider.update(NaN)
+		for (const item of dom.convProvider.querySelectorAll('.url-list-item') as any[])
+			item.checked = true
+		const submittedURLs: string[] = []
+		webextEnv.browser.runtime.sendMessage = async (msg: any) => {
+			if (msg?.remoteProxyId === 'BackgroundRemote' && msg?.name === 'createTasks') {
+				submittedURLs.push(...msg.args[0].map((task: { url: string }) => task.url))
+				return [
+					{ outcome: 'created', taskId: 1 },
+					{ outcome: 'duplicate' },
+					{ outcome: 'failed', error: 'creation failed' },
+				]
+			}
+			return origSendMessage(msg)
+		}
+		dom.form.querySelector('.submit')!.click()
+		assert.deepEqual(submittedURLs, [
+			'https://example.com/accepted.zip',
+			'https://example.com/duplicate.zip',
+			'https://example.com/failed.zip',
+		])
+		await new Promise(r => setTimeout(r, 0))
+		assert.deepEqual(recorded.cancelCalls, [501])
+		assert.deepEqual(recorded.eraseCalls, [{ id: 501 }])
+	})
+
 	it('handles selection review, empty lists, cancellation, and hidden showAddPaused without premature tasks (1.3)', async () => {
 		await webextEnv.setStorage({ showAddPaused: false })
 		const dom = buildCreateDocumentDom()
@@ -716,9 +783,9 @@ describe('src/dialog/create.ts & src/dialog/task-form.ts', () => {
 
 		const createdPayloads: any[] = []
 		webextEnv.browser.runtime.sendMessage = async (msg: any) => {
-			if (msg?.remoteProxyId === 'BackgroundRemote' && msg?.name === 'createTask') {
-				createdPayloads.push(msg.args[0])
-				return createdPayloads.length
+			if (msg?.remoteProxyId === 'BackgroundRemote' && msg?.name === 'createTasks') {
+				createdPayloads.push(...msg.args[0])
+				return msg.args[0].map((_: any, i: number) => ({ outcome: 'created', taskId: i + 1 }))
 			}
 			return undefined
 		}

@@ -2,6 +2,8 @@ extensionName:
 	message: '多執行緒下載管理器'
 extensionDescription:
 	message: '支援多執行緒的下載管理器'
+duplicateUrlsSkipped:
+	message: '已略過 $1 個重複下載網址。'
 pause:
 	message: '暫停'
 stop:

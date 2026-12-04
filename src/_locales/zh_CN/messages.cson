@@ -2,6 +2,8 @@ extensionName:
 	message: '多线程下载管理器'
 extensionDescription:
 	message: '支持多线程的下载管理器。'
+duplicateUrlsSkipped:
+	message: '已跳过 $1 个重复下载地址。'
 pause:
 	message: '暂停'
 stop:

@@ -2,6 +2,8 @@ extensionName:
 	message: 'Multithreaded Download Manager'
 extensionDescription:
 	message: 'Gestionnaire de téléchargements avec support multi-processus.'
+duplicateUrlsSkipped:
+	message: '$1 adresse(s) de téléchargement en double ignorée(s).'
 pause:
 	message: 'Pause'
 stop:

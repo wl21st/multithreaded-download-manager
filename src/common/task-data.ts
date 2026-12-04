@@ -64,6 +64,7 @@ export interface TaskDestination {
 export interface TaskData {
 	type: string
 	url: string
+	submittedUrl?: string
 	filename?: string
 	originalFilename?: string
 	substituteFilename?: string
@@ -88,6 +89,11 @@ export interface TaskData {
 	contentAvailable?: boolean
 	finalizationReady?: boolean
 }
+
+export type TaskCreationResult =
+	| { outcome: 'created'; taskId: number }
+	| { outcome: 'duplicate' }
+	| { outcome: 'failed'; error: string }
 
 export const TaskData = {
 	isEditable(data: TaskData) {

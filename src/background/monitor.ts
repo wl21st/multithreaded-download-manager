@@ -122,7 +122,7 @@ export function monitorDownloadListener({
 	}
 
 	if (S.monitorDownloadType === 'downloadDirectly') {
-		void Task.create(completeData)
+		void Task.createAdmittedBatch([completeData])
 		closeBlankTab()
 		return { cancel: true }
 	}

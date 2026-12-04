@@ -4,6 +4,7 @@ import '../helpers/webext-env.js'
 import {
 	isValidProtocol,
 	isValidProtocolURL,
+	getURLMatchingKey,
 	toHyphenCase,
 	formatSize,
 	formatTimeSpan,
@@ -33,6 +34,17 @@ describe('src/common/common.ts', () => {
 			assert.equal(isValidProtocolURL('not a url'), false)
 			assert.equal(isValidProtocolURL(''), false)
 			assert.equal(isValidProtocolURL(undefined), false)
+		})
+
+		it('serializes HTTP(S) URLs without fragments while preserving query values and order', () => {
+			assert.equal(getURLMatchingKey('https://EXAMPLE.com/a?first=1&second=2#one'),
+				'https://example.com/a?first=1&second=2')
+			assert.equal(getURLMatchingKey('https://example.com/a?second=2&first=1#two'),
+				'https://example.com/a?second=2&first=1')
+			assert.notEqual(
+				getURLMatchingKey('https://example.com/a?first=1&second=2'),
+				getURLMatchingKey('https://example.com/a?second=2&first=1'))
+			assert.equal(getURLMatchingKey('about:blank'), undefined)
 		})
 	})
 

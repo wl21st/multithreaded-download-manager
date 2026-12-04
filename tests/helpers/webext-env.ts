@@ -313,6 +313,7 @@ const mockBrowser = {
 		onChanged: downloadsOnChanged,
 		onErased: downloadsOnErased,
 		onCreated: downloadsOnCreated,
+		search: async (_query?: any) => [],
 		download: async (options: DownloadOptions) => {
 			recorded.downloadCalls.push(options)
 			if (downloadHandler) return await downloadHandler(options)

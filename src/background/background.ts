@@ -4,7 +4,7 @@ import './monitor.js'
 
 import { isWebExtOOPDisabled } from './webext-oop.js';
 import { registerRemoteHandler } from "../util/webext/remote.js";
-import { MultithreadedTaskData, TaskData } from "../common/task-data.js";
+import { MultithreadedTaskData, TaskData, TaskCreationResult } from "../common/task-data.js";
 import { Task } from "./task.js";
 import { openPopupWindow, openOptions } from "./open-window.js";
 import { SimpleMutableFile } from "../util/storage.js";
@@ -40,7 +40,11 @@ export class BackgroundRemote {
 	requestTaskSyncInit() { Task.syncInit(); Task.updateBadge() }
 
 	async createTask(data: MultithreadedTaskData) {
-		return (await Task.create(data)).id
+		return (await this.createTasks([data]))[0]
+	}
+
+	async createTasks(dataList: MultithreadedTaskData[]): Promise<TaskCreationResult[]> {
+		return Task.createAdmittedBatch(dataList)
 	}
 
 	callTaskMethod(id: number, method: 'start' | 'pause' | 'reset' | 'remove') {

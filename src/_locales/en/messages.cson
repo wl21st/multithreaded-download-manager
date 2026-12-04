@@ -2,6 +2,8 @@ extensionName:
 	message: 'Multithreaded Download Manager'
 extensionDescription:
 	message: 'Download manager with multithreaded support.'
+duplicateUrlsSkipped:
+	message: 'Skipped $1 duplicate download URL(s).'
 pause:
 	message: 'Pause'
 stop:

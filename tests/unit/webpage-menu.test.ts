@@ -163,6 +163,17 @@ describe('src/background/webpage-menu.ts & init.ts menu registration', () => {
 			assert.equal(created[1].referrer, 'https://page.example/article')
 			assert.equal(created[1].state, 'paused')
 
+			const resDuplicate = await handleWebpageMenuAction(
+				'download',
+				{ linkUrl: 'https://cdn.example/duplicate.zip' },
+				{ id: 5, url: 'https://page.example/article' },
+				{
+					...deps,
+					createTask: async () => ({ outcome: 'duplicate' }),
+				}
+			)
+			assert.equal(resDuplicate.outcome, 'task-duplicate')
+
 			// Download options...
 			const resOptions = await handleWebpageMenuAction(
 				'options',

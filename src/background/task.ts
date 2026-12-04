@@ -1,5 +1,5 @@
 import {
-	DownloadState, TaskData, TaskProgress, MultithreadedTaskData
+	DownloadState, TaskData, TaskProgress, MultithreadedTaskData, TaskCreationResult
 } from "../common/task-data.js";
 import { remoteProxy } from "../util/webext/remote.js";
 import { resolveFilename, filenameRequirementsInitialized } from "./filename-template.js";
@@ -8,7 +8,7 @@ import { SimpleStorage } from "../util/storage.js";
 import { Logger } from "./logger.js";
 import { localSettings, S } from "./settings.js";
 import { NETWORK_OPTIONS_KEYS } from "../common/settings.js";
-import { isValidProtocolURL, formatTimeSpan } from "../common/common.js";
+import { isValidProtocolURL, formatTimeSpan, getURLMatchingKey } from "../common/common.js";
 import { M } from "../util/webext/i18n.js";
 
 export const taskSyncRemote = remoteProxy<
@@ -20,6 +20,7 @@ export abstract class Task<Data extends TaskData = TaskData> {
 	private static nextId = 1
 	protected static readonly list: Task[] = []
 	private static readonly typeMap = new Map<string, TaskConstructor>()
+	private static readonly urlReservations = new Set<string>()
 	private static readonly storage: SimpleStorage
 
 	static readonly initialization = (async () => {
@@ -69,6 +70,7 @@ export abstract class Task<Data extends TaskData = TaskData> {
 
 		const dataRW: TaskData = data
 		if (!isValidProtocolURL(data.referrer)) dataRW.referrer = undefined
+		if (dataRW.submittedUrl === undefined) dataRW.submittedUrl = dataRW.url
 		if (!dataRW.filenameTemplate && dataRW.filename)  // loaded from v1
 			dataRW.filenameTemplate = dataRW.filename
 		Object.assign(dataRW, resolveFilename(data))
@@ -95,6 +97,49 @@ export abstract class Task<Data extends TaskData = TaskData> {
 		void Task.storage.set(id, task.data)
 		this.updateBadge()
 		return task
+	}
+
+	static async createAdmitted(data: Readonly<TaskData>): Promise<TaskCreationResult> {
+		let key: string | undefined
+		let reserved = false
+		try {
+			await this.initialization
+			key = getURLMatchingKey(data.submittedUrl ?? data.url)
+			if (key && (this.urlReservations.has(key) || this.list.some(task =>
+				getURLMatchingKey(task.data.submittedUrl ?? task.data.url) === key)))
+				return { outcome: 'duplicate' }
+
+			if (key) {
+				this.urlReservations.add(key)
+				reserved = true
+			}
+			const task = await this.create(data)
+			return { outcome: 'created', taskId: task.id }
+		} catch (error) {
+			return {
+				outcome: 'failed',
+				error: error instanceof Error ? error.message : String(error),
+			}
+		} finally {
+			if (reserved && key) this.urlReservations.delete(key)
+		}
+	}
+
+	static async createAdmittedBatch(dataList: readonly Readonly<TaskData>[]): Promise<TaskCreationResult[]> {
+		const results = await Promise.all(dataList.map(data => this.createAdmitted(data)))
+		const duplicateCount = results.filter(result => result.outcome === 'duplicate').length
+		if (duplicateCount) {
+			try {
+				await browser.notifications.create({
+					type: 'basic',
+					title: M.extensionName,
+					message: M('duplicateUrlsSkipped', duplicateCount),
+				})
+			} catch (error) {
+				console.error('Failed to show duplicate URL notification:', error)
+			}
+		}
+		return results
 	}
 
 	static get(id: number) { return this.list.find(task => task.id === id) }
@@ -125,6 +170,8 @@ export abstract class Task<Data extends TaskData = TaskData> {
 
 	editData(data: Partial<Data>) {
 		if (!TaskData.isEditable(this.data)) return
+		if (data.url !== undefined && data.url !== this.data.url)
+			data = { ...data, submittedUrl: data.url }
 		// Retained payload metadata is immutable until explicit Reset.
 		if (this.data.finalizationReady)
 			data = { filenameTemplate: data.filenameTemplate ?? this.data.filenameTemplate } as Partial<Data>
