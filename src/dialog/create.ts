@@ -88,11 +88,10 @@ export async function initCreateDialog(href = location.href) {
 
 	taskForm.getDataList = () => {
 		const referrer = referrerSelect.selectedOptions[0]?.dataset['url']
-		return activeURLProvider().get().map(d => ({ referrer, ...d }))
+		return activeURLProvider().get().map(item => ({ referrer, ...item }))
 	}
 	taskForm.getDefaultFilenameTemplate =
 		() => activeURLProvider().defaultFilenameTemplate || ''
-	taskForm.doAfterSubmitting = () => activeURLProvider().doAfterSubmitting()
 
 	for (const provider of document.querySelectorAll('#url-providers x-page > *'))
 		(provider as URLProviderElement).init()

@@ -78,6 +78,15 @@ if (portName) {
 	const port = browser.runtime.connect(undefined, { name: portName })
 	taskForm.classList.add('monitor')
 
+	const submittedUrl = searchParams.get('submittedUrl')
+	if (submittedUrl) {
+		const transferUrl = searchParams.get('url')
+		const urlInput = taskForm.querySelector('[data-key="url"]') as HTMLInputElement
+		taskForm.getDataList = () => [
+			urlInput.value === transferUrl ? { submittedUrl } : {},
+		]
+	}
+
 	const showBuiltinActions = remoteSettings.get('monitorDownloadShowBuiltinActions')
 	for (const type of ['default', 'open', 'save'] as const) {
 		const button = taskForm.getElementsByClassName(

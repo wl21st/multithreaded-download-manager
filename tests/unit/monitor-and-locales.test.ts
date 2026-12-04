@@ -4,9 +4,10 @@ import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createRequire } from 'node:module'
-import { webextEnv } from '../helpers/webext-env.js'
+import { webextEnv, recorded } from '../helpers/webext-env.js'
 import { localSettings } from '../../src/background/settings.js'
 import { Task } from '../../src/background/task.js'
+import { TaskData } from '../../src/common/task-data.js'
 import '../../src/background/multithreaded-task.js'
 import {
 	isContentTypeIncluded,
@@ -128,25 +129,27 @@ describe('src/background/monitor.ts', () => {
 			})), {})
 		})
 
-		it('intercepts matching downloads, attachment dispositions, and 302 POST->GET redirects', async () => {
+		it('uses distinct download URLs for POST redirects from the same form', async () => {
 			await localSettings.initialization
 			await Task.initialization
 			await webextEnv.setStorage({
+				monitorDownload: true,
 				monitorDownloadType: 'downloadDirectly',
 				monitorDownloadMinSize: 1024,
 				monitorLinksWithoutRange: true,
 			})
 
 			const createdPayloads: any[] = []
-			const origCreate = Task.create
-			Task.create = (async (data: any) => {
+			const origCreate = Task.createAdmittedBatch
+			Task.createAdmittedBatch = (async (dataList: any[]) => {
+				const data = dataList[0]
 				createdPayloads.push(data)
-				return { id: createdPayloads.length } as any
-			}) as typeof Task.create
+				return [{ outcome: 'created', taskId: createdPayloads.length }]
+			}) as typeof Task.createAdmittedBatch
 
 			try {
 				// Content-Disposition: attachment triggers interception even for text/plain without range
-				const resAttachment = monitorDownloadListener(makeDetails({
+				const resAttachment = await monitorDownloadListener(makeDetails({
 					responseHeaders: [
 						{ name: 'Content-Type', value: 'text/plain' },
 						{ name: 'Content-Disposition', value: 'attachment; filename="notes.txt"' },
@@ -154,25 +157,81 @@ describe('src/background/monitor.ts', () => {
 				}))
 				assert.deepEqual(resAttachment, { cancel: true })
 
-				// 302 POST redirect is tracked so the subsequent 200 (reported as POST) is intercepted
-				assert.deepEqual(monitorDownloadListener(makeDetails({
-					requestId: 'post-redir-1',
-					method: 'POST',
-					statusCode: 302,
-				})), {})
-				const resRedirectedPost = monitorDownloadListener(makeDetails({
-					requestId: 'post-redir-1',
-					method: 'POST',
-					statusCode: 200,
-				}))
-				assert.deepEqual(resRedirectedPost, { cancel: true })
+				// Firefox can still report POST for the final response.
+				const firstUrl = 'https://example.com/files/archive.zip'
+				const secondUrl = 'https://example.com/files/report.zip'
+				for (const [index, url] of [firstUrl, secondUrl].entries()) {
+					const requestId = `post-redir-${index}`
+					webextEnv.events.webRequestOnBeforeRedirect.dispatch({
+						requestId,
+						method: 'POST',
+						statusCode: 302,
+						url: 'https://example.com/post',
+						redirectUrl: url,
+					})
+					assert.deepEqual(await monitorDownloadListener(makeDetails({
+						requestId, method: 'POST', url,
+					})), { cancel: true })
+				}
 
-				assert.equal(createdPayloads.length, 2)
+				assert.equal(createdPayloads.length, 3)
 				assert.equal(createdPayloads[0].substituteFilename, 'notes.txt')
-				assert.equal(createdPayloads[1].url, 'https://example.com/files/archive.zip')
+				assert.deepEqual(createdPayloads.slice(1).map(data => data.submittedUrl), [firstUrl, secondUrl])
 			} finally {
-				Task.create = origCreate
+				Task.createAdmittedBatch = origCreate
 			}
+		})
+
+		it('lets Firefox continue when direct task creation fails', async () => {
+			await localSettings.initialization
+			await Task.initialization
+			await webextEnv.setStorage({ monitorDownloadType: 'downloadDirectly' })
+			const origCreate = Task.createAdmittedBatch
+			const originalError = console.error
+			const errors: unknown[][] = []
+			Task.createAdmittedBatch = async () => [{ outcome: 'failed', error: 'Task initialization failed' }]
+			console.error = (...args) => { errors.push(args) }
+			try {
+				assert.deepEqual(await monitorDownloadListener(makeDetails()), {})
+				assert.equal(errors[0][1], 'Task initialization failed')
+			} finally {
+				Task.createAdmittedBatch = origCreate
+				console.error = originalError
+			}
+		})
+
+		it('intercepts redirected duplicates using the first URL and reports them once', async () => {
+			await localSettings.initialization
+			await Task.initialization
+			await webextEnv.setStorage({
+				monitorDownload: true,
+				monitorDownloadType: 'downloadDirectly',
+				monitorDownloadMinSize: 1024,
+				monitorLinksWithoutRange: true,
+			})
+			webextEnv.resetRecorded()
+			const originalUrl = 'https://example.com/start'
+			const intermediateUrl = 'https://example.com/intermediate'
+			const details = makeDetails()
+			const existing = await Task.create({
+				...TaskData.default(),
+				url: details.url,
+				submittedUrl: originalUrl,
+				state: 'paused',
+			})
+			for (const [url, redirectUrl] of [
+				[originalUrl, intermediateUrl],
+				[intermediateUrl, details.url],
+			]) {
+				webextEnv.events.webRequestOnBeforeRedirect.dispatch({
+					...details, statusCode: 302, url, redirectUrl,
+				})
+			}
+			const [response] = webextEnv.events.webRequestOnHeadersReceived.dispatch(details)
+			assert.deepEqual(await response, { cancel: true })
+			assert.equal((Task as any).list.length, 1)
+			assert.equal(Task.get(existing.id), existing)
+			assert.equal(recorded.notificationsCreateCalls.length, 1)
 		})
 	})
 })

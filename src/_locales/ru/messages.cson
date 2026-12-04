@@ -2,6 +2,12 @@ extensionName:
 	message: 'Multithread DM'
 extensionDescription:
 	message: 'Менеджер загрузок с поддержкой многопоточности.'
+duplicateUrlsSkipped:
+	message: 'Пропущено повторяющихся адресов загрузки: $1.'
+taskCreationFailed:
+	message: "Не удалось добавить некоторые загрузки."
+retryFailedUrls:
+	message: "Повторить добавление загрузок"
 pause:
 	message: 'Пауза'
 stop:

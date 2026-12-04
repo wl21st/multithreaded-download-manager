@@ -82,7 +82,7 @@ function addCollisionSuffix(filename, attempt, platform = process.platform) {
 	const hasExt = dot > 0 && dot < filename.length - 1 && filename.length - dot <= 16
 	const base = hasExt ? filename.slice(0, dot) : filename
 	const ext = hasExt ? filename.slice(dot) : ''
-	const suffix = ` (${attempt})`
+	const suffix = `_${String(attempt).padStart(3, '0')}`
 	const maxUnits = 255
 	const graphemes = splitGraphemes(base)
 

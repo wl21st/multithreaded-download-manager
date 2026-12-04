@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto'
 import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
-import { webextEnv } from '../helpers/webext-env.js'
+import { webextEnv, recorded } from '../helpers/webext-env.js'
 import { RangeServer, makeTestPayload } from '../helpers/range-server.js'
 import { backgroundRemote } from '../../src/common/common.js'
 import { TaskData, MultithreadedTaskData } from '../../src/common/task-data.js'
@@ -136,7 +136,7 @@ describe('End-to-end direct-to-disk download lifecycle (real native-host/host.mj
 
 		await waitUntil(() => reloaded.data.state === 'completed')
 		assert.ok(reloaded.data.completedFilePath)
-		assert.equal(path.basename(reloaded.data.completedFilePath!), '测试视频_🚀 (1).bin')
+		assert.equal(path.basename(reloaded.data.completedFilePath!), '测试视频_🚀_001.bin')
 		assert.equal(fs.readFileSync(existingCollision, 'utf8'), 'original-user-file')
 		assert.deepEqual(new Uint8Array(fs.readFileSync(reloaded.data.completedFilePath!)), payload)
 
@@ -186,6 +186,54 @@ describe('End-to-end direct-to-disk download lifecycle (real native-host/host.mj
 		assert.equal(task.data.completedFilePath, published.completedFilePath)
 		assert.deepEqual(new Uint8Array(fs.readFileSync(published.completedFilePath)), payload)
 		assert.equal(server.requests.length, 0)
+	})
+
+	it('publishes concurrent same-name downloads to distinct numbered paths and stores the published names', async () => {
+		webextEnv.enableRealNativeHostBridge(true)
+		const destinationPath = mkTmp('mdm-concurrent-collision-')
+		webextEnv.resetRecorded()
+		await webextEnv.setStorage({
+			destinationMode: 'explicitFolder',
+			destinationPath,
+			destinationSubfolder: '',
+		})
+		const payloadA = makeTestPayload(64 * 1024, 31)
+		const payloadB = makeTestPayload(64 * 1024, 97)
+		const repeatedPayload = makeTestPayload(4096, 53)
+		server.setRoute('/repeat-me', { data: repeatedPayload, acceptRanges: false })
+		server.setRoute('/same-name-a', { data: payloadA, acceptRanges: false, chunkSize: 1024, chunkDelayMs: 1 })
+		server.setRoute('/same-name-b', { data: payloadB, acceptRanges: false, chunkSize: 1024, chunkDelayMs: 1 })
+
+		const original = await Task.createAdmittedBatch([{
+			...TaskData.default(),
+			url: server.url('/repeat-me'),
+			filenameTemplate: 'repeat-me.bin',
+		}])
+		const originalResult = original[0]
+		assert.equal(originalResult.outcome, 'created')
+		if (originalResult.outcome !== 'created') throw new Error('Task creation failed')
+		const originalTaskId = originalResult.taskId
+		await waitUntil(() => Task.get(originalTaskId)?.data.state === 'completed')
+		const repeatedRequestCount = server.requests.filter(request => request.url === '/repeat-me').length
+
+		const results = await Task.createAdmittedBatch([
+			{ ...TaskData.default(), url: `${server.url('/repeat-me')}#fragment`, filenameTemplate: 'ignored-duplicate.bin' },
+			{ ...TaskData.default(), url: server.url('/same-name-a'), filenameTemplate: 'shared-result.bin' },
+			{ ...TaskData.default(), url: server.url('/same-name-b'), filenameTemplate: 'shared-result.bin' },
+		])
+		assert.deepEqual(results.map(v => v.outcome), ['duplicate', 'created', 'created'])
+		assert.equal(recorded.notificationsCreateCalls.length, 1)
+		assert.equal(server.requests.filter(request => request.url === '/repeat-me').length, repeatedRequestCount)
+		const tasks = results.slice(1).map(result => {
+			if (result.outcome !== 'created') throw new Error('Task creation failed')
+			return Task.get(result.taskId)!
+		})
+		await waitUntil(() => tasks.every(task => task.data.state === 'completed'))
+		const names = tasks.map(task => path.basename(task.data.completedFilePath!)).sort()
+		assert.deepEqual(names, ['shared-result.bin', 'shared-result_001.bin'])
+		assert.deepEqual(tasks.map(task => path.basename(task.data.filename!)).sort(), names)
+		assert.deepEqual(tasks.map(task => new Uint8Array(fs.readFileSync(task.data.completedFilePath!))).sort(
+			(a, b) => a[0] - b[0]), [payloadA, payloadB].sort((a, b) => a[0] - b[0]))
 	})
 
 	it('reuses only checkpointed ranges and re-downloads uncheckpointed tail after an abrupt host crash', async () => {

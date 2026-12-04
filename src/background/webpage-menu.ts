@@ -68,6 +68,8 @@ export type WebpageMenuOutcome =
 	| { outcome: 'ignored-unsupported-link' }
 	| { outcome: 'options-dialog'; url: string }
 	| { outcome: 'task-created'; task: unknown }
+	| { outcome: 'task-duplicate' }
+	| { outcome: 'task-failed'; error: string }
 
 function isWebpageMenuAction(action: string): action is WebpageMenuAction {
 	return (WEBPAGE_MENU_ACTIONS as readonly string[]).includes(action)
@@ -146,6 +148,12 @@ export async function handleWebpageMenuAction(
 		...(action === 'paused' ? { state: 'paused' as const } : {}),
 	}
 	const task = await deps.createTask(taskData)
+	if (task && typeof task === 'object' && 'outcome' in task) {
+		const result = task as { outcome: string; error?: string }
+		if (result.outcome === 'duplicate') return { outcome: 'task-duplicate' }
+		if (result.outcome === 'failed')
+			return { outcome: 'task-failed', error: result.error || 'Task creation failed' }
+	}
 	return { outcome: 'task-created', task }
 }
 

@@ -1,7 +1,8 @@
-import { removeBrowserDownload, isValidProtocolURL } from "../common/common.js";
+import { isValidProtocolURL } from "../common/common.js";
 import { M, applyI18n } from "../util/webext/i18n.js";
 import { importTemplate } from "../util/dom.js";
 import { TaskData } from "../common/task-data.js";
+import type { TaskFormItem } from "./task-form.js";
 import { Timer } from "../util/promise.js";
 import { remoteSettings } from "../common/settings.js";
 
@@ -9,8 +10,7 @@ export abstract class URLProviderElement extends HTMLElement {
 	defaultFilenameTemplate?: string
 	init() { this.classList.add('url-provider') }
 	abstract update(tabId: number): void
-	abstract get(): Partial<TaskData>[]
-	doAfterSubmitting() { }
+	abstract get(): TaskFormItem[]
 }
 
 class BatchDescriptor {
@@ -327,12 +327,12 @@ customElements.define('convert-url-provider', class extends ListURLProviderEleme
 		})
 	}
 
-	doAfterSubmitting() {
-		if (!this.removeAfterImport.checked) return
-		for (const data of this.get()) {
-			const downloadId = this.downloadIdMap.get(data)
-			if (downloadId) void removeBrowserDownload(downloadId)
-		}
+	get(): TaskFormItem[] {
+		const items = super.get()
+		if (!this.removeAfterImport.checked) return items
+		return items.map(item => ({
+			...item, removeSourceDownloadId: this.downloadIdMap.get(item),
+		}))
 	}
 })
 

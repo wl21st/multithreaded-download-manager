@@ -101,7 +101,7 @@ localSettings.listen('iconClickAction', value => {
 setupWebpageContextMenu({
 	openPanelIn,
 	openPopupWindow,
-	createTask: data => Task.create(data),
+	createTask: data => Task.createAdmittedBatch([data]).then(results => results[0]),
 	getURL: path => browser.runtime.getURL(path),
 	listenVisibility: fn => localSettings.listen('addContextMenuToLink', fn),
 	listenMenuType: fn => localSettings.listen('addContextMenuToLinkType', fn),
@@ -240,13 +240,16 @@ function autoImportExtHandler(download: browser.downloads.DownloadItem) {
 	if (!isValidProtocolURL(download.url)) return
 	if (!download.byExtensionId ||
 		!autoImportExtSet.has(download.byExtensionId)) return
-	void removeBrowserDownload(download.id)
-	void Task.create({
+	const sourceDownloadId = download.id
+	const data = {
 		...TaskData.default(),
 		url: download.url,
 		referrer: download.referrer,
 		filenameTemplate: "*text*",
 		text: download.filename.replace(/[\\\/]*$/, '').replace(/.*[\\\/]/, ''),
+	}
+	void Task.createAdmittedBatch([data]).then(([result]) => {
+		if (result?.outcome === 'created') void removeBrowserDownload(sourceDownloadId)
 	})
 }
 localSettings.listen('autoImportExtList', list => {

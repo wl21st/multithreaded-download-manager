@@ -4,7 +4,8 @@ import './monitor.js'
 
 import { isWebExtOOPDisabled } from './webext-oop.js';
 import { registerRemoteHandler } from "../util/webext/remote.js";
-import { MultithreadedTaskData, TaskData } from "../common/task-data.js";
+import { MultithreadedTaskData, TaskData, TaskCreationResult } from "../common/task-data.js";
+import { removeBrowserDownload } from "../common/common.js";
 import { Task } from "./task.js";
 import { openPopupWindow, openOptions } from "./open-window.js";
 import { SimpleMutableFile } from "../util/storage.js";
@@ -40,7 +41,19 @@ export class BackgroundRemote {
 	requestTaskSyncInit() { Task.syncInit(); Task.updateBadge() }
 
 	async createTask(data: MultithreadedTaskData) {
-		return (await Task.create(data)).id
+		return (await this.createTasks([data]))[0]
+	}
+
+	async createTasks(
+		dataList: MultithreadedTaskData[], sourceDownloadIds?: (number | null)[],
+	): Promise<TaskCreationResult[]> {
+		const results = await Task.createAdmittedBatch(dataList)
+		if (sourceDownloadIds) await Promise.all(results.map(async (result, index) => {
+			const id = sourceDownloadIds[index]
+			if (result.outcome === 'created' && typeof id === 'number')
+				await removeBrowserDownload(id)
+		}))
+		return results
 	}
 
 	callTaskMethod(id: number, method: 'start' | 'pause' | 'reset' | 'remove') {
