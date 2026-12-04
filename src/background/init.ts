@@ -99,7 +99,7 @@ localSettings.listen('iconClickAction', value => {
 
 const linkMenuId = browser.menus.create({
 	id: 'link-context-menu',
-	title: M('downloadWith', M.extensionName),
+	title: M('downloadWith', 'MDM'),
 	contexts: ['link', 'selection'],
 	documentUrlPatterns: ['http://*/*', 'https://*/*'],
 	onclick: function ({ linkUrl, selectionText }, { url: tabURL }) {
