@@ -230,6 +230,36 @@ describe('Task & MultithreadedTask lifecycle integration', () => {
 		task.remove()
 	})
 
+	it('preserves captured tabTitle across Content-Disposition filename updates and editData', async () => {
+		const payload = makeTestPayload(2048)
+		server.setRoute('/download-endpoint', {
+			data: payload,
+			acceptRanges: true,
+			chunkSize: 1024,
+			contentDisposition: 'attachment; filename="archive.tar.gz"',
+		})
+
+		const task = await Task.create({
+			...TaskData.default(),
+			url: server.url('/download-endpoint'),
+			tabTitle: 'Project Files',
+			filenameTemplate: '%title - *name*',
+			storageAPI: 'SegmentedFile',
+			maxThreads: 1,
+			minChunkSize: 1,
+			maxRetries: 1,
+		} as MultithreadedTaskData)
+
+		await waitUntil(() => task.data.state === 'completed')
+		assert.equal(task.data.filename, 'Project Files - archive.tar.gz')
+
+		// Editing an editable task also keeps captured tabTitle
+		task.reset()
+		task.editData({ filenameTemplate: '%title/*name*' })
+		assert.equal(task.data.filename, 'Project Files/archive.tar.gz')
+		task.remove()
+	})
+
 	it('fails on checksum mismatch, browser download error, and browser download onErased', async () => {
 		const payload = makeTestPayload(1024)
 		server.setRoute('/bad-sum.bin', { data: payload })

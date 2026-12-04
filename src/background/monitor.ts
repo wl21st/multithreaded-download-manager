@@ -70,6 +70,17 @@ const trackRedirect: Parameters<typeof browser.webRequest.onBeforeRedirect.addLi
 		})
 	}
 
+async function resolveTabTitle(tabId: number): Promise<string | undefined> {
+	if (tabId < 0) return undefined
+	try {
+		const tab = await browser.tabs.get(tabId)
+		if (!tab || tab.url === 'about:blank') return undefined
+		const title = (tab.title || '').trim()
+		if (!title || title === 'about:blank') return undefined
+		return title
+	} catch { return undefined }
+}
+
 export function monitorDownloadListener({
 	requestId, method, url, originUrl, responseHeaders, statusCode, tabId, type,
 }: OnHeadersReceivedDetails): BlockingResponse | Promise<BlockingResponse> {
@@ -136,59 +147,75 @@ export function monitorDownloadListener({
 	}
 
 	if (S.monitorDownloadType === 'downloadDirectly') {
-		return Task.createAdmittedBatch([completeData]).then(([result]) => {
-			if (result.outcome === 'failed') {
-				console.error('Failed to create monitored download:', result.error)
-				return {}
-			}
-			void closeBlankTab()
-			return { cancel: true }
-		})
-	}
-
-	const portName = `monitor-${encodeURIComponent(requestId)}`
-	const popupURL = new URL(browser.runtime.getURL('dialog/edit.html'))
-	const params = popupURL.searchParams
-	params.set('portName', portName)
-	for (const [key, value] of Object.entries(paramData)) params.set(key, value)
-	if (submittedUrl !== url) params.set('submittedUrl', submittedUrl)
-	params.set('filenameTemplate', resolveFilenameTemplate(completeData))
-	if (contentLength !== undefined) params.set('totalSize', contentLength + '')
-	if (!acceptRanges) params.set('noRange', '1')
-
-	const setHeader = (name: string, value: string, header?: HttpHeader) => {
-		if (header) {
-			header.value = value
-			header.binaryValue = undefined
-		} else
-			responseHeaders!.push({ name, value })
-	}
-
-	const result = new Promise<BlockingResponse>(resolve => {
-		portListeners.set(portName, async port => {
-			// Bug 1392067 fixed in Firefox 61 (onDisconnect not fired on close)
-			port.onDisconnect.addListener(() => resolve({ cancel: true }))
-			port.onMessage.addListener(({ action, type, filenameTemplate }: any) => {
-				if (action === 'continue') {
-					if (type === 'default') { resolve({}); return }
+		return resolveTabTitle(tabId)
+			.then(tabTitle => Task.createAdmittedBatch([{
+				...completeData,
+				...(tabTitle ? { tabTitle } : {}),
+			}]))
+			.then(([result]) => {
+				if (result.outcome === 'failed') {
+					console.error('Failed to create monitored download:', result.error)
+					return {}
 				}
-				setHeader('Content-Type', getBuiltinActionContentType(type),
-					contentTypeHeader)
-				const filename = resolveFilenameTemplate(
-					{ ...completeData, filenameTemplate })
-				setHeader('Content-Disposition',
-					`inline; filename*=UTF-8''${encodeURIComponent(filename)}`,
-					contentDispositionHeader)
-				setHeader(cachedMarker, '1', cachedMarkerHeader)
-				resolve({ responseHeaders })
+				void closeBlankTab()
+				return { cancel: true }
 			})
-		})
-		setTimeout(() => { if (portListeners.delete(portName)) resolve({}) }, 15000)
-	})
-	result.then(({ cancel }) => { if (cancel) closeBlankTab() })
+	}
 
-	openPopupWindow(popupURL.href)
-	return result
+	const openPrompt = (tabTitle?: string): BlockingResponse | Promise<BlockingResponse> => {
+		const resolvedCompleteData: TaskData = {
+			...completeData,
+			...(tabTitle ? { tabTitle } : {}),
+		}
+		const portName = `monitor-${encodeURIComponent(requestId)}`
+		const popupURL = new URL(browser.runtime.getURL('dialog/edit.html'))
+		const params = popupURL.searchParams
+		params.set('portName', portName)
+		for (const [key, value] of Object.entries(paramData)) params.set(key, value)
+		if (submittedUrl !== url) params.set('submittedUrl', submittedUrl)
+		if (tabTitle) params.set('tabTitle', tabTitle)
+		params.set('filenameTemplate', resolveFilenameTemplate(resolvedCompleteData))
+		if (contentLength !== undefined) params.set('totalSize', contentLength + '')
+		if (!acceptRanges) params.set('noRange', '1')
+
+		const setHeader = (name: string, value: string, header?: HttpHeader) => {
+			if (header) {
+				header.value = value
+				header.binaryValue = undefined
+			} else
+				responseHeaders!.push({ name, value })
+		}
+
+		const result = new Promise<BlockingResponse>(resolve => {
+			let timeoutId: ReturnType<typeof setTimeout> | undefined
+			portListeners.set(portName, async port => {
+				if (timeoutId !== undefined) clearTimeout(timeoutId)
+				// Bug 1392067 fixed in Firefox 61 (onDisconnect not fired on close)
+				port.onDisconnect.addListener(() => resolve({ cancel: true }))
+				port.onMessage.addListener(({ action, type, filenameTemplate }: any) => {
+					if (action === 'continue') {
+						if (type === 'default') { resolve({}); return }
+					}
+					setHeader('Content-Type', getBuiltinActionContentType(type),
+						contentTypeHeader)
+					const filename = resolveFilenameTemplate(
+						{ ...resolvedCompleteData, filenameTemplate })
+					setHeader('Content-Disposition',
+						`inline; filename*=UTF-8''${encodeURIComponent(filename)}`,
+						contentDispositionHeader)
+					setHeader(cachedMarker, '1', cachedMarkerHeader)
+					resolve({ responseHeaders })
+				})
+			})
+			timeoutId = setTimeout(() => { if (portListeners.delete(portName)) resolve({}) }, 15000)
+		})
+		result.then(({ cancel }) => { if (cancel) closeBlankTab() })
+
+		openPopupWindow(popupURL.href)
+		return result
+	}
+
+	return tabId >= 0 ? resolveTabTitle(tabId).then(openPrompt) : openPrompt()
 }
 localSettings.listen('monitorDownload', value => {
 	const { onBeforeRedirect, onCompleted, onErrorOccurred, onHeadersReceived } =

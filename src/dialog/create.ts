@@ -87,8 +87,14 @@ export async function initCreateDialog(href = location.href) {
 	void taskForm.loadDefaultNetworkOptions()
 
 	taskForm.getDataList = () => {
-		const referrer = referrerSelect.selectedOptions[0]?.dataset['url']
-		return activeURLProvider().get().map(item => ({ referrer, ...item }))
+		const selected = referrerSelect.selectedOptions[0]
+		const referrer = selected?.dataset['url']
+		const tabTitle = selected?.dataset['title'] || undefined
+		return activeURLProvider().get().map(item => ({
+			referrer,
+			...(tabTitle ? { tabTitle } : {}),
+			...item,
+		}))
 	}
 	taskForm.getDefaultFilenameTemplate =
 		() => activeURLProvider().defaultFilenameTemplate || ''
@@ -122,6 +128,7 @@ export async function initCreateDialog(href = location.href) {
 			option.textContent = (tab.title ? (tab.title + ' | ') : '') + tab.url
 			option.value = '' + tab.id
 			option.dataset['url'] = tab.url
+			option.dataset['title'] = (tab.title || '').trim()
 			referrerSelect.appendChild(option)
 		}
 		for (const tab of tabs) appendTabOption(tab)
