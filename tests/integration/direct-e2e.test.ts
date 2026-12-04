@@ -157,6 +157,37 @@ describe('End-to-end direct-to-disk download lifecycle (real native-host/host.mj
 		assert.equal(fs.existsSync(reloaded.data.completedFilePath!), false)
 	})
 
+	it('reconciles a completed publication after Firefox loses the finalization reply', async () => {
+		const { createTaskDestinationSnapshot, validateDestinationConfig } = await import('../../src/background/destination.js')
+		webextEnv.enableRealNativeHostBridge(true)
+		const destDir = mkTmp()
+		const taskId = 98
+		const destination = createTaskDestinationSnapshot(taskId, await validateDestinationConfig({
+			destinationMode: 'explicitFolder', destinationPath: destDir,
+		}))
+		const { taskUuid, rootPath } = destination
+		const filename = 'recovered-publication.bin'
+		const payload = makeTestPayload(4096)
+		const totalSize = payload.byteLength
+		await nativeHostClient.openTask({ taskUuid, rootPath, isResume: false, expectedTotalSize: totalSize })
+		await nativeHostClient.writeChunk({ taskUuid, offset: 0, data: payload })
+		const published = await nativeHostClient.finalizeTask({ taskUuid, relativeTargetPath: filename, expectedTotalSize: totalSize })
+		const record = path.join(destDir, '.mdm-partial', `${taskUuid}.publication.json`)
+		assert.ok(fs.existsSync(record))
+		nativeHostClient.disconnect()
+		await webextEnv.closeRealNativeHosts()
+
+		const task = await Task.create({
+			...TaskData.default(), url: server.url('/no-refetch'), state: 'saving', filenameTemplate: filename,
+			storageAPI: 'DirectFile', totalSize, destination, finalizationReady: true,
+		} as MultithreadedTaskData, taskId)
+		await waitUntil(() => task.data.state === 'completed')
+		await waitUntil(() => !fs.existsSync(record))
+		assert.equal(task.data.completedFilePath, published.completedFilePath)
+		assert.deepEqual(new Uint8Array(fs.readFileSync(published.completedFilePath)), payload)
+		assert.equal(server.requests.length, 0)
+	})
+
 	it('reuses only checkpointed ranges and re-downloads uncheckpointed tail after an abrupt host crash', async () => {
 		const { NativeHostClient } = await import('../../src/background/native-host-client.js')
 		webextEnv.enableRealNativeHostBridge(true)

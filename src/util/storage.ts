@@ -102,6 +102,11 @@ export class SimpleStorage {
 		return idbRequest(this.objectStore('readwrite').put(value, key))
 	}
 
+	async setCommitted(key: IDBValidKey, value: unknown) {
+		const store = this.objectStore('readwrite')
+		await Promise.all([idbTransaction(store.transaction), idbRequest(store.put(value, key))])
+	}
+
 	async insert<T>(key: IDBValidKey, fn: () => T) {
 		const store = this.objectStore('readwrite')
 		const cursor = await idbRequest(

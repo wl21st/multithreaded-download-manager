@@ -160,7 +160,7 @@ export abstract class Connection {
 		const result = concatTypedArray(this.pendingData)
 		if (result && result.length) {
 			if (maxBytes !== undefined && maxBytes > 0 && result.length > maxBytes) {
-				const slice = result.subarray(0, maxBytes)
+				const slice = result.slice(0, maxBytes)
 				const remainder = result.subarray(maxBytes)
 				this.pendingData = [remainder]
 				this._bufferedBytes = remainder.byteLength

@@ -2,6 +2,7 @@ import { describe, it, afterEach } from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import * as fs from 'node:fs'
+import { link } from 'node:fs/promises'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -30,6 +31,58 @@ describe('native-host fs-ops integration', () => {
 		while (tempDirs.length) {
 			fs.rmSync(tempDirs.pop()!, { recursive: true, force: true })
 		}
+	})
+
+	it('retains the checkpoint when the destination cannot publish without replacement', async () => {
+		const { createHostOperations } = await loadFsOps()
+		const rootPath = mkTmp()
+		const file = path.join(rootPath, 'existing.bin')
+		fs.writeFileSync(file, 'existing')
+		const ops = createHostOperations({ link: async () => {
+			throw Object.assign(new Error('hard links unavailable'), { code: 'ENOTSUP' })
+		} })
+		const taskUuid = 'task-no-hardlink'
+		const opened = await ops.openTask({ taskUuid, rootPath, isResume: false, expectedTotalSize: 1 })
+		try {
+			await ops.writeChunk({ taskUuid, offset: 0, dataBase64: 'YQ==' })
+			await assert.rejects(ops.finalizeTask({ taskUuid, relativeTargetPath: 'existing.bin', expectedTotalSize: 1 }),
+				{ code: 'IO_ERROR' })
+			assert.equal(fs.readFileSync(file, 'utf8'), 'existing')
+			assert.equal(fs.readFileSync(opened.partialPath, 'utf8'), 'a')
+			assert.ok(fs.existsSync(opened.metaPath))
+			assert.equal(fs.existsSync(path.join(rootPath, 'existing (1).bin')), false)
+		} finally { await ops.closeAll() }
+	})
+
+	it('recovers the collision-resolved filename after an interrupted publication', async () => {
+		const { createHostOperations, PARTIAL_DIR_NAME } = await loadFsOps()
+		const rootPath = mkTmp()
+		const taskUuid = 'task-interrupted-publish'
+		const params = { taskUuid, rootPath, relativeTargetPath: 'done.bin', expectedTotalSize: 1 }
+		fs.writeFileSync(path.join(rootPath, 'done.bin'), 'existing')
+		const interrupted = createHostOperations({ link: async (source: string, target: string) => {
+			await link(source, target)
+			throw Object.assign(new Error('interrupted after creating the final link'), { code: 'EIO' })
+		} })
+		const opened = await interrupted.openTask({ ...params, isResume: false })
+		try {
+			await interrupted.writeChunk({ taskUuid, offset: 0, dataBase64: 'YQ==' })
+			await assert.rejects(interrupted.finalizeTask(params), { code: 'IO_ERROR' })
+			assert.ok(fs.existsSync(opened.partialPath))
+		} finally { await interrupted.closeAll() }
+
+		const recovered = createHostOperations()
+		try {
+			const saved = await recovered.finalizeTask(params)
+			assert.equal(saved.finalRelativePath, 'done (1).bin')
+			assert.deepEqual(await recovered.finalizeTask(params), saved)
+			assert.equal(fs.readFileSync(saved.completedFilePath, 'utf8'), 'a')
+			assert.equal(fs.readFileSync(path.join(rootPath, 'done.bin'), 'utf8'), 'existing')
+			assert.equal(fs.existsSync(path.join(rootPath, 'done (2).bin')), false)
+			await recovered.cleanupTask({ taskUuid, rootPath })
+			assert.equal(fs.existsSync(path.join(rootPath, PARTIAL_DIR_NAME, `${taskUuid}.publication.json`)), false)
+			assert.ok(fs.existsSync(saved.completedFilePath))
+		} finally { await recovered.closeAll() }
 	})
 
 	it('writes out-of-order chunks, checkpoints, verifies SHA-256, and finalizes Unicode paths collision-free', async () => {

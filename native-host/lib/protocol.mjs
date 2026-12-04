@@ -279,6 +279,9 @@ export function validateRequest(msg) {
 			break
 		case 'finalizeTask':
 			assertTaskUuid(params.taskUuid)
+			if (params.rootPath !== undefined) {
+				assertValidString(params.rootPath, 'params.rootPath', { code: ERROR_CODES.FILENAME_INVALID })
+			}
 			assertValidString(params.relativeTargetPath, 'params.relativeTargetPath', { code: ERROR_CODES.FILENAME_INVALID })
 			assertNonNegativeSafeInt(params.expectedTotalSize, 'params.expectedTotalSize')
 			if (params.checksum !== undefined && params.checksum !== null && params.checksum !== '') {

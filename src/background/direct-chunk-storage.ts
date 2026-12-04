@@ -61,10 +61,6 @@ export class DirectFileChunkStorage extends ChunkStorage {
 		return this.committedRanges.map(r => [r[0], r[1]] as [number, number])
 	}
 
-	getInflightBytes() {
-		return this.inflightBytes
-	}
-
 	getInflightFrames() {
 		return this.inflightFrames
 	}
@@ -263,11 +259,12 @@ export class DirectFileChunkStorage extends ChunkStorage {
 			throw new NativeHostError('VOLUME_UNAVAILABLE', 'Direct storage destination is missing')
 		}
 		if (!this.isOpen) {
-			await this.openForTransfer({ isResume: true, expectedTotalSize: params.expectedTotalSize })
+			await validateExistingTaskDestination(this.destination, this.client)
 		}
 		const res = await this.checkpointSection.sync(async () => {
 			return await this.client.finalizeTask({
 				taskUuid: this.destination!.taskUuid,
+				rootPath: this.destination!.realRoot || this.destination!.rootPath,
 				relativeTargetPath: params.relativeTargetPath,
 				expectedTotalSize: params.expectedTotalSize,
 				checksum: params.checksum,
@@ -277,6 +274,14 @@ export class DirectFileChunkStorage extends ChunkStorage {
 		this.finalized = true
 		this.detachDisconnectListener()
 		return res
+	}
+
+	async acknowledgePublication() {
+		const dest = this.destination
+		if (dest) {
+			await validateExistingTaskDestination(dest, this.client)
+			await this.client.cleanupTask({ taskUuid: dest.taskUuid, rootPath: dest.realRoot || dest.rootPath })
+		}
 	}
 
 	async abortTransfer() {
@@ -314,6 +319,7 @@ export class DirectFileChunkStorage extends ChunkStorage {
 	async delete() {
 		if (this.finalized) {
 			this.detachDisconnectListener()
+			await this.acknowledgePublication()
 			return
 		}
 		await this.reset()

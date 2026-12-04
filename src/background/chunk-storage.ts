@@ -128,10 +128,23 @@ export class MutableFileChunkStorage extends ChunkStorage {
 		// other methods can still access the unlinked file
 	}
 
-	async* readSlices(totalSize: number) {
+	getCommittedRanges(): [number, number][] {
+		const ranges: [number, number][] = []
+		for (let i = 1; i < this.persistenceData.length; i += 2) {
+			const length = this.persistenceData[i + 1]
+			if (length) ranges.push([this.persistenceData[i], length])
+		}
+		return ranges
+	}
+
+	async* readSlices(end: number, start = 0) {
 		const SLICE_SIZE = 1024 * 1024 * 16
-		for (let position = 0; position < totalSize; position += SLICE_SIZE)
-			yield await this.file.read(SLICE_SIZE, position)
+		for (let position = start; position < end; position += SLICE_SIZE) {
+			const length = Math.min(SLICE_SIZE, end - position)
+			const data = await this.file.read(length, position)
+			if (data.byteLength !== length) throw new Error('Legacy payload is shorter than its checkpoint.')
+			yield data
+		}
 	}
 }
 

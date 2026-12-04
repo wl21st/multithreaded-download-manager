@@ -144,6 +144,40 @@ describe('Legacy IndexedDB task transition integration', () => {
 		segDBAfter.close()
 	})
 
+	it('migrates MutableFile checkpoint ranges without including holes or checkpoint bytes', async () => {
+		const { MutableFileChunkStorage } = await import('../../src/background/chunk-storage.js')
+		const { streamLegacyTaskToDirectStorage } = await import('../../src/background/legacy-migration.js')
+		const destDir = mkTmp()
+		await webextEnv.setStorage({ destinationMode: 'explicitFolder', destinationPath: destDir })
+		webextEnv.enableRealNativeHostBridge(true)
+
+		const totalSize = 6
+		const checkpoint = new Float64Array([4, 0, 2, 4, 2])
+		const fileBytes = new Uint8Array(totalSize + checkpoint.byteLength)
+		fileBytes.set([11, 22, 0, 0, 55, 66])
+		fileBytes.set(new Uint8Array(checkpoint.buffer), totalSize)
+		const legacyStorage = new MutableFileChunkStorage(83)
+		legacyStorage.file = {
+			read: async (length: number, offset: number) => fileBytes.slice(offset, offset + length).buffer,
+		} as typeof legacyStorage.file
+		await legacyStorage.load(totalSize)
+
+		const { destination, committedRanges } = await streamLegacyTaskToDirectStorage({
+			taskId: 83, legacyStorage, storageAPI: 'MutableFile', totalSize, finalizationReady: false,
+		})
+		assert.deepEqual(committedRanges, [[0, 2], [4, 2]])
+		const reopened = await nativeHostClient.openTask({
+			taskUuid: destination.taskUuid, rootPath: destination.rootPath, isResume: true, expectedTotalSize: totalSize,
+		})
+		assert.equal(reopened.partialSize, totalSize)
+		assert.deepEqual(reopened.committedRanges, [[0, 2], [4, 2]])
+		await nativeHostClient.writeChunk({ taskUuid: destination.taskUuid, offset: 2, data: new Uint8Array([33, 44]) })
+		const saved = await nativeHostClient.finalizeTask({
+			taskUuid: destination.taskUuid, relativeTargetPath: 'legacy-recovered.bin', expectedTotalSize: totalSize,
+		})
+		assert.deepEqual([...fs.readFileSync(saved.completedFilePath)], [11, 22, 33, 44, 55, 66])
+	})
+
 	it('allows finishing an already-ready legacy export or restarting onto DirectFile', async () => {
 		const task82 = Task.get(82)!
 		assert.ok(task82)

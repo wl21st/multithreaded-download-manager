@@ -2,7 +2,7 @@ import {
 	DownloadState, MultithreadedTaskData, TaskProgressItems
 } from "../common/task-data.js";
 import { ChunkStorage, ChunkStorageClass, ChunkStorageWriter } from "./chunk-storage.js";
-import { DIRECT_MAX_WRITE_FRAME_BYTES, DirectFileChunkStorage } from "./direct-chunk-storage.js";
+import { DIRECT_MAX_INFLIGHT_BYTES, DIRECT_MAX_WRITE_FRAME_BYTES, DirectFileChunkStorage } from "./direct-chunk-storage.js";
 import { Connection, ConnectionClass, StreamFilterConnection } from "./connection.js";
 import { Task } from "./task.js";
 import { assert, ReportedError, isAbortError, abortError } from "../util/error.js";
@@ -57,10 +57,14 @@ export class MultithreadedTask extends Task<MultithreadedTaskData> {
 	private finalization?: Promise<void>
 	private removed = false
 	private activeBrowserDownloadId?: number
-	private directReopenOnStart = false
+	private directStart?: object
+	private legacyMigrationInProgress = false
 	private directPumpActive = false
 	private directPumpQueued = false
+	private directQueuedBytes = 0
+	private readonly directWrites = new Set<Promise<void>>()
 
+	private static readonly startingDirectTasks = new Set<MultithreadedTask>()
 	private static readonly MAX_DIRECT_TASK_BUFFERED_BYTES = 8 * 1024 * 1024
 
 	private currentSize = 0
@@ -159,6 +163,7 @@ export class MultithreadedTask extends Task<MultithreadedTaskData> {
 	private static remainingSimultaneousTasks() {
 		let n = S.simultaneousTasks
 		if (n === '') return Infinity
+		n -= this.startingDirectTasks.size
 		for (const task of Task.list)
 			if (task.data.type === this.name && task.data.state === 'downloading')
 				n--
@@ -231,6 +236,9 @@ export class MultithreadedTask extends Task<MultithreadedTaskData> {
 		const directStorage = this.getDirectStorage()
 		if (directStorage && this.data.destination) {
 			directStorage.setDestination(this.data.destination)
+			if (isLoaded && this.data.state === 'completed' && this.data.completedFilePath) {
+				void directStorage.acknowledgePublication().catch(() => { })
+			}
 		}
 
 		if (isLoaded && this.data.totalSize !== undefined) {
@@ -240,21 +248,17 @@ export class MultithreadedTask extends Task<MultithreadedTaskData> {
 				this.lastChunk = new Chunk(this.firstChunk,
 					new ChunkStorageWriter(undefined, this.data.totalSize))
 				this.currentSize = this.data.totalSize
-			} else if (this.data.canResume) {
-				if (directStorage) {
-					this.directReopenOnStart = true
-				} else if (chunkStorageClass) {
-					let chunk: Chunk | undefined = undefined
-					this.currentSize = 0
-					for (const w of (await this.chunkStorage.load(this.data.totalSize))
-						.sort((v0, v1) => v0.startPosition - v1.startPosition)) {
-						chunk = new Chunk(chunk, w)
-						if (!this.firstChunk) this.firstChunk = chunk
-						this.currentSize += chunk.currentSize
-					}
-					if (chunk) this.lastChunk = new Chunk(chunk,
-						new ChunkStorageWriter(undefined, this.data.totalSize))
+			} else if (this.data.canResume && !directStorage && chunkStorageClass) {
+				let chunk: Chunk | undefined = undefined
+				this.currentSize = 0
+				for (const w of (await this.chunkStorage.load(this.data.totalSize))
+					.sort((v0, v1) => v0.startPosition - v1.startPosition)) {
+					chunk = new Chunk(chunk, w)
+					if (!this.firstChunk) this.firstChunk = chunk
+					this.currentSize += chunk.currentSize
 				}
+				if (chunk) this.lastChunk = new Chunk(chunk,
+					new ChunkStorageWriter(undefined, this.data.totalSize))
 			}
 		}
 
@@ -296,7 +300,7 @@ export class MultithreadedTask extends Task<MultithreadedTaskData> {
 	}
 
 	async start() {
-		if (this.removed || !DownloadState.canStart(this.data.state)) return
+		if (this.removed || this.directStart || this.legacyMigrationInProgress || !DownloadState.canStart(this.data.state)) return
 		if (this.data.legacyTransitionState === 'pending') {
 			this.fail(new ReportedError(
 				M.e_legacyTransitionRequired ||
@@ -314,30 +318,29 @@ export class MultithreadedTask extends Task<MultithreadedTaskData> {
 
 		const directStorage = this.getDirectStorage()
 		if (directStorage) {
-			await this.flushBeforeRemove.sync(() => { })
-			if (this.removed || !DownloadState.canStart(this.data.state)) return
+			const start = this.directStart = {}
+			MultithreadedTask.startingDirectTasks.add(this)
 			try {
-				const isResume = Boolean(
-					this.data.destination &&
-					this.data.canResume &&
-					this.data.totalSize !== undefined &&
-					!this.data.finalizationReady
-				)
-				const opened = await directStorage.openForTransfer({
-					isResume,
-					expectedTotalSize: this.data.totalSize,
+				await this.flushBeforeRemove.sync(async () => {
+					if (this.directStart !== start) return
+					const totalSize = this.data.totalSize
+					const isResume = Boolean(this.data.destination && this.data.canResume && totalSize !== undefined)
+					const opened = await directStorage.openForTransfer({ isResume, expectedTotalSize: totalSize })
+					if (this.directStart !== start) return
+					this.update({ destination: opened.destination })
+					if (isResume && totalSize !== undefined) {
+						this.firstChunk = undefined
+						this.lastChunk = undefined
+						this.currentSize = 0
+						this.rebuildChunksFromRanges(directStorage, opened.committedRanges, totalSize)
+					}
 				})
-				this.directReopenOnStart = false
-				this.update({ destination: opened.destination })
-				if (isResume && this.data.totalSize !== undefined) {
-					this.firstChunk = undefined
-					this.lastChunk = undefined
-					this.currentSize = 0
-					this.rebuildChunksFromRanges(directStorage, opened.committedRanges, this.data.totalSize)
-				}
+				if (this.directStart !== start) return
 			} catch (error: any) {
-				if (!this.removed && !isAbortError(error)) this.fail(error)
+				if (this.directStart === start && !isAbortError(error)) this.fail(error)
 				return
+			} finally {
+				if (this.directStart === start) this.cancelDirectStart()
 			}
 		}
 
@@ -470,6 +473,7 @@ export class MultithreadedTask extends Task<MultithreadedTaskData> {
 	}
 
 	private checkConnectionTimeout(connection: Connection, checkNow: number) {
+		if (this.getDirectStorage() && connection.isPaused) return
 		const connected = connection.lastTransferTime !== undefined
 		const timeout = connected ? S.transferTimeout : S.connectionTimeout
 		if (timeout === '') return
@@ -484,14 +488,38 @@ export class MultithreadedTask extends Task<MultithreadedTaskData> {
 		for (const conn of this.connections.keys()) {
 			totalConnBuffered += conn.bufferedBytes
 		}
-		const totalBuffered = totalConnBuffered + directStorage.getInflightBytes()
+		const totalBuffered = totalConnBuffered + this.directQueuedBytes
 		const shouldPause =
 			totalBuffered >= MultithreadedTask.MAX_DIRECT_TASK_BUFFERED_BYTES ||
-			directStorage.availableWriteBudget() <= 0
+			this.directWriteBudget(directStorage) <= 0
 		for (const conn of this.connections.keys()) {
+			const wasPaused = conn.isPaused
 			conn.setPaused(shouldPause)
+			if (wasPaused && !conn.isPaused && conn.lastTransferTime !== undefined) {
+				conn.lastTransferTime = performance.now()
+			}
 		}
 		return !shouldPause
+	}
+
+	private directWriteBudget(storage: DirectFileChunkStorage) {
+		return Math.min(DIRECT_MAX_WRITE_FRAME_BYTES, DIRECT_MAX_INFLIGHT_BYTES - this.directQueuedBytes,
+			storage.availableWriteBudget())
+	}
+
+	private queueDirectWrite(storage: DirectFileChunkStorage, chunk: Chunk, data: Uint8Array) {
+		if (!data.byteLength) return Promise.resolve()
+		this.directQueuedBytes += data.byteLength
+		const write = chunk.writer.write(data).finally(() => {
+			this.directQueuedBytes -= data.byteLength
+			this.directWrites.delete(write)
+			if (this.data.state === 'downloading') {
+				this.updateDirectBackpressure(storage)
+				this.scheduleDirectPump()
+			}
+		})
+		this.directWrites.add(write)
+		return write
 	}
 
 	private scheduleDirectPump() {
@@ -500,10 +528,10 @@ export class MultithreadedTask extends Task<MultithreadedTaskData> {
 			this.directPumpQueued = true
 			return
 		}
-		void this.runDirectPump()
+		this.runDirectPump()
 	}
 
-	private async runDirectPump() {
+	private runDirectPump() {
 		const directStorage = this.getDirectStorage()
 		if (!directStorage || this.directPumpActive) return
 		this.directPumpActive = true
@@ -512,23 +540,14 @@ export class MultithreadedTask extends Task<MultithreadedTaskData> {
 				this.directPumpQueued = false
 				if (this.data.state !== 'downloading') break
 
-				const hasCredit = this.updateDirectBackpressure(directStorage)
-				if (!hasCredit) {
-					try {
-						await directStorage.waitForWriteCredit()
-					} catch {
-						break
-					}
-					if (this.data.state !== 'downloading') break
-					this.updateDirectBackpressure(directStorage)
-				}
+				this.updateDirectBackpressure(directStorage)
 
 				const now = performance.now()
 				let pumpedAny = false
 				for (const connection of [...this.connections.keys()]) {
 					if (this.data.state !== 'downloading') break
-					if (directStorage.availableWriteBudget() <= 0) break
-					const budget = Math.min(DIRECT_MAX_WRITE_FRAME_BYTES, directStorage.availableWriteBudget())
+					const budget = this.directWriteBudget(directStorage)
+					if (budget <= 0) break
 					const receivedData = connection.read(budget)
 					if (!receivedData || !receivedData.byteLength) continue
 
@@ -545,12 +564,7 @@ export class MultithreadedTask extends Task<MultithreadedTaskData> {
 					chunk.currentSize += writtenData.byteLength
 					this.currentSize += writtenData.byteLength
 					this.updatedChunks.add(chunk)
-					void chunk.writer.write(writtenData).catch(() => { }).finally(() => {
-						if (this.data.state === 'downloading') {
-							this.updateDirectBackpressure(directStorage)
-							this.scheduleDirectPump()
-						}
-					})
+					void this.queueDirectWrite(directStorage, chunk, writtenData).catch(() => { })
 				}
 
 				if (this.updatedChunks.size) {
@@ -564,7 +578,7 @@ export class MultithreadedTask extends Task<MultithreadedTaskData> {
 						void conn.prepare()
 					}
 				}
-				if (pumpedAny && directStorage.availableWriteBudget() > 0) {
+				if (pumpedAny && this.directWriteBudget(directStorage) > 0) {
 					for (const conn of this.connections.keys()) {
 						if (conn.bufferedBytes > 0) {
 							this.directPumpQueued = true
@@ -582,7 +596,13 @@ export class MultithreadedTask extends Task<MultithreadedTaskData> {
 		const chunk = this.connections.get(connection)
 		if (!chunk) return true
 
-		const maxRead = this.getDirectStorage() ? DIRECT_MAX_WRITE_FRAME_BYTES : undefined
+		const directStorage = this.getDirectStorage()
+		const maxRead = directStorage ? this.directWriteBudget(directStorage) : undefined
+		if (maxRead !== undefined && maxRead <= 0) {
+			if (!this.directWrites.size) return true
+			await Promise.race(this.directWrites)
+			return false
+		}
 		const receivedData = connection.read(maxRead)
 		if (!receivedData) return true // return true if there is no more data
 		if (!receivedData.byteLength) { // length = 0: check timeout and return false
@@ -601,7 +621,7 @@ export class MultithreadedTask extends Task<MultithreadedTaskData> {
 		chunk.currentSize += writtenData.byteLength
 		this.currentSize += writtenData.byteLength
 		this.updatedChunks.add(chunk)
-		await chunk.writer.write(writtenData)
+		await (directStorage ? this.queueDirectWrite(directStorage, chunk, writtenData) : chunk.writer.write(writtenData))
 		return false
 	}
 
@@ -759,15 +779,13 @@ export class MultithreadedTask extends Task<MultithreadedTaskData> {
 					await directStorage.persist(this.currentSize, true)
 					await this.verifyChecksum()
 					if (this.removed) return
-					this.update({ finalizationReady: true, totalSize: this.currentSize })
-				} else {
-					await this.verifyChecksum()
+					await this.commitUpdate({ finalizationReady: true, totalSize: this.currentSize })
 				}
 				if (this.removed) return
 				const finalized = await this.finalizeDirectFile(directStorage, this.currentSize)
 				if (this.removed) return
 				this.logger.i(M.i_completed, finalized.completedFilePath)
-				this.update({
+				await this.commitUpdate({
 					completedFilePath: finalized.completedFilePath,
 					filename: finalized.finalRelativePath,
 					state: 'completed',
@@ -775,6 +793,7 @@ export class MultithreadedTask extends Task<MultithreadedTaskData> {
 					contentAvailable: false,
 					finalizationReady: false,
 				})
+				await directStorage.acknowledgePublication().catch(() => { })
 				return
 			}
 
@@ -945,7 +964,12 @@ export class MultithreadedTask extends Task<MultithreadedTaskData> {
 
 	private readonly flushBeforeRemove = new CriticalSection()
 
-	private removeAllConnections() {
+	private cancelDirectStart() {
+		this.directStart = undefined
+		MultithreadedTask.startingDirectTasks.delete(this)
+	}
+
+	private removeAllConnections(resetStorage = true) {
 		if (this.initialConnection) {
 			this.initialConnection.abort()
 			this.initialConnection = undefined
@@ -960,7 +984,12 @@ export class MultithreadedTask extends Task<MultithreadedTaskData> {
 			this.currentSize -= this.firstChunk.currentSize
 			this.firstChunk = undefined
 			this.lastChunk = undefined
-			this.chunkStorage.reset()
+			if (resetStorage) {
+				const storage = this.chunkStorage
+				if (storage instanceof DirectFileChunkStorage) {
+					void this.flushBeforeRemove.sync(() => storage.reset()).catch(() => { })
+				} else storage.reset()
+			}
 			// no need to flush after reset
 			this.syncProgress({ reset: true, ...this.getProgress() })
 		} else {
@@ -980,15 +1009,19 @@ export class MultithreadedTask extends Task<MultithreadedTaskData> {
 		this.startTime = undefined
 	}
 
+	editData(data: Partial<MultithreadedTaskData>) {
+		if (!this.legacyMigrationInProgress) super.editData(data)
+	}
+
 	pause() {
-		if (!DownloadState.canPause(this.data.state)) return
+		if (this.legacyMigrationInProgress || (!this.directStart && !DownloadState.canPause(this.data.state))) return
+		this.cancelDirectStart()
 		this.logger.i(M.i_pause)
 		this.update({ state: "paused" })
 		MultithreadedTask.startQueuedTasksTimer.startOnce()
 		this.removeAllConnections()
 		const directStorage = this.getDirectStorage()
 		if (directStorage) {
-			this.directReopenOnStart = true
 			void this.flushBeforeRemove.sync(async () => {
 				if (!this.removed && this.data.canResume) {
 					await directStorage.persist(this.data.totalSize, false)
@@ -1003,17 +1036,17 @@ export class MultithreadedTask extends Task<MultithreadedTaskData> {
 	}
 
 	reset() {
-		if (this.data.state === 'saving') return
+		if (this.data.state === 'saving' || this.legacyMigrationInProgress) return
 		this.logger.i(M.i_reset)
-		this.directReopenOnStart = false
+		this.cancelDirectStart()
 		this.update({ state: "paused", fileAccessId: null, completedFilePath: undefined,
 			destination: undefined, totalSize: undefined,
 			finalizationReady: false, contentAvailable: false, error: null })
 		this.lastChunk = undefined
 		MultithreadedTask.startQueuedTasksTimer.startOnce()
 		this.currentSize = this.firstChunk ? this.firstChunk.currentSize : 0
-		this.removeAllConnections()
 		const directStorage = this.getDirectStorage()
+		this.removeAllConnections(!directStorage)
 		if (directStorage) {
 			void this.flushBeforeRemove.sync(async () => {
 				await directStorage.reset()
@@ -1024,6 +1057,7 @@ export class MultithreadedTask extends Task<MultithreadedTaskData> {
 
 	remove() {
 		this.removed = true
+		this.cancelDirectStart()
 		if (this.activeBrowserDownloadId !== undefined) {
 			cancelBrowserDownloadResult(this.activeBrowserDownloadId)
 			void browser.downloads.cancel(this.activeBrowserDownloadId)
@@ -1031,7 +1065,7 @@ export class MultithreadedTask extends Task<MultithreadedTaskData> {
 		const wasCompleted = this.data.state === 'completed'
 		if (this.data.state === 'downloading')
 			this.update({ state: "paused" })
-		this.removeAllConnections()
+		this.removeAllConnections(false)
 		if (this.chunkStorage as ChunkStorage | undefined) {
 			const directStorage = this.getDirectStorage()
 			if (directStorage) {
@@ -1050,6 +1084,7 @@ export class MultithreadedTask extends Task<MultithreadedTaskData> {
 
 	fail(error: Error) {
 		if (this.data.state === 'failed') return
+		this.cancelDirectStart()
 		const e = ReportedError.convert(error, M.e_unknownError)
 		this.logger.e(e.fullMessage, e.detail)
 		this.update({ state: "failed", error: error.message })
@@ -1057,7 +1092,6 @@ export class MultithreadedTask extends Task<MultithreadedTaskData> {
 		this.removeAllConnections()
 		const directStorage = this.getDirectStorage()
 		if (directStorage) {
-			this.directReopenOnStart = true
 			void this.flushBeforeRemove.sync(() => directStorage.abortTransfer()).catch(() => { })
 		}
 	}
@@ -1089,112 +1123,119 @@ export class MultithreadedTask extends Task<MultithreadedTaskData> {
 	}
 
 	async migrateToDirectStorage() {
-		if (this.removed || this.data.state === 'completed' || this.data.state === 'saving') {
+		if (this.removed || this.legacyMigrationInProgress ||
+			this.data.state === 'completed' || this.data.state === 'saving') {
 			return { ok: false as const, error: 'Task cannot be migrated in its current state.' }
 		}
-		if (this.getDirectStorage()) {
-			return { ok: true as const }
-		}
-		const legacyAPI = (this.data.legacyStorageAPI || this.data.storageAPI) as 'SegmentedFile' | 'MutableFile'
+		if (this.getDirectStorage()) return { ok: true as const }
+		const legacyAPI = this.data.legacyStorageAPI || this.data.storageAPI
 		if (legacyAPI !== 'SegmentedFile' && legacyAPI !== 'MutableFile') {
 			return { ok: false as const, error: `Unsupported legacy storage backend: ${String(legacyAPI)}` }
 		}
-		this.removeAllConnections()
-		await this.flushBeforeRemove.sync(() => { })
+		const { finalizationReady, totalSize, checksum } = this.data
+		if (!finalizationReady && (!this.data.canResume || totalSize === undefined)) {
+			return { ok: false as const, error: 'The legacy task has no resumable checkpoint. Restart on Direct Storage to download it again.' }
+		}
+
+		this.legacyMigrationInProgress = true
 		const legacyStorage = this.chunkStorage
+		let staged: DirectFileChunkStorage | undefined
 		try {
+			this.removeAllConnections(false)
+			await this.flushBeforeRemove.sync(() => { })
 			const res = await streamLegacyTaskToDirectStorage({
-				taskId: this.id,
-				legacyStorage,
-				storageAPI: legacyAPI,
-				totalSize: this.data.totalSize,
-				finalizationReady: this.data.finalizationReady,
-				checksum: this.data.checksum,
-				relativeTargetPath: this.data.filename || `download-${this.id}`,
+				taskId: this.id, legacyStorage, storageAPI: legacyAPI, totalSize, finalizationReady, checksum,
 			})
+			staged = res.directStorage
+			if (this.removed) throw new Error('Task was removed during migration.')
+			await this.commitUpdate({
+				storageAPI: 'DirectFile',
+				destination: res.destination,
+				totalSize: res.totalSize,
+				state: 'paused',
+				legacyTransitionState: 'migrated',
+				legacyStagedBytes: undefined,
+				error: null,
+			})
+			if (this.removed) throw new Error('Task was removed during migration.')
 			res.directStorage.onError.listen(error => this.failStorage(error))
 			this.chunkStorageClass = DirectFileChunkStorage
 			this.chunkStorage = res.directStorage
-			await Promise.resolve(legacyStorage.delete()).catch(() => { })
+			staged = undefined
+			try { await legacyStorage.delete() } catch (error) { console.error(error) }
 
-			if (res.finalized) {
-				this.update({
-					storageAPI: 'DirectFile',
-					destination: res.destination,
-					completedFilePath: res.finalized.completedFilePath,
-					filename: res.finalized.finalRelativePath,
-					state: 'completed',
-					completedDate: new Date(),
-					contentAvailable: false,
-					finalizationReady: false,
-					legacyTransitionState: 'migrated',
-					legacyStagedBytes: undefined,
-					error: null,
-				})
-			} else {
-				this.directReopenOnStart = true
-				this.update({
-					storageAPI: 'DirectFile',
-					destination: res.destination,
-					state: 'paused',
-					legacyTransitionState: 'migrated',
-					legacyStagedBytes: undefined,
-					error: null,
-				})
-				if (this.data.totalSize !== undefined) {
-					this.firstChunk = undefined
-					this.lastChunk = undefined
-					this.rebuildChunksFromRanges(res.directStorage, res.committedRanges, this.data.totalSize)
-					this.syncProgress({ reset: true, ...this.getProgress() })
+			if (finalizationReady) {
+				this.currentSize = res.totalSize
+				await this.saveFile()
+				if ((this.data.state as string) !== 'completed') {
+					return { ok: false as const, error: this.data.error || 'The migrated task could not be published.' }
 				}
+			} else {
+				this.firstChunk = undefined
+				this.lastChunk = undefined
+				this.currentSize = 0
+				this.rebuildChunksFromRanges(res.directStorage, res.committedRanges, res.totalSize)
+				this.syncProgress({ reset: true, ...this.getProgress() })
 			}
 			return { ok: true as const }
 		} catch (error: any) {
+			if (staged) await staged.reset().catch(() => { })
 			const message = error instanceof Error ? error.message : String(error)
-			this.update({ error: message })
+			if (!this.removed) this.update({ error: message })
 			return { ok: false as const, error: message }
+		} finally {
+			this.legacyMigrationInProgress = false
 		}
 	}
 
 	async restartOnDirectStorage() {
-		if (this.removed || this.data.state === 'completed' || this.data.state === 'saving') {
+		if (this.removed || this.legacyMigrationInProgress || this.getDirectStorage() ||
+			this.data.state === 'completed' || this.data.state === 'saving') {
 			return { ok: false as const, error: 'Task cannot be restarted in its current state.' }
 		}
-		this.removeAllConnections()
-		await this.flushBeforeRemove.sync(() => { })
+		this.legacyMigrationInProgress = true
 		const oldStorage = this.chunkStorage
-		if (oldStorage) {
-			await Promise.resolve(oldStorage.delete()).catch(() => { })
+		try {
+			this.removeAllConnections(false)
+			await this.flushBeforeRemove.sync(() => { })
+			const directStorage = new DirectFileChunkStorage(this.id)
+			directStorage.onError.listen(error => this.failStorage(error))
+			await directStorage.init(false)
+			if (this.removed) throw new Error('Task was removed during restart.')
+			await this.commitUpdate({
+				storageAPI: 'DirectFile',
+				destination: undefined,
+				completedFilePath: undefined,
+				fileAccessId: null,
+				totalSize: undefined,
+				finalizationReady: false,
+				contentAvailable: false,
+				legacyTransitionState: 'migrated',
+				legacyStagedBytes: undefined,
+				state: 'paused',
+				error: null,
+			})
+			if (this.removed) throw new Error('Task was removed during restart.')
+			this.chunkStorageClass = DirectFileChunkStorage
+			this.chunkStorage = directStorage
+			this.firstChunk = undefined
+			this.lastChunk = undefined
+			this.currentSize = 0
+			try { await oldStorage.delete() } catch (error) { console.error(error) }
+			this.syncProgress({ reset: true, ...this.getProgress() })
+		} catch (error: any) {
+			const message = error instanceof Error ? error.message : String(error)
+			if (!this.removed) this.update({ error: message })
+			return { ok: false as const, error: message }
+		} finally {
+			this.legacyMigrationInProgress = false
 		}
-		const directStorage = new DirectFileChunkStorage(this.id)
-		directStorage.onError.listen(error => this.failStorage(error))
-		await directStorage.init(false)
-		this.chunkStorageClass = DirectFileChunkStorage
-		this.chunkStorage = directStorage
-		this.firstChunk = undefined
-		this.lastChunk = undefined
-		this.currentSize = 0
-		this.directReopenOnStart = false
-		this.update({
-			storageAPI: 'DirectFile',
-			destination: undefined,
-			completedFilePath: undefined,
-			fileAccessId: null,
-			totalSize: undefined,
-			finalizationReady: false,
-			contentAvailable: false,
-			legacyTransitionState: 'migrated',
-			legacyStagedBytes: undefined,
-			state: 'paused',
-			error: null,
-		})
-		this.syncProgress({ reset: true, ...this.getProgress() })
 		void this.start()
 		return { ok: true as const }
 	}
 
 	async finishLegacyExport() {
-		if (this.removed || this.getDirectStorage() || !this.data.finalizationReady || this.data.state === 'completed') {
+		if (this.removed || this.legacyMigrationInProgress || this.getDirectStorage() || !this.data.finalizationReady || this.data.state === 'completed') {
 			return { ok: false as const, error: 'Task is not eligible for legacy export completion.' }
 		}
 		if (this.data.state === 'failed') {

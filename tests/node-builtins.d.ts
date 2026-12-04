@@ -117,6 +117,7 @@ declare module 'node:fs' {
 }
 
 declare module 'node:fs/promises' {
+	export function link(existingPath: string, newPath: string): Promise<void>
 	export function readFile(path: string, encoding: 'utf-8' | 'utf8'): Promise<string>
 	export function readFile(path: string): Promise<BufferInstance>
 	export function writeFile(path: string, data: string | Uint8Array, encoding?: 'utf-8' | 'utf8'): Promise<void>

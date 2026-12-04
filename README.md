@@ -97,6 +97,8 @@ backend must provide filesystem-specific validation.
 
 Downloads write directly to the selected destination filesystem via a zero-dependency Node.js Firefox Native Messaging companion host (`native-host/host.mjs`).
 
+Publishing a completed download requires hard-link support on the destination filesystem. On filesystems such as exFAT and FAT32, publication fails and the partial file is retained.
+
 Install, verify, or uninstall the per-user Native Messaging host manifest:
 
 ```sh

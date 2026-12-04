@@ -107,11 +107,20 @@ export abstract class Task<Data extends TaskData = TaskData> {
 	abstract getChecksum(length: number): Promise<string>
 
 	protected update(data: Partial<Data>) {
+		this.applyUpdate(data)
+		void Task.storage.set(this.id, this.data)
+	}
+
+	protected async commitUpdate(data: Partial<Data>) {
+		await Task.storage.setCommitted(this.id, { ...this.data, ...data })
+		this.applyUpdate(data)
+	}
+
+	private applyUpdate(data: Partial<Data>) {
 		Object.assign(this.data, data)
 		if (data.state !== undefined) Task.updateBadge(data.state)
 		if (data.state === 'completed') Task.notifyCompleted()
 		void taskSyncRemote.update(this.id, data)
-		void Task.storage.set(this.id, this.data)
 	}
 
 	editData(data: Partial<Data>) {

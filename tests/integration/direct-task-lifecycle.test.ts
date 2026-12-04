@@ -259,6 +259,73 @@ describe('DirectFile MultithreadedTask lifecycle & backpressure integration', ()
 		task.remove()
 	})
 
+	it('coalesces concurrent Start calls and bounds queued writes while the helper is stalled', async () => {
+		const size = 24 * 1024 * 1024
+		const destDir = mkTmp()
+		server.setRoute('/stalled-helper.bin', {
+			data: new Uint8Array(size), acceptRanges: false, chunkSize: 64 * 1024, chunkDelayMs: 1,
+		})
+		await webextEnv.setStorage({ destinationMode: 'explicitFolder', destinationPath: destDir })
+		let opens = 0
+		let writes = 0
+		let releaseOpen = () => { }
+		webextEnv.setConnectNativeHandler(() => {
+			const onMessage = new MockWebExtEvent<(msg: any) => void>()
+			return {
+				name: 'multithreaded_download_manager_host', onMessage, disconnect() { },
+				onDisconnect: new MockWebExtEvent<(port: MockNativePort) => void>(),
+				postMessage(msg: any) {
+					const respond = (result: unknown) => queueMicrotask(() => onMessage.dispatch({
+						protocolVersion: PROTOCOL_VERSION, reqId: msg.reqId, ok: true, result,
+					}))
+					switch (msg.command) {
+						case 'validateDestination':
+							respond({ realRoot: destDir, rootPath: destDir, baseRoot: destDir, deviceId: '1' })
+							break
+						case 'openTask':
+							opens++
+							releaseOpen = () => respond({ committedRanges: [], partialSize: 0 })
+							break
+						case 'writeChunk':
+							writes++
+							break // Leave the first frame pending until the test disconnects.
+						default:
+							respond({ committedRanges: [], partialSize: 0 })
+					}
+				},
+			}
+		})
+		const task = await Task.create({
+			...TaskData.default(), state: 'paused', url: server.url('/stalled-helper.bin'), maxThreads: 1,
+		} as MultithreadedTaskData)
+		const firstStart = task.start()
+		await waitUntil(() => opens === 1)
+		void task.start()
+		await new Promise(resolve => setTimeout(resolve, 20))
+		assert.equal(opens, 1)
+		releaseOpen()
+		await firstStart
+		const queueLimit = 4 * 1024 * 1024
+		await waitUntil(() => (task as any).currentSize >= queueLimit)
+		await new Promise(resolve => setTimeout(resolve, 100))
+		assert.equal(server.requests.length, 1)
+		assert.equal(writes, 1)
+		assert.equal((task as any).currentSize, queueLimit)
+
+		task.remove()
+		const resetTask = await Task.create({
+			...TaskData.default(), state: 'paused', url: server.url('/stalled-helper.bin'), maxThreads: 1,
+		} as MultithreadedTaskData)
+		const cancelledStart = resetTask.start()
+		await waitUntil(() => opens === 2)
+		resetTask.reset()
+		releaseOpen()
+		await cancelledStart
+		assert.equal(resetTask.data.state, 'paused')
+		assert.equal(resetTask.data.destination, undefined)
+		assert.equal(server.requests.length, 1)
+	})
+
 	it('handles checksum mismatch and finalization failure recoverably and retries finalization after filename edit', async () => {
 		webextEnv.enableRealNativeHostBridge(true)
 		const destDir = mkTmp()

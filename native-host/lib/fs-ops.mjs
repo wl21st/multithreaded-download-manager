@@ -115,20 +115,23 @@ function addCollisionSuffix(filename, attempt, platform = process.platform) {
 	return `${trimmedBase}${suffix}${ext}`
 }
 
-async function fsyncDirectoryIfPosix(dirPath, platform = process.platform) {
+async function fsyncDirectoryIfPosix(dirPath, platform = process.platform, required = false) {
 	if (platform === 'win32') return
 	let dh
 	try {
 		dh = await fsPromises.open(dirPath, fsConstants.O_RDONLY)
 		await dh.sync()
-	} catch {
+	} catch (err) {
+		if (required) {
+			throw new HostError(ERROR_CODES.IO_ERROR, `Failed to sync publication directory: ${err.message}`, { osCode: err.code })
+		}
 		// Some filesystems do not support fsync on directories; best-effort on POSIX.
 	} finally {
 		if (dh) await dh.close().catch(() => {})
 	}
 }
 
-async function writeFileAtomic(targetPath, content, platform = process.platform) {
+async function writeFileAtomic(targetPath, content, platform = process.platform, durable = false) {
 	const tmpPath = `${targetPath}.${process.pid}.tmp`
 	let fh
 	try {
@@ -138,7 +141,7 @@ async function writeFileAtomic(targetPath, content, platform = process.platform)
 		await fh.close()
 		fh = null
 		await fsPromises.rename(tmpPath, targetPath)
-		await fsyncDirectoryIfPosix(path.dirname(targetPath), platform)
+		await fsyncDirectoryIfPosix(path.dirname(targetPath), platform, durable)
 	} catch (err) {
 		if (fh) await fh.close().catch(() => {})
 		await fsPromises.unlink(tmpPath).catch(() => {})
@@ -226,6 +229,7 @@ async function ensureRegularNonSymlinkIfExists(filePath, label) {
 
 export function createHostOperations(deps = {}) {
 	const platform = deps.platform ?? process.platform
+	const linkFile = deps.link ?? fsPromises.link
 	const sessions = new Map()
 
 	function serializeSession(session, fn) {
@@ -254,6 +258,9 @@ export function createHostOperations(deps = {}) {
 
 		const partStat = await ensureRegularNonSymlinkIfExists(partPath, 'Partial file')
 		const metaStat = await ensureRegularNonSymlinkIfExists(metaPath, 'Checkpoint file')
+		if (partStat?.nlink > 1) {
+			throw new HostError(ERROR_CODES.RECOVERY_MISMATCH, 'Partial file is already linked. Retry finalization to recover the published file.')
+		}
 
 		let committedRanges = []
 		let totalSize = expectedTotalSize
@@ -512,13 +519,23 @@ export function createHostOperations(deps = {}) {
 		}
 	}
 
-	async function publishSameFsNonOverwriting(srcPath, destDir, baseName) {
+	async function publishSameFsNonOverwriting(session, destDir, baseName, sourceStat) {
+		const { partPath, realRoot, partialDir, taskUuid } = session
+		const recordPath = path.join(partialDir, `${taskUuid}.publication.json`)
+		await fsyncDirectoryIfPosix(realRoot, platform, true)
 		for (let attempt = 0; attempt < 1000; attempt++) {
 			const candidateName = addCollisionSuffix(baseName, attempt, platform)
 			const candidatePath = path.join(destDir, candidateName)
+			const record = {
+				finalRelativePath: path.relative(realRoot, candidatePath).split(path.sep).join('/'),
+				device: String(sourceStat.dev),
+				inode: String(sourceStat.ino),
+				size: Number(sourceStat.size),
+			}
+			// Record the candidate before creating its link so a lost reply can be retried safely.
+			await writeFileAtomic(recordPath, JSON.stringify(record), platform, true)
 			try {
-				await fsPromises.link(srcPath, candidatePath)
-				await fsPromises.unlink(srcPath)
+				await linkFile(partPath, candidatePath)
 				return candidatePath
 			} catch (err) {
 				if (!err) throw err
@@ -530,30 +547,9 @@ export function createHostOperations(deps = {}) {
 					)
 				}
 				if (err.code === 'EPERM' || err.code === 'ENOTSUP' || err.code === 'ENOSYS' || err.code === 'EOPNOTSUPP') {
-					// Fallback for filesystems without hardlinks (e.g., exFAT/FAT32): reserve via O_CREAT|O_EXCL then rename.
-					let probe
-					try {
-						probe = await fsPromises.open(
-							candidatePath,
-							fsConstants.O_CREAT | fsConstants.O_EXCL | fsConstants.O_WRONLY,
-							0o600
-						)
-						await probe.close()
-						probe = null
-						await fsPromises.unlink(candidatePath).catch(() => {})
-						await fsPromises.rename(srcPath, candidatePath)
-						return candidatePath
-					} catch (fallbackErr) {
-						if (probe) await probe.close().catch(() => {})
-						if (fallbackErr && fallbackErr.code === 'EEXIST') continue
-						if (fallbackErr && fallbackErr.code === 'EXDEV') {
-							throw new HostError(
-								ERROR_CODES.CROSS_DEVICE_FINALIZE,
-								'Final destination is on a different filesystem from partial file'
-							)
-						}
-						throw mapOsError(fallbackErr, 'Failed to publish finalized file')
-					}
+					throw new HostError(ERROR_CODES.IO_ERROR,
+						'Destination cannot publish without replacing files because hard links are unavailable. The partial file is preserved.',
+						{ osCode: err.code })
 				}
 				throw mapOsError(err, 'Failed to publish finalized file')
 			}
@@ -561,18 +557,64 @@ export function createHostOperations(deps = {}) {
 		throw new HostError(ERROR_CODES.CONFLICT, 'Could not find a collision-free filename after 1000 attempts')
 	}
 
+	async function finishPublication(taskUuid, partialDir, completedFilePath, finalRelativePath, size) {
+		await fsyncDirectoryIfPosix(path.dirname(completedFilePath), platform, true)
+		await fsPromises.unlink(path.join(partialDir, `${taskUuid}.part`)).catch(() => {})
+		await fsPromises.unlink(path.join(partialDir, `${taskUuid}.meta.json`)).catch(() => {})
+		await fsyncDirectoryIfPosix(partialDir, platform)
+		return { completedFilePath, finalRelativePath, size }
+	}
+
+	async function recoverPublication(taskUuid, realRoot, partialDir, expectedTotalSize) {
+		const recordPath = path.join(partialDir, `${taskUuid}.publication.json`)
+		if (!await ensureRegularNonSymlinkIfExists(recordPath, 'Publication record')) return
+		const record = JSON.parse(await fsPromises.readFile(recordPath, 'utf8'))
+		if (record.size !== expectedTotalSize) return
+		const { targetPath } = await resolveConfinedRelativePath(realRoot, record.finalRelativePath, { platform })
+		const target = await fsPromises.lstat(targetPath, { bigint: true }).catch(err => {
+			if (err.code === 'ENOENT') return null
+			throw err
+		})
+		// An intent can outlive an EEXIST error. Only the original payload inode proves publication.
+		if (!target?.isFile() || String(target.dev) !== record.device || String(target.ino) !== record.inode ||
+			target.size !== BigInt(expectedTotalSize)) return
+		return finishPublication(taskUuid, partialDir, targetPath, record.finalRelativePath, expectedTotalSize)
+	}
+
 	async function finalizeTask(params) {
-		const { taskUuid, relativeTargetPath, expectedTotalSize, checksum } = params
+		const { taskUuid, relativeTargetPath, expectedTotalSize, checksum, rootPath } = params
+		const existing = sessions.get(taskUuid)
+		if (existing || rootPath) {
+			const realRoot = existing?.realRoot ?? (await validateDestination(rootPath, { platform })).realRoot
+			const partialDir = existing?.partialDir ?? await ensurePartialDir(realRoot)
+			const published = await recoverPublication(taskUuid, realRoot, partialDir, expectedTotalSize)
+			if (published) {
+				if (existing) await abortTask({ taskUuid })
+				return published
+			}
+			if (!existing) {
+				await openTask({ taskUuid, rootPath, isResume: true, expectedTotalSize })
+				try { return await finalizeOpenTask(params) }
+				catch (error) {
+					await abortTask({ taskUuid }).catch(() => {})
+					throw error
+				}
+			}
+		}
+		return finalizeOpenTask(params)
+	}
+
+	async function finalizeOpenTask({ taskUuid, relativeTargetPath, expectedTotalSize, checksum }) {
 		const session = getActiveSession(taskUuid)
 
 		const cp = await checkpoint({ taskUuid, totalSize: expectedTotalSize })
-		const st = await session.handle.stat().catch(err => {
+		const st = await session.handle.stat({ bigint: true }).catch(err => {
 			throw mapOsError(err, 'Failed to stat partial file before finalization', {
 				notFoundCode: ERROR_CODES.RECOVERY_MISMATCH,
 			})
 		})
 
-		if (!isContiguousCoverage(cp.committedRanges, expectedTotalSize) || st.size !== expectedTotalSize) {
+		if (!isContiguousCoverage(cp.committedRanges, expectedTotalSize) || st.size !== BigInt(expectedTotalSize)) {
 			throw new HostError(
 				ERROR_CODES.RECOVERY_MISMATCH,
 				`Incomplete coverage before finalization (partialSize=${st.size}, expected=${expectedTotalSize})`
@@ -610,6 +652,7 @@ export function createHostOperations(deps = {}) {
 				if (err && err.code === 'ENOENT') {
 					try {
 						await fsPromises.mkdir(currentDir, { recursive: false })
+						await fsyncDirectoryIfPosix(path.dirname(currentDir), platform, true)
 					} catch (mkdirErr) {
 						if (!mkdirErr || mkdirErr.code !== 'EEXIST') {
 							throw mapOsError(mkdirErr, 'Failed to create target subdirectory')
@@ -650,26 +693,18 @@ export function createHostOperations(deps = {}) {
 
 			let completedFilePath
 			try {
-				completedFilePath = await publishSameFsNonOverwriting(session.partPath, targetParentReal, baseName)
+				completedFilePath = await publishSameFsNonOverwriting(session, targetParentReal, baseName, st)
 			} catch (err) {
 				// Reopen partial handle if finalization failed so subsequent retry/edit remains functional.
 				session.handle = await fsPromises.open(session.partPath, fsConstants.O_RDWR, 0o600).catch(() => null)
 				throw err
 			}
 
-			await fsyncDirectoryIfPosix(targetParentReal, platform)
-			await fsPromises.unlink(session.metaPath).catch(() => {})
-			await fsyncDirectoryIfPosix(session.partialDir, platform)
-
 			session.closed = true
 			sessions.delete(taskUuid)
 
 			const finalRelativePath = path.relative(session.realRoot, completedFilePath).split(path.sep).join('/')
-			return {
-				completedFilePath,
-				finalRelativePath,
-				size: expectedTotalSize,
-			}
+			return finishPublication(taskUuid, session.partialDir, completedFilePath, finalRelativePath, expectedTotalSize)
 		})
 	}
 
@@ -712,11 +747,13 @@ export function createHostOperations(deps = {}) {
 		const targets = new Set([
 			path.join(partialDir, `${taskUuid}.part`),
 			path.join(partialDir, `${taskUuid}.meta.json`),
+			path.join(partialDir, `${taskUuid}.publication.json`),
 			path.join(partialDir, `${taskUuid}.meta.json.${process.pid}.tmp`),
 		])
 		const entries = await fsPromises.readdir(partialDir).catch(() => [])
 		for (const name of entries) {
-			if (name.startsWith(`${taskUuid}.meta.json.`) && name.endsWith('.tmp')) {
+			if (name.endsWith('.tmp') && (name.startsWith(`${taskUuid}.meta.json.`) ||
+				name.startsWith(`${taskUuid}.publication.json.`))) {
 				targets.add(path.join(partialDir, name))
 			}
 		}

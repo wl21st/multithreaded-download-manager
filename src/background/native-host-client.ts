@@ -307,6 +307,7 @@ export class NativeHostClient {
 
 	finalizeTask(params: {
 		taskUuid: string
+		rootPath?: string
 		relativeTargetPath: string
 		expectedTotalSize: number
 		checksum?: string
