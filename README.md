@@ -6,28 +6,31 @@ Download manager extension for Firefox, with multithreading support.
 
 ## Build
 
-Install the dependencies:
+Install dependencies from the lockfile (or `npm install` when updating dependencies):
 
 ```sh
-npm install
+npm ci
 ```
 
 Build the unpacked extension into `dist/`:
 
 ```sh
-make build
+npm run build   # or: make build
 ```
 
-Run the unit and integration test suite:
+Run type-checking, the unit and integration test suite, or all checks together:
 
 ```sh
-make test
+npm run typecheck   # or: make typecheck
+npm test            # or: make test
+npm run check       # or: make check (typecheck + test + build)
 ```
 
-Create a versioned unsigned XPI package (`multithreaded-download-manager-<version>.unsigned.xpi`, requires `zip`):
+Create and verify a versioned unsigned XPI package (`multithreaded-download-manager-<version>.unsigned.xpi`, requires `zip` or `7z`):
 
 ```sh
-make xpi
+npm run package     # or: make xpi (uses zip)
+npm run package:7z  # or: make xpi-7z (uses 7z)
 ```
 
 Run `make help` to see all available build, test, watch, and cleanup targets.
@@ -77,3 +80,29 @@ hash without splitting grapheme sequences. Absolute destination limits remain
 browser/filesystem-dependent. Firefox's `uniquify` policy handles collisions;
 names are never normalized or transliterated by the extension. A future native
 backend must provide filesystem-specific validation.
+
+## Compatibility & Maintenance
+
+### Supported Browser, Platform, and Backend Matrix
+
+| Axis | Supported Scope | Verification & Notes |
+| :--- | :--- | :--- |
+| **Browser** | Firefox `67.0+` (Manifest V2, `src/manifest.cson`) | Chromium-based browsers are unsupported. TypeScript compilation (`npm run typecheck`) verifies static types only and does **not** establish browser runtime compatibility. |
+| **Platform** | Desktop Windows, macOS, and Linux (primary); Firefox for Android (best-effort) | CI verifies typecheck, Node unit/integration tests, and XPI packaging on Ubuntu Linux (Node 22). Android behavior is not exercised in automated CI. |
+| **Connection backends** | `Streams` (`fetch` / `ReadableStream`) and `StreamFilter` (`browser.webRequest.filterResponseData`) | Exercised in unit/integration tests with `tests/helpers/range-server.ts`. |
+| **Storage & export backends** | `SegmentedFile` (IndexedDB chunk storage + Firefox `browser.downloads` export, default); `MutableFile` (`IDBMutableFile`, legacy read/fallback only) | `SegmentedFile` is tested with `fake-indexeddb`. Any future native helper backend must add its own packaging and test verification before release. |
+
+### Legacy Workarounds & Retirement Policy
+
+Legacy browser workarounds are retained intentionally until a tested replacement or data migration exists:
+
+- `MutableFileChunkStorage` (`src/background/chunk-storage.ts`, `src/util/storage.ts`): legacy `IDBMutableFile` storage retained only for compatibility with older tasks; `SegmentedFile` is the default (`MutableFile` is broken in Firefox 75+).
+- `workaroundBlankPopup` (`src/background/open-window.ts`, `src/common/base.ts`): height-adjustment workaround for Firefox Bug 1402110 when `webext-oop` is disabled.
+- `__workaround_bug_1546467` (`src/common/elements/x-tab.ts`): custom-element GC prototype retention for Firefox < 68 (`strict_min_version: 67.0`).
+- `Blob.prototype.arrayBuffer` polyfill (`src/util/polyfills.ts`): fallback via `new Response(this).arrayBuffer()` for Firefox 67–68.
+- Legacy website filename detection (`legacyFilename*` in `src/common/settings.ts`, `src/background/content-disposition.ts`): preserved for non-RFC-5987 servers.
+
+### Dependency Audit Scope
+
+- CI enforces `npm audit --audit-level=moderate` on lockfile installs (`npm ci`). All runtime extension code has zero npm package dependencies (`@types/firefox-webext-browser` is type-only); build/test tools reside in `devDependencies`.
+- Vendored hashing sources under `src/lib/asmcrypto.js/` are checked into the repository and fall outside `npm audit` coverage.

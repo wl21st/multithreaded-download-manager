@@ -84,8 +84,22 @@ declare module 'node:fs' {
 	export function readFileSync(path: string, encoding: 'utf-8'): string
 	export function readdirSync(path: string, options?: { withFileTypes: true }): any[]
 	export function writeFileSync(path: string, data: string, encoding?: 'utf-8'): void
+	export function mkdirSync(path: string, options?: { recursive?: boolean }): string | undefined
+	export function unlinkSync(path: string): void
+	export function copyFileSync(src: string, dest: string): void
+	export function statSync(path: string): { isFile(): boolean; isDirectory(): boolean; mtimeMs: number; size: number }
 	export function mkdtempSync(prefix: string): string
 	export function rmSync(path: string, options?: { recursive?: boolean; force?: boolean }): void
+}
+
+declare module 'node:process' {
+	export const execPath: string
+	export const platform: string
+	const _default: {
+		execPath: string
+		platform: string
+	}
+	export default _default
 }
 
 declare module 'node:os' {

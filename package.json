@@ -1,8 +1,14 @@
 {
 	"private": true,
 	"scripts": {
+		"build": "node build.js",
+		"watch": "node build.js --watch",
+		"package": "node build.js --xpi",
+		"package:7z": "node build.js --xpi --7z",
+		"typecheck": "node tests/prepare-test.cjs && tsc --noEmit && tsc -p tsconfig.test.json --noEmit",
 		"test:build": "node tests/prepare-test.cjs && tsc -p tsconfig.test.json && node tests/prepare-test.cjs --post",
-		"test": "npm run test:build && node --test \".test-dist/tests/**/*.test.js\""
+		"test": "npm run test:build && node --test \".test-dist/tests/**/*.test.js\"",
+		"check": "npm run typecheck && npm test && npm run build"
 	},
 	"dependencies": {
 		"@types/firefox-webext-browser": "^67.0.2"
@@ -10,8 +16,8 @@
 	"devDependencies": {
 		"cson": "^7.20.0",
 		"fake-indexeddb": "^6.2.8",
-		"pug-cli": "^1.0.0-alpha6",
-		"stylus": "^0.59.0",
+		"pug": "^3.0.4",
+		"stylus": "^0.63.0",
 		"typescript": "^4.7.4"
 	}
 }

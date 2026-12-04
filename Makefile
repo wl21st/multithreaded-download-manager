@@ -17,21 +17,19 @@ install: ## Install npm dependencies
 	$(NPM) install
 
 build: ## Build unpacked extension into dist/
-	$(NODE) build.js
+	$(NPM) run build
 
 watch: ## Watch and rebuild extension with source maps
-	$(NODE) build.js --watch
+	$(NPM) run watch
 
 xpi: ## Build and package unsigned XPI (requires zip)
-	$(NODE) build.js --xpi
+	$(NPM) run package
 
 xpi-7z: ## Build and package unsigned XPI using 7z
-	$(NODE) build.js --xpi --7z
+	$(NPM) run package:7z
 
 typecheck: ## Type-check extension and test TypeScript sources
-	$(NODE) tests/prepare-test.cjs
-	./node_modules/.bin/tsc --noEmit
-	./node_modules/.bin/tsc -p tsconfig.test.json --noEmit
+	$(NPM) run typecheck
 
 test-build: ## Compile test suite into .test-dist/
 	$(NPM) run test:build
@@ -51,7 +49,8 @@ test-smoke: build ## Run live headless Firefox filename smoke test (requires Fir
 generate-unicode: ## Regenerate src/common/filename-unicode.ts from Unicode data
 	$(PYTHON) scripts/generate-filename-unicode.py
 
-check: typecheck test build ## Run typecheck, tests, and extension build
+check: ## Run typecheck, tests, and extension build
+	$(NPM) run check
 
 release: ## Validate version & CHANGELOG.md, test, and build versioned XPI (optional VERSION=X.Y.Z)
 	@set -e; \
@@ -61,7 +60,7 @@ release: ## Validate version & CHANGELOG.md, test, and build versioned XPI (opti
 	VER="$$($(NODE) scripts/release-meta.cjs version)"; \
 	$(NODE) scripts/release-meta.cjs check-changelog "$$VER"; \
 	$(NPM) test; \
-	$(NODE) build.js --xpi; \
+	$(NPM) run package; \
 	XPI="$$($(NODE) scripts/release-meta.cjs xpi-name "$$VER")"; \
 	echo ""; \
 	echo "Release artifact: $$XPI"; \
