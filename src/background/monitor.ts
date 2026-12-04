@@ -4,7 +4,9 @@ import { TaskData } from "../common/task-data.js";
 import { resolveFilenameTemplate } from "./filename-template.js";
 import { parseContentDisposition } from "./content-disposition.js";
 import { Task } from "./task.js";
-import { getBuiltinActionContentType, cryptoRandomString } from "../common/common.js";
+import {
+	getBuiltinActionContentType, cryptoRandomString, isValidProtocolURL
+} from "../common/common.js";
 
 type OnHeadersReceivedDetails = Parameters<Parameters<
 	typeof browser.webRequest.onHeadersReceived.hasListener>[0]>[0]
@@ -42,29 +44,38 @@ type HttpHeader = browser.webRequest.HttpHeaders[number]
 const cachedMarker = 'x-multithreaded-download-manager-cached-marker-' +
 	cryptoRandomString()
 
-const redirectedPostRequests: { requestId: string, timeStamp: number }[] = []
+const redirectedRequests = new Map<string, { submittedUrl: string, redirectedToGet: boolean }>()
+const monitorFilter: browser.webRequest.RequestFilter = {
+	urls: ['http://*/*', 'https://*/*'],
+	types: ['main_frame', 'sub_frame'],
+}
+
+function forgetRedirect({ requestId }: { requestId: string }) {
+	redirectedRequests.delete(requestId)
+}
+
+const trackRedirect: Parameters<typeof browser.webRequest.onBeforeRedirect.addListener>[0] =
+	details => {
+		const { requestId, url, redirectUrl, method, statusCode } = details
+		if (!isValidProtocolURL(redirectUrl)) {
+			forgetRedirect(details)
+			return
+		}
+		const redirect = redirectedRequests.get(requestId)
+		redirectedRequests.set(requestId, {
+			submittedUrl: redirect?.submittedUrl ?? url,
+			// Firefox can still report POST after the request was redirected with GET.
+			redirectedToGet: Boolean(redirect?.redirectedToGet) ||
+				(statusCode >= 301 && statusCode <= 303 && method.toLowerCase() !== 'get'),
+		})
+	}
 
 export function monitorDownloadListener({
 	requestId, method, url, originUrl, responseHeaders, statusCode, tabId, type,
-	timeStamp,
 }: OnHeadersReceivedDetails): BlockingResponse | Promise<BlockingResponse> {
-	if (statusCode >= 301 && statusCode <= 303 && method.toLowerCase() !== 'get') {
-		// request is redirected with GET, but still shows as POST in the next callback
-		if (redirectedPostRequests.find(v => v.requestId === requestId)) return {}
-		redirectedPostRequests.push({ requestId, timeStamp })
-		// remove old records
-		const minTimeStamp = timeStamp - 90 * 1000
-		const i = redirectedPostRequests.findIndex(v => v.timeStamp > minTimeStamp)
-		redirectedPostRequests.splice(0, i)
-		return {}
-	}
-
 	if (!(statusCode >= 200 && statusCode < 300)) return {}
-	if (method.toLowerCase() !== 'get') {
-		const i = redirectedPostRequests.findIndex(v => v.requestId === requestId)
-		if (i === -1) return {}
-		redirectedPostRequests.splice(i, 1)
-	}
+	const redirect = redirectedRequests.get(requestId)
+	if (method.toLowerCase() !== 'get' && !redirect?.redirectedToGet) return {}
 
 	let contentTypeIncluded = false, acceptRanges = false
 	let contentLength: number | undefined
@@ -105,6 +116,7 @@ export function monitorDownloadListener({
 	const paramData = { url, referrer: originUrl || '' }
 	const completeData = {
 		...TaskData.default(), ...paramData,
+		submittedUrl: redirect?.submittedUrl ?? url,
 		substituteFilename: parseContentDisposition(
 			contentDispositionHeader && contentDispositionHeader.value || '')
 	}
@@ -132,6 +144,7 @@ export function monitorDownloadListener({
 	const params = popupURL.searchParams
 	params.set('portName', portName)
 	for (const [key, value] of Object.entries(paramData)) params.set(key, value)
+	if (redirect) params.set('submittedUrl', redirect.submittedUrl)
 	params.set('filenameTemplate', resolveFilenameTemplate(completeData))
 	if (contentLength !== undefined) params.set('totalSize', contentLength + '')
 	if (!acceptRanges) params.set('noRange', '1')
@@ -171,11 +184,19 @@ export function monitorDownloadListener({
 	return result
 }
 localSettings.listen('monitorDownload', value => {
-	if (value)
-		browser.webRequest.onHeadersReceived.addListener(monitorDownloadListener, {
-			urls: ['http://*/*', 'https://*/*'],
-			types: ['main_frame', 'sub_frame'],
-		}, ['blocking', 'responseHeaders'])
-	else
-		browser.webRequest.onHeadersReceived.removeListener(monitorDownloadListener)
+	const { onBeforeRedirect, onCompleted, onErrorOccurred, onHeadersReceived } =
+		browser.webRequest
+	if (value) {
+		onBeforeRedirect.addListener(trackRedirect, monitorFilter)
+		onCompleted.addListener(forgetRedirect, monitorFilter)
+		onErrorOccurred.addListener(forgetRedirect, monitorFilter)
+		onHeadersReceived.addListener(monitorDownloadListener, monitorFilter,
+			['blocking', 'responseHeaders'])
+	} else {
+		onBeforeRedirect.removeListener(trackRedirect)
+		onCompleted.removeListener(forgetRedirect)
+		onErrorOccurred.removeListener(forgetRedirect)
+		onHeadersReceived.removeListener(monitorDownloadListener)
+		redirectedRequests.clear()
+	}
 })

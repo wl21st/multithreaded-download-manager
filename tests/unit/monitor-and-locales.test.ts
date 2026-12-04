@@ -133,6 +133,7 @@ describe('src/background/monitor.ts', () => {
 			await localSettings.initialization
 			await Task.initialization
 			await webextEnv.setStorage({
+				monitorDownload: true,
 				monitorDownloadType: 'downloadDirectly',
 				monitorDownloadMinSize: 1024,
 				monitorLinksWithoutRange: true,
@@ -156,12 +157,15 @@ describe('src/background/monitor.ts', () => {
 				}))
 				assert.deepEqual(resAttachment, { cancel: true })
 
-				// 302 POST redirect is tracked so the subsequent 200 (reported as POST) is intercepted
-				assert.deepEqual(monitorDownloadListener(makeDetails({
+				// Firefox can still report POST for the final response.
+				const postUrl = 'https://example.com/post'
+				webextEnv.events.webRequestOnBeforeRedirect.dispatch({
 					requestId: 'post-redir-1',
 					method: 'POST',
 					statusCode: 302,
-				})), {})
+					url: postUrl,
+					redirectUrl: makeDetails().url,
+				})
 				const resRedirectedPost = monitorDownloadListener(makeDetails({
 					requestId: 'post-redir-1',
 					method: 'POST',
@@ -172,26 +176,41 @@ describe('src/background/monitor.ts', () => {
 				assert.equal(createdPayloads.length, 2)
 				assert.equal(createdPayloads[0].substituteFilename, 'notes.txt')
 				assert.equal(createdPayloads[1].url, 'https://example.com/files/archive.zip')
+				assert.equal(createdPayloads[1].submittedUrl, postUrl)
 			} finally {
 				Task.createAdmittedBatch = origCreate
 			}
 		})
 
-		it('keeps intercepting a monitored URL when admission skips the duplicate and reports it once', async () => {
+		it('intercepts redirected duplicates using the first URL and reports them once', async () => {
 			await localSettings.initialization
 			await Task.initialization
 			await webextEnv.setStorage({
+				monitorDownload: true,
 				monitorDownloadType: 'downloadDirectly',
 				monitorDownloadMinSize: 1024,
 				monitorLinksWithoutRange: true,
 			})
 			webextEnv.resetRecorded()
+			const originalUrl = 'https://example.com/start'
+			const intermediateUrl = 'https://example.com/intermediate'
+			const details = makeDetails()
 			const existing = await Task.create({
 				...TaskData.default(),
-				url: 'https://example.com/files/archive.zip',
+				url: details.url,
+				submittedUrl: originalUrl,
 				state: 'paused',
 			})
-			assert.deepEqual(monitorDownloadListener(makeDetails()), { cancel: true })
+			for (const [url, redirectUrl] of [
+				[originalUrl, intermediateUrl],
+				[intermediateUrl, details.url],
+			]) {
+				webextEnv.events.webRequestOnBeforeRedirect.dispatch({
+					...details, statusCode: 302, url, redirectUrl,
+				})
+			}
+			assert.deepEqual(webextEnv.events.webRequestOnHeadersReceived.dispatch(details),
+				[{ cancel: true }])
 			await new Promise(r => setTimeout(r, 0))
 			assert.equal((Task as any).list.length, 1)
 			assert.equal(Task.get(existing.id), existing)

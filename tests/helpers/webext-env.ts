@@ -189,6 +189,7 @@ const downloadsOnErased = new MockWebExtEvent<(id: number) => void>()
 const downloadsOnCreated = new MockWebExtEvent<(item: any) => void>()
 
 const webRequestOnHeadersReceived = new MockWebExtEvent<(details: any) => any>()
+const webRequestOnBeforeRedirect = new MockWebExtEvent<(details: any) => void>()
 const webRequestOnBeforeSendHeaders = new MockWebExtEvent<(details: any) => any>()
 const webRequestOnCompleted = new MockWebExtEvent<(details: any) => void>()
 const webRequestOnErrorOccurred = new MockWebExtEvent<(details: any) => void>()
@@ -333,6 +334,7 @@ const mockBrowser = {
 	},
 	webRequest: {
 		onHeadersReceived: webRequestOnHeadersReceived,
+		onBeforeRedirect: webRequestOnBeforeRedirect,
 		onBeforeSendHeaders: webRequestOnBeforeSendHeaders,
 		onCompleted: webRequestOnCompleted,
 		onErrorOccurred: webRequestOnErrorOccurred,
@@ -662,6 +664,7 @@ export const webextEnv = {
 		downloadsOnErased,
 		downloadsOnCreated,
 		webRequestOnHeadersReceived,
+		webRequestOnBeforeRedirect,
 		webRequestOnBeforeSendHeaders,
 		webRequestOnCompleted,
 		webRequestOnErrorOccurred,

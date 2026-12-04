@@ -1,10 +1,11 @@
-import { MultithreadedTaskData, TaskData, DownloadState, TaskCreationResult } from "../common/task-data.js";
+import { MultithreadedTaskData, TaskData, TaskCreationResult } from "../common/task-data.js";
 import { backgroundRemote, closeWindow, movePlatformSubmitButton } from "../common/common.js";
 import {
 	remoteSettings, NetworkOptions, NETWORK_OPTIONS_KEYS, Settings
 } from "../common/settings.js";
 
 export type TaskFormSubmissionMode = 'download' | 'paused'
+export type TaskFormItem = Partial<TaskData> & { removeSourceDownloadId?: number }
 
 export class TaskFormElement extends HTMLFormElement {
 	private addingPaused = 0
@@ -60,8 +61,7 @@ export class TaskFormElement extends HTMLFormElement {
 			if (this.addingPaused || this.submissionMode === 'paused')
 				formObj.state = 'paused'
 
-			const results = await this.submitData(dataList, formObj)
-			this.doAfterSubmitting(dataList, results || undefined)
+			await this.submitData(dataList, formObj)
 			this.saveNetworkOptions()
 			closeWindow()
 		})
@@ -141,27 +141,25 @@ export class TaskFormElement extends HTMLFormElement {
 		}
 	}
 
-	getDataList = (): Partial<TaskData>[] => [{}]
+	getDataList = (): TaskFormItem[] => [{}]
 
 	getDefaultFilenameTemplate = () => '' // *text* for convert-url-provider
 
 	submitData: (
-		dataList: Partial<TaskData>[], formObj: Partial<TaskData>
+		dataList: TaskFormItem[], formObj: Partial<TaskData>
 	) => void | Promise<TaskCreationResult[] | undefined> = (dataList, formObj) => {
-		let inum = 1
 		const creationDate = new Date()
-		const tasks = dataList.map(data => ({
+		const tasks = dataList.map(({ removeSourceDownloadId, ...data }, index) => ({
 			type: 'MultithreadedTask' as const,
 			state: 'downloading',
 			creationDate,
-			inum: inum++,
+			inum: index + 1,
 			...data, ...formObj,
 		} as MultithreadedTaskData))
+		const sourceDownloadIds = dataList.map(item => item.removeSourceDownloadId ?? null)
+		if (sourceDownloadIds.some(id => id !== null))
+			return backgroundRemote.createTasks(tasks, sourceDownloadIds)
 		return backgroundRemote.createTasks(tasks)
 	}
-
-	doAfterSubmitting = (
-		_dataList?: Partial<TaskData>[], _results?: TaskCreationResult[]
-	) => { }
 }
 customElements.define('task-form', TaskFormElement, { extends: 'form' })

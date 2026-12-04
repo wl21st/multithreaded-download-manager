@@ -738,7 +738,7 @@ describe('src/dialog/create.ts & src/dialog/task-form.ts', () => {
 		])
 	})
 
-	it('removes only Firefox downloads whose manual import was accepted', async () => {
+	it('sends Firefox download IDs with manual imports when removal is selected', async () => {
 		await webextEnv.setStorage({ removeAfterImport: true })
 		webextEnv.browser.downloads.search = async () => [
 			{ id: 501, url: 'https://example.com/accepted.zip', filename: '/downloads/accepted.zip', state: 'complete' },
@@ -753,27 +753,29 @@ describe('src/dialog/create.ts & src/dialog/task-form.ts', () => {
 		await dom.convProvider.update(NaN)
 		for (const item of dom.convProvider.querySelectorAll('.url-list-item') as any[])
 			item.checked = true
-		const submittedURLs: string[] = []
+		const submissions: any[][] = []
 		webextEnv.browser.runtime.sendMessage = async (msg: any) => {
 			if (msg?.remoteProxyId === 'BackgroundRemote' && msg?.name === 'createTasks') {
-				submittedURLs.push(...msg.args[0].map((task: { url: string }) => task.url))
-				return [
-					{ outcome: 'created', taskId: 1 },
-					{ outcome: 'duplicate' },
-					{ outcome: 'failed', error: 'creation failed' },
-				]
+				submissions.push(msg.args)
+				return []
 			}
 			return origSendMessage(msg)
 		}
 		dom.form.querySelector('.submit')!.click()
-		assert.deepEqual(submittedURLs, [
+		const [tasks, sourceDownloadIds] = submissions[0]
+		assert.deepEqual(tasks.map((task: { url: string }) => task.url), [
 			'https://example.com/accepted.zip',
 			'https://example.com/duplicate.zip',
 			'https://example.com/failed.zip',
 		])
-		await new Promise(r => setTimeout(r, 0))
-		assert.deepEqual(recorded.cancelCalls, [501])
-		assert.deepEqual(recorded.eraseCalls, [{ id: 501 }])
+		assert.deepEqual(sourceDownloadIds, [501, 502, 503])
+		assert.ok(tasks.every((task: object) => !('removeSourceDownloadId' in task)))
+
+		dom.convProvider.querySelector('.convert-remove-after-import')!.checked = false
+		dom.form.querySelector('.submit')!.click()
+		assert.equal(submissions[1].length, 1)
+		assert.deepEqual(recorded.cancelCalls, [])
+		assert.deepEqual(recorded.eraseCalls, [])
 	})
 
 	it('handles selection review, empty lists, cancellation, and hidden showAddPaused without premature tasks (1.3)', async () => {

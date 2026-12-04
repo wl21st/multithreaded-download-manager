@@ -16,6 +16,13 @@ export const taskSyncRemote = remoteProxy<
 
 interface TaskConstructor { new(): Task }
 
+function taskCreationFailure(error: unknown): TaskCreationResult {
+	return {
+		outcome: 'failed',
+		error: error instanceof Error ? error.message : String(error),
+	}
+}
+
 export abstract class Task<Data extends TaskData = TaskData> {
 	private static nextId = 1
 	protected static readonly list: Task[] = []
@@ -100,33 +107,46 @@ export abstract class Task<Data extends TaskData = TaskData> {
 	}
 
 	static async createAdmitted(data: Readonly<TaskData>): Promise<TaskCreationResult> {
-		let key: string | undefined
-		let reserved = false
+		const [result] = await this.admitTasks([data])
+		return result
+	}
+
+	private static async admitTasks(
+		dataList: readonly Readonly<TaskData>[],
+	): Promise<TaskCreationResult[]> {
+		if (!dataList.length) return []
 		try {
 			await this.initialization
-			key = getURLMatchingKey(data.submittedUrl ?? data.url)
-			if (key && (this.urlReservations.has(key) || this.list.some(task =>
-				getURLMatchingKey(task.data.submittedUrl ?? task.data.url) === key)))
+		} catch (error) {
+			return dataList.map(() => taskCreationFailure(error))
+		}
+
+		const retainedKeys = new Set<string>()
+		for (const { data } of this.list) {
+			const key = getURLMatchingKey(data.submittedUrl ?? data.url)
+			if (key) retainedKeys.add(key)
+		}
+
+		// Each item checks and reserves its URL before yielding to task creation.
+		return Promise.all(dataList.map(async (data): Promise<TaskCreationResult> => {
+			const key = getURLMatchingKey(data.submittedUrl ?? data.url)
+			if (key && (retainedKeys.has(key) || this.urlReservations.has(key)))
 				return { outcome: 'duplicate' }
 
-			if (key) {
-				this.urlReservations.add(key)
-				reserved = true
+			if (key) this.urlReservations.add(key)
+			try {
+				const task = await this.create(data)
+				return { outcome: 'created', taskId: task.id }
+			} catch (error) {
+				return taskCreationFailure(error)
+			} finally {
+				if (key) this.urlReservations.delete(key)
 			}
-			const task = await this.create(data)
-			return { outcome: 'created', taskId: task.id }
-		} catch (error) {
-			return {
-				outcome: 'failed',
-				error: error instanceof Error ? error.message : String(error),
-			}
-		} finally {
-			if (reserved && key) this.urlReservations.delete(key)
-		}
+		}))
 	}
 
 	static async createAdmittedBatch(dataList: readonly Readonly<TaskData>[]): Promise<TaskCreationResult[]> {
-		const results = await Promise.all(dataList.map(data => this.createAdmitted(data)))
+		const results = await this.admitTasks(dataList)
 		const duplicateCount = results.filter(result => result.outcome === 'duplicate').length
 		if (duplicateCount) {
 			try {

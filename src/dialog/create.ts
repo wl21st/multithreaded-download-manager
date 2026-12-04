@@ -5,7 +5,6 @@ import { URLProviderElement, ListURLProviderElement } from "./url-provider.js";
 import "./task-form.js";
 import { TaskFormElement, TaskFormSubmissionMode } from "./task-form.js";
 import { escToCloseWindow } from "../common/common.js";
-import { TaskData } from "../common/task-data.js";
 import { XActivatableElement } from "../common/elements/x-tab.js";
 
 export interface CreateDialogParams {
@@ -87,24 +86,12 @@ export async function initCreateDialog(href = location.href) {
 	taskForm.setSubmissionMode(params.submissionMode)
 	void taskForm.loadDefaultNetworkOptions()
 
-	const sourceBatches = new WeakMap<Partial<TaskData>[], {
-		provider: URLProviderElement
-		items: Partial<TaskData>[]
-	}>()
 	taskForm.getDataList = () => {
 		const referrer = referrerSelect.selectedOptions[0]?.dataset['url']
-		const provider = activeURLProvider()
-		const items = provider.get()
-		const batch = items.map(item => ({ referrer, ...item }))
-		sourceBatches.set(batch, { provider, items })
-		return batch
+		return activeURLProvider().get().map(item => ({ referrer, ...item }))
 	}
 	taskForm.getDefaultFilenameTemplate =
 		() => activeURLProvider().defaultFilenameTemplate || ''
-	taskForm.doAfterSubmitting = (batch, results) => {
-		const source = batch && sourceBatches.get(batch)
-		if (source) source.provider.doAfterSubmitting(source.items, results)
-	}
 
 	for (const provider of document.querySelectorAll('#url-providers x-page > *'))
 		(provider as URLProviderElement).init()

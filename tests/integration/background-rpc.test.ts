@@ -26,6 +26,7 @@ describe('BackgroundRemote & registerRemoteHandler / remoteProxy integration', (
 		for (const t of [...(Task as any).list]) {
 			t.remove()
 		}
+		webextEnv.resetRecorded()
 	})
 
 	it('dispatches createTask, getTaskData, editTaskData, getTaskLog, and callTaskMethod via backgroundRemote', async () => {
@@ -141,12 +142,17 @@ describe('BackgroundRemote & registerRemoteHandler / remoteProxy integration', (
 
 	it('returns per-item outcomes and sends one localized notification for duplicate batches', async () => {
 		const existingURL = 'https://example.com/already-added.zip'
-		await Task.create({ ...TaskData.default(), url: existingURL, state: 'paused' })
+		const existing = await Task.create({ ...TaskData.default(), url: existingURL, state: 'paused' })
+		let retainedUrlReads = 0
+		Object.defineProperty(existing.data, 'submittedUrl', {
+			get() { retainedUrlReads++; return existingURL },
+		})
 		const duplicateFree = await Task.createAdmittedBatch([
 			{ ...TaskData.default(), url: 'https://example.com/fresh-a.zip', state: 'paused' },
 			{ ...TaskData.default(), url: 'https://example.com/fresh-b.zip', state: 'paused' },
 		])
 		assert.deepEqual(duplicateFree.map(v => v.outcome), ['created', 'created'])
+		assert.equal(retainedUrlReads, 1)
 		assert.equal(recorded.notificationsCreateCalls.length, 0)
 
 		const mixed = await Task.createAdmittedBatch([
@@ -179,6 +185,35 @@ describe('BackgroundRemote & registerRemoteHandler / remoteProxy integration', (
 			webextEnv.browser.notifications.create = originalCreate
 			console.error = originalError
 		}
+	})
+
+	it('cleans up only accepted manual imports in the background after the dialog closes', async () => {
+		const duplicateUrl = 'https://example.com/duplicate-import.zip'
+		await Task.create({ ...TaskData.default(), url: duplicateUrl, state: 'paused' })
+
+		const dataList = [
+			{ ...TaskData.default(), url: 'https://example.com/accepted-import.zip', state: 'paused' },
+			{ ...TaskData.default(), url: duplicateUrl, state: 'paused' },
+			{ ...TaskData.default(), url: 'https://example.com/failed-import.zip', state: 'paused', type: 'MissingTaskType' },
+			{ ...TaskData.default(), url: 'https://example.com/keep-import.zip', state: 'paused' },
+		]
+		const sendMessage = webextEnv.browser.runtime.sendMessage
+		let backgroundResponse: Promise<unknown> | undefined
+		webextEnv.browser.runtime.sendMessage = message => {
+			backgroundResponse = sendMessage(message)
+			// The dialog closes while the background is working and never receives the reply.
+			return new Promise(() => {})
+		}
+		try {
+			void backgroundRemote.createTasks(dataList as MultithreadedTaskData[], [501, 502, 503, null])
+		} finally {
+			webextEnv.browser.runtime.sendMessage = sendMessage
+		}
+		assert.ok(backgroundResponse)
+		assert.deepEqual(recorded.cancelCalls, [])
+		await backgroundResponse
+		assert.deepEqual(recorded.cancelCalls, [501])
+		assert.deepEqual(recorded.eraseCalls, [{ id: 501 }])
 	})
 
 	it('keeps Firefox automatic imports until manager task creation is accepted', async () => {
