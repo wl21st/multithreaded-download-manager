@@ -501,14 +501,18 @@ confirmRestartLegacyDirect:
 	message: '确定丢弃浏览器暂存数据并改用直接写入磁盘重新开始此下载吗？'
 destinationDisplay:
 	message: '目标位置'
-# Webpage download submenu
+# Webpage download menu
 contextMenuTitle:
 	message: '下载管理器'
+contextMenuTopLevel:
+	message: 'MDM: $1'
 contextMenuDownloadNow:
 	message: '立即下载'
 contextMenuDownloadOptions:
 	message: '下载选项...'
 contextMenuOpenManager:
 	message: '打开管理器'
+contextMenuSubmenu:
+	message: '子菜单（所有操作）'
 addContextMenuToLinkDesc:
-	message: '“下载管理器”子菜单直接提供“立即下载”、“添加为暂停”、“下载选项...”和“打开管理器”。'
+	message: '可选择一键顶级操作（立即下载、添加为暂停、下载选项...），或使用包含全部操作的“下载管理器”子菜单。'

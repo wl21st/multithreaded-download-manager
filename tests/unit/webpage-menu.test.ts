@@ -7,11 +7,12 @@ import { webextEnv, recorded } from '../helpers/webext-env.js'
 import { registerRemoteHandler } from '../../src/util/webext/remote.js'
 import { Task } from '../../src/background/task.js'
 import { localSettings } from '../../src/background/settings.js'
-import { Settings } from '../../src/common/settings.js'
+import { Settings, normalizeWebpageContextMenuType } from '../../src/common/settings.js'
 import {
 	WEBPAGE_MENU_IDS,
 	WEBPAGE_MENU_CONTEXTS,
 	WEBPAGE_MENU_DOCUMENT_PATTERNS,
+	getTopLevelWebpageMenuAction,
 	handleWebpageMenuAction,
 	setupWebpageContextMenu,
 	updateWebpageMenuForShown,
@@ -36,19 +37,90 @@ describe('src/background/webpage-menu.ts & init.ts menu registration', () => {
 			addContextMenuToLink: true,
 			addContextMenuToLinkType: 'downloadDirectly',
 		})
+		await new Promise(r => setTimeout(r, 10))
 		webextEnv.resetRecorded()
 	})
 
-	it('registers one Download Manager parent with ordered children, contexts, document scope, and visibility toggle (2.1)', async () => {
+	it('registers top-level MDM: Download now by default, supports all 4 modes, switches cleanly, and toggles visibility (2.1)', async () => {
 		const webpageCalls = initialMenuCreateCalls.filter(
 			c => typeof c.id === 'string' && c.id.startsWith(WEBPAGE_MENU_IDS.parent)
 		)
-		assert.equal(webpageCalls.length, 6)
+		assert.equal(webpageCalls.length, 1)
 
-		const [parent, download, paused, options, separator, manager] = webpageCalls
+		const [topLevel] = webpageCalls
+		assert.equal(topLevel.id, WEBPAGE_MENU_IDS.topLevel)
+		assert.equal(topLevel.title, 'MDM: Download now')
+		assert.equal(typeof topLevel.onclick, 'function')
+		assert.deepEqual(topLevel.contexts, ['link', 'selection'])
+		assert.deepEqual(topLevel.documentUrlPatterns, ['http://*/*', 'https://*/*'])
+
+		// Old long extension-name label is absent
+		assert.equal(
+			webpageCalls.some(c => typeof c.title === 'string' && c.title.includes('Download with')),
+			false
+		)
+
+		// Toggling visibility updates active top-level item in place without rebuilding duplicate entries
+		webextEnv.resetRecorded()
+		await webextEnv.setStorage({ addContextMenuToLink: false })
+		await webextEnv.setStorage({ addContextMenuToLink: true })
+
+		assert.equal(recorded.menusCreateCalls.length, 0)
+		assert.deepEqual(recorded.menusUpdateCalls, [
+			{ id: WEBPAGE_MENU_IDS.topLevel, updateProperties: { visible: false } },
+			{ id: WEBPAGE_MENU_IDS.topLevel, updateProperties: { visible: true } },
+		])
+
+		// onShown disables top-level item for non-HTTP(S) links without selection and enables for valid links
+		webextEnv.resetRecorded()
+		await updateWebpageMenuForShown(
+			{ menuIds: [WEBPAGE_MENU_IDS.topLevel], linkUrl: 'mailto:user@example.com' },
+			webextEnv.browser.menus
+		)
+		assert.deepEqual(recorded.menusUpdateCalls, [
+			{ id: WEBPAGE_MENU_IDS.topLevel, updateProperties: { enabled: false } },
+		])
+		assert.equal(recorded.menusRefreshCalls, 1)
+
+		webextEnv.resetRecorded()
+		await updateWebpageMenuForShown(
+			{ menuIds: [WEBPAGE_MENU_IDS.topLevel], linkUrl: 'https://cdn.example/file.zip' },
+			webextEnv.browser.menus
+		)
+		assert.deepEqual(recorded.menusUpdateCalls, [
+			{ id: WEBPAGE_MENU_IDS.topLevel, updateProperties: { enabled: true } },
+		])
+
+		// Switching to addPaused replaces top-level item cleanly with MDM: Add paused
+		webextEnv.resetRecorded()
+		await webextEnv.setStorage({ addContextMenuToLinkType: 'addPaused' })
+		await new Promise(r => setTimeout(r, 10))
+		assert.deepEqual(recorded.menusRemoveCalls, [WEBPAGE_MENU_IDS.topLevel])
+		assert.equal(recorded.menusCreateCalls.length, 1)
+		assert.equal(recorded.menusCreateCalls[0].id, WEBPAGE_MENU_IDS.topLevel)
+		assert.equal(recorded.menusCreateCalls[0].title, 'MDM: Add paused')
+
+		// Switching to askForOptions replaces top-level item cleanly with MDM: Download options...
+		webextEnv.resetRecorded()
+		await webextEnv.setStorage({ addContextMenuToLinkType: 'askForOptions' })
+		await new Promise(r => setTimeout(r, 10))
+		assert.deepEqual(recorded.menusRemoveCalls, [WEBPAGE_MENU_IDS.topLevel])
+		assert.equal(recorded.menusCreateCalls.length, 1)
+		assert.equal(recorded.menusCreateCalls[0].id, WEBPAGE_MENU_IDS.topLevel)
+		assert.equal(recorded.menusCreateCalls[0].title, 'MDM: Download options...')
+
+		// Switching to submenu removes top-level item and creates the 6-item Download Manager submenu
+		webextEnv.resetRecorded()
+		await webextEnv.setStorage({ addContextMenuToLinkType: 'submenu' })
+		await new Promise(r => setTimeout(r, 10))
+		assert.deepEqual(recorded.menusRemoveCalls, [WEBPAGE_MENU_IDS.topLevel])
+		assert.equal(recorded.menusCreateCalls.length, 6)
+
+		const [parent, download, paused, options, separator, manager] = recorded.menusCreateCalls
 		assert.equal(parent.id, WEBPAGE_MENU_IDS.parent)
 		assert.equal(parent.title, 'Download Manager')
 		assert.equal(parent.onclick, undefined)
+		assert.equal(parent.visible, true)
 		assert.deepEqual(parent.contexts, ['link', 'selection'])
 		assert.deepEqual(parent.documentUrlPatterns, ['http://*/*', 'https://*/*'])
 
@@ -81,17 +153,10 @@ describe('src/background/webpage-menu.ts & init.ts menu registration', () => {
 			assert.deepEqual(child.documentUrlPatterns, WEBPAGE_MENU_DOCUMENT_PATTERNS)
 		}
 
-		// Old single-entry label is absent
-		assert.equal(
-			webpageCalls.some(c => typeof c.title === 'string' && c.title.includes('Download with')),
-			false
-		)
-
-		// Toggling visibility updates parent in place without rebuilding duplicate entries
+		// Visibility toggle in submenu mode updates parent in place without recreating
 		webextEnv.resetRecorded()
 		await webextEnv.setStorage({ addContextMenuToLink: false })
 		await webextEnv.setStorage({ addContextMenuToLink: true })
-
 		assert.equal(recorded.menusCreateCalls.length, 0)
 		assert.deepEqual(recorded.menusUpdateCalls, [
 			{ id: WEBPAGE_MENU_IDS.parent, updateProperties: { visible: false } },
@@ -111,6 +176,21 @@ describe('src/background/webpage-menu.ts & init.ts menu registration', () => {
 			{ id: WEBPAGE_MENU_IDS.manager, updateProperties: { enabled: true } },
 		])
 		assert.equal(recorded.menusRefreshCalls, 1)
+
+		// Switching back to downloadDirectly removes submenu children then parent and restores single top-level item
+		webextEnv.resetRecorded()
+		await webextEnv.setStorage({ addContextMenuToLinkType: 'downloadDirectly' })
+		await new Promise(r => setTimeout(r, 10))
+		assert.deepEqual(recorded.menusRemoveCalls, [
+			WEBPAGE_MENU_IDS.manager,
+			WEBPAGE_MENU_IDS.separator,
+			WEBPAGE_MENU_IDS.options,
+			WEBPAGE_MENU_IDS.paused,
+			WEBPAGE_MENU_IDS.download,
+			WEBPAGE_MENU_IDS.parent,
+		])
+		assert.equal(recorded.menusCreateCalls.length, 1)
+		assert.equal(recorded.menusCreateCalls[0].id, WEBPAGE_MENU_IDS.topLevel)
 
 		// Unrelated panel menus do not trigger webpage onShown updates
 		webextEnv.resetRecorded()
@@ -244,6 +324,7 @@ describe('src/background/webpage-menu.ts & init.ts menu registration', () => {
 				createTask: async () => { throw new Error('boom-create') },
 				getURL: (p: string) => `moz-extension://test-id${p}`,
 				listenVisibility: () => { },
+				initialMenuType: 'submenu',
 				menus: {
 					create: (props: any) => { createdMenus.push(props); return props.id },
 					update: async () => { },
@@ -256,6 +337,75 @@ describe('src/background/webpage-menu.ts & init.ts menu registration', () => {
 		} finally {
 			console.error = origError
 		}
+	})
+
+	it('routes top-level clicks for downloadDirectly, addPaused, and askForOptions across links and selections (2.2)', async () => {
+		const created: any[] = []
+		const popups: string[] = []
+		let typeListener: ((v?: string) => void) | undefined
+		const createdMenus: any[] = []
+
+		const handle = setupWebpageContextMenu({
+			openPanelIn: async () => { },
+			openPopupWindow: async url => { popups.push(url) },
+			createTask: async data => { created.push(data); return { id: created.length } },
+			getURL: p => `moz-extension://test-id${p}`,
+			listenVisibility: fn => fn(true),
+			listenMenuType: fn => { typeListener = fn },
+			menus: {
+				create: (props: any) => { createdMenus.push(props); return props.id },
+				update: async () => { },
+				remove: async () => { },
+			},
+		})
+
+		assert.equal(getTopLevelWebpageMenuAction('downloadDirectly'), 'download')
+		assert.equal(getTopLevelWebpageMenuAction('addPaused'), 'paused')
+		assert.equal(getTopLevelWebpageMenuAction('askForOptions'), 'options')
+
+		// 1) downloadDirectly on link -> immediate task creation
+		await createdMenus[createdMenus.length - 1].onclick(
+			{ linkUrl: 'https://cdn.example/top-direct.bin' },
+			{ id: 7, url: 'https://page.example/top' }
+		)
+		await new Promise(r => setTimeout(r, 10))
+		assert.equal(created.length, 1)
+		assert.equal(created[0].url, 'https://cdn.example/top-direct.bin')
+		assert.equal(created[0].state, 'downloading')
+
+		// 2) addPaused on link and selection -> paused task and paused selection picker
+		typeListener?.('addPaused')
+		await handle.whenIdle()
+		await createdMenus[createdMenus.length - 1].onclick(
+			{ linkUrl: 'https://cdn.example/top-paused.bin' },
+			{ id: 8, url: 'https://page.example/paused' }
+		)
+		await createdMenus[createdMenus.length - 1].onclick(
+			{ selectionText: 'selected links' },
+			{ id: 9, url: 'https://page.example/selection' }
+		)
+		await new Promise(r => setTimeout(r, 10))
+		assert.equal(created.length, 2)
+		assert.equal(created[1].url, 'https://cdn.example/top-paused.bin')
+		assert.equal(created[1].state, 'paused')
+		assert.equal(popups.length, 1)
+		const pausedSelectionUrl = new URL(popups[0])
+		assert.equal(pausedSelectionUrl.pathname, '/dialog/create.html')
+		assert.equal(pausedSelectionUrl.searchParams.get('mode'), 'paused')
+		assert.equal(pausedSelectionUrl.searchParams.get('sourceTabId'), '9')
+
+		// 3) askForOptions on link -> edit dialog
+		typeListener?.('askForOptions')
+		await handle.whenIdle()
+		await createdMenus[createdMenus.length - 1].onclick(
+			{ linkUrl: 'https://cdn.example/top-options.bin' },
+			{ id: 10, url: 'https://page.example/opts' }
+		)
+		await new Promise(r => setTimeout(r, 10))
+		assert.equal(popups.length, 2)
+		const optsUrl = new URL(popups[1])
+		assert.equal(optsUrl.pathname, '/dialog/edit.html')
+		assert.equal(optsUrl.searchParams.get('url'), 'https://cdn.example/top-options.bin')
 	})
 
 	it('routes selection invocations with explicit mode and sourceTabId, preserving selection precedence and ignoring raw selected text URLs (2.3)', async () => {
@@ -356,7 +506,7 @@ describe('src/background/webpage-menu.ts & init.ts menu registration', () => {
 		assert.equal(createdTasks, 0)
 	})
 
-	it('updates Options presentation for submenu while preserving stored addContextMenuToLinkType and showAddPaused (3.1)', () => {
+	it('exposes 4-mode addContextMenuToLinkType selector in Options and defaults to downloadDirectly (3.1)', () => {
 		const here = path.dirname(fileURLToPath(import.meta.url))
 		const repoRoot = fs.existsSync(path.resolve(here, '../../src/options/options.pug'))
 			? path.resolve(here, '../..')
@@ -364,14 +514,23 @@ describe('src/background/webpage-menu.ts & init.ts menu registration', () => {
 		const optionsPug = fs.readFileSync(path.join(repoRoot, 'src/options/options.pug'), 'utf-8')
 
 		assert.ok(optionsPug.includes("data-key='addContextMenuToLink'"))
+		assert.ok(optionsPug.includes("data-key='addContextMenuToLinkType'"))
+		assert.ok(optionsPug.includes("value='downloadDirectly'"))
+		assert.ok(optionsPug.includes("value='addPaused'"))
+		assert.ok(optionsPug.includes("value='askForOptions'"))
+		assert.ok(optionsPug.includes("value='submenu'"))
 		assert.ok(optionsPug.includes("data-i18n='addContextMenuToLinkDesc'"))
 		assert.ok(optionsPug.includes("data-key='showAddPaused'"))
 		assert.ok(optionsPug.includes("data-key='monitorDownloadType'"))
-		assert.equal(optionsPug.includes("data-key='addContextMenuToLinkType'"), false)
 
 		const defaults = new Settings()
 		assert.equal(defaults.addContextMenuToLinkType, 'downloadDirectly')
 		assert.equal(defaults.addContextMenuToLink, true)
 		assert.equal(defaults.showAddPaused, false)
+		assert.equal(normalizeWebpageContextMenuType('downloadDirectly'), 'downloadDirectly')
+		assert.equal(normalizeWebpageContextMenuType('addPaused'), 'addPaused')
+		assert.equal(normalizeWebpageContextMenuType('askForOptions'), 'askForOptions')
+		assert.equal(normalizeWebpageContextMenuType('submenu'), 'submenu')
+		assert.equal(normalizeWebpageContextMenuType('invalid-mode'), 'downloadDirectly')
 	})
 })

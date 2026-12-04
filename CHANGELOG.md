@@ -21,6 +21,14 @@ Format conventions for build-time parsing (`scripts/release-meta.cjs`):
 ### Changed
 - When a completed native download shares an existing filename, save it with the first available suffix such as `_001` or `_002` before the extension.
 
+## [3.4.1] - 2026-12-04
+
+### Added
+- Configurable webpage context-menu selector (`addContextMenuToLinkType`) in **Options → Interface** supporting 1-click top-level modes (**Download now**, **Add paused**, **Download options...**) with concise `MDM:` labels alongside **Submenu (all actions)**.
+
+### Changed
+- Defaulted the webpage link/selection context menu to a single 1-click top-level **MDM: Download now** entry, registering only the active mode's menu items at runtime so Firefox does not auto-group them into an extra submenu.
+
 ## [3.4.0] - 2026-12-04
 
 ### Added

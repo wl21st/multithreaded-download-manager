@@ -501,14 +501,18 @@ confirmRestartLegacyDirect:
 	message: 'Discard staged browser-storage bytes and restart this download directly on disk?'
 destinationDisplay:
 	message: 'Destination'
-# Webpage download submenu
+# Webpage download menu
 contextMenuTitle:
 	message: 'Download Manager'
+contextMenuTopLevel:
+	message: 'MDM: $1'
 contextMenuDownloadNow:
 	message: 'Download now'
 contextMenuDownloadOptions:
 	message: 'Download options...'
 contextMenuOpenManager:
 	message: 'Open manager'
+contextMenuSubmenu:
+	message: 'Submenu (all actions)'
 addContextMenuToLinkDesc:
-	message: 'The Download Manager submenu offers Download now, Add paused, Download options..., and Open manager directly.'
+	message: 'Choose a 1-click top-level action (Download now, Add paused, or Download options...) or the Download Manager submenu with all actions.'
