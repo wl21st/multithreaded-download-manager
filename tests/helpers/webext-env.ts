@@ -172,6 +172,10 @@ export const recorded = {
 	notificationsCreateCalls: [] as any[],
 	badgeTextCalls: [] as any[],
 	menusCreateCalls: [] as any[],
+	menusUpdateCalls: [] as { id: string | number; updateProperties: any }[],
+	menusRemoveCalls: [] as (string | number)[],
+	menusRefreshCalls: 0,
+	windowsRemoveCalls: [] as number[],
 }
 
 const storageOnChanged = new MockWebExtEvent<(changes: Record<string, { oldValue?: any; newValue?: any }>, areaName: string) => void>()
@@ -193,6 +197,8 @@ const windowsOnRemoved = new MockWebExtEvent<(id: number) => void>()
 const windowsOnFocusChanged = new MockWebExtEvent<(id: number) => void>()
 const browserActionOnClicked = new MockWebExtEvent<() => void>()
 const themeOnUpdated = new MockWebExtEvent<() => void>()
+const menusOnShown = new MockWebExtEvent<(info: any, tab?: any) => void>()
+const menusOnClicked = new MockWebExtEvent<(info: any, tab?: any) => void>()
 
 function cloneValue<T>(v: T): T {
 	if (v === undefined || v === null || typeof v !== 'object') return v
@@ -339,12 +345,21 @@ const mockBrowser = {
 		}),
 	},
 	menus: {
+		onShown: menusOnShown,
+		onClicked: menusOnClicked,
 		create: (props: any) => {
 			recorded.menusCreateCalls.push(props)
 			return props.id ?? `menu-${nextMenuId++}`
 		},
-		update: async () => { },
-		remove: async () => { },
+		update: async (id: string | number, updateProperties: any) => {
+			recorded.menusUpdateCalls.push({ id, updateProperties })
+		},
+		remove: async (id: string | number) => {
+			recorded.menusRemoveCalls.push(id)
+		},
+		refresh: async () => {
+			recorded.menusRefreshCalls++
+		},
 	},
 	browserAction: {
 		onClicked: browserActionOnClicked,
@@ -367,10 +382,13 @@ const mockBrowser = {
 			return { id: 1, url: props.url }
 		},
 		get: async (tabId: number) => ({ id: tabId, url: 'about:blank', windowId: 1 }),
+		getCurrent: async () => ({ id: 1, url: 'about:blank', windowId: 1 }),
+		query: async (_queryInfo?: any): Promise<any[]> => [],
+		update: async (_tabId: number, _updateProperties: any): Promise<any> => ({}),
 		remove: async (tabId: number) => {
 			recorded.tabsRemoveCalls.push(tabId)
 		},
-		executeScript: async () => [],
+		executeScript: async (_tabId: number, _details?: any): Promise<any[]> => [],
 	},
 	windows: {
 		WINDOW_ID_CURRENT: -2,
@@ -390,7 +408,11 @@ const mockBrowser = {
 		},
 		update: async () => ({}),
 		get: async (id: number) => ({ id, type: 'popup', state: 'normal' }),
+		getCurrent: async () => ({ id: 1, type: 'popup', state: 'normal' }),
 		getLastFocused: async () => ({ id: 1, left: 0, top: 0, width: 1280, height: 800 }),
+		remove: async (id: number) => {
+			recorded.windowsRemoveCalls.push(id)
+		},
 	},
 	sidebarAction: {
 		open: async () => { },
@@ -642,6 +664,8 @@ export const webextEnv = {
 		webRequestOnBeforeSendHeaders,
 		webRequestOnCompleted,
 		webRequestOnErrorOccurred,
+		menusOnShown,
+		menusOnClicked,
 	},
 	setPlatformOS(os: browser.runtime.PlatformOs) {
 		platformOS = os
@@ -688,6 +712,10 @@ export const webextEnv = {
 		recorded.notificationsCreateCalls.length = 0
 		recorded.badgeTextCalls.length = 0
 		recorded.menusCreateCalls.length = 0
+		recorded.menusUpdateCalls.length = 0
+		recorded.menusRemoveCalls.length = 0
+		recorded.menusRefreshCalls = 0
+		recorded.windowsRemoveCalls.length = 0
 	},
 	getMessages() {
 		return messages

@@ -63,5 +63,6 @@ form.task-form(is='task-form')
 		button.add-paused.dialog-button.if-not-editing(type='button' hidden
 				data-i18n='addPaused')
 		button.submit.dialog-button.if-not-readonly(type='submit')
-			span.if-not-editing(data-i18n='download')
+			span.if-not-editing.if-not-submit-paused(data-i18n='download')
+			span.if-not-editing.if-submit-paused(data-i18n='addPaused')
 			span.if-editing(data-i18n='OK')

@@ -52,6 +52,18 @@ make release VERSION=3.3.0
 ```
 
 `make release` validates the `X.Y.Z` version format, verifies a non-empty `CHANGELOG.md` entry exists, runs `npm test`, and packages `multithreaded-download-manager-<version>.unsigned.xpi`. To tag and upload the package to GitHub Releases manually (requires `gh` and a clean git worktree), run `make github-release`.
+
+## Webpage Context Menu
+
+When enabled in **Options → Interface** (*Add Download Manager context menu to links and selections*), right-clicking an HTTP(S) link or selected page content opens a **Download Manager** submenu with explicit actions:
+
+- **Download now**: Starts or queues a download immediately for a valid HTTP(S) link.
+- **Add paused**: Collects a link as a paused task without issuing any download requests until you press **Start**.
+- **Download options...**: Opens the prefilled task creation options dialog without starting a transfer until submitted.
+- **Open manager**: Opens or focuses the download manager tab without creating a task.
+
+When text is selected on the page, choosing any download action opens the selected-links picker pinned to the invoking tab for review before creating tasks; **Add paused** switches the picker's primary submit button (and Enter) to create paused tasks, independently of the *Show "add paused" when creating tasks* option for ordinary dialogs.
+
 ## Filename recovery
 
 Valid Chinese, Japanese, Korean and other Unicode names are preserved. Server

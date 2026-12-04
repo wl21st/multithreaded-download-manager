@@ -1,0 +1,766 @@
+import { describe, it, before, after, afterEach } from 'node:test'
+import assert from 'node:assert/strict'
+import { webextEnv, recorded } from '../helpers/webext-env.js'
+
+class FakeClassList {
+	private set = new Set<string>()
+	constructor(private el: FakeNode) { }
+	add(...tokens: string[]) {
+		for (const t of tokens) this.set.add(t)
+		this.sync()
+	}
+	remove(...tokens: string[]) {
+		for (const t of tokens) this.set.delete(t)
+		this.sync()
+	}
+	toggle(token: string, force?: boolean) {
+		const next = force === undefined ? !this.set.has(token) : Boolean(force)
+		if (next) this.set.add(token)
+		else this.set.delete(token)
+		this.sync()
+		return next
+	}
+	contains(token: string) {
+		return this.set.has(token)
+	}
+	private sync() {
+		if (this.set.size) this.el.attributesMap.set('class', [...this.set].join(' '))
+		else this.el.attributesMap.delete('class')
+	}
+}
+
+class FakeEvent {
+	type: string
+	bubbles: boolean
+	defaultPrevented = false
+	propagationStopped = false
+	target: any = null
+	detail: any
+	constructor(type: string, init: { bubbles?: boolean; detail?: any } = {}) {
+		this.type = type
+		this.bubbles = Boolean(init.bubbles)
+		this.detail = init.detail
+	}
+	preventDefault() { this.defaultPrevented = true }
+	stopPropagation() { this.propagationStopped = true }
+}
+
+class FakeNode {
+	tagName = 'DIV'
+	id = ''
+	parentNode: FakeNode | null = null
+	parentElement: FakeNode | null = null
+	children: FakeNode[] = []
+	attributesMap = new Map<string, string>()
+	classList = new FakeClassList(this)
+	dataset: Record<string, string> = {}
+	hidden = false
+	disabled = false
+	type = ''
+	private _value = ''
+	private _checked = false
+	indeterminate = false
+	textContent = ''
+	innerText = ''
+	scrollTop = 0
+	offsetTop = 0
+	validationMessage = ''
+	reportedValidities: string[] = []
+	private listeners = new Map<string, ((e: any) => void)[]>()
+
+	get value() { return this._value }
+	set value(v: string) { this._value = v }
+	get checked() { return this._checked }
+	set checked(v: boolean) { this._checked = v }
+
+	get innerHTML() { return '' }
+	set innerHTML(_v: string) {
+		this.children.length = 0
+	}
+
+	get firstElementChild(): FakeNode | null {
+		return this.children[0] ?? null
+	}
+	get previousElementSibling(): FakeNode | null {
+		if (!this.parentElement) return null
+		const idx = this.parentElement.children.indexOf(this)
+		return idx > 0 ? this.parentElement.children[idx - 1] : null
+	}
+	get selectedOptions(): FakeNode[] {
+		return this.children.filter(c => c.value === this.value)
+	}
+
+	hasAttribute(name: string) { return this.attributesMap.has(name) }
+	getAttribute(name: string) { return this.attributesMap.get(name) ?? null }
+	setAttribute(name: string, value: string) {
+		this.attributesMap.set(name, String(value))
+		if (name === 'id') this.id = String(value)
+		if (name === 'class') {
+			this.classList = new FakeClassList(this)
+			for (const cls of String(value).split(/\s+/).filter(Boolean)) this.classList.add(cls)
+		}
+		if (name.startsWith('data-')) {
+			const key = name.slice(5).replace(/-([a-z])/g, (_, c) => c.toUpperCase())
+			this.dataset[key] = String(value)
+		}
+		this.attributeChangedCallback?.(name, '', String(value))
+	}
+	removeAttribute(name: string) {
+		const old = this.attributesMap.get(name) ?? ''
+		this.attributesMap.delete(name)
+		this.attributeChangedCallback?.(name, old, null as any)
+	}
+	attributeChangedCallback?(_name: string, _oldValue: string, _newValue: string): void
+
+	appendChild<T extends FakeNode>(child: T): T {
+		if (child instanceof FakeDocumentFragment) {
+			for (const c of [...child.children]) this.appendChild(c)
+			return child
+		}
+		child.parentNode = this
+		child.parentElement = this
+		this.children.push(child)
+		return child
+	}
+	append(...nodes: FakeNode[]) {
+		for (const n of nodes) this.appendChild(n)
+	}
+	insertBefore<T extends FakeNode>(node: T, ref: FakeNode | null): T {
+		if (!ref) return this.appendChild(node)
+		const idx = this.children.indexOf(ref)
+		if (idx === -1) return this.appendChild(node)
+		node.parentNode = this
+		node.parentElement = this
+		this.children.splice(idx, 0, node)
+		return node
+	}
+
+	addEventListener(type: string, fn: (e: any) => void) {
+		const arr = this.listeners.get(type) || []
+		arr.push(fn)
+		this.listeners.set(type, arr)
+	}
+	dispatchEvent(event: any): boolean {
+		if (!event.target) event.target = this
+		let cur: FakeNode | null = this
+		while (cur) {
+			for (const fn of [...(cur.listeners.get(event.type) || [])]) {
+				fn(event)
+			}
+			if (!event.bubbles || event.propagationStopped) break
+			cur = cur.parentElement
+		}
+		return !event.defaultPrevented
+	}
+	setCustomValidity(message: string) { this.validationMessage = message }
+	reportValidity() {
+		if (this.validationMessage) this.reportedValidities.push(this.validationMessage)
+		return !this.validationMessage
+	}
+
+	click() {
+		this.dispatchEvent(new FakeEvent('click', { bubbles: true }))
+		if (this.type === 'submit' || this.classList.contains('submit')) {
+			const form = this.closest('form')
+			form?.dispatchEvent(new FakeEvent('submit', { bubbles: true }))
+		}
+	}
+
+	matchesSingle(sel: string): boolean {
+		const s = sel.trim()
+		if (s === '*') return true
+		const notActive = s.endsWith(':not([hidden])')
+		const base = notActive ? s.slice(0, -':not([hidden])'.length) : s
+		if (notActive && this.hidden) return false
+
+		if (base.startsWith('#')) return this.id === base.slice(1)
+		if (base.startsWith('.')) return this.classList.contains(base.slice(1))
+		const attrBracket = /^\[([^=\]]+)(?:="([^"]*)")?\]$/.exec(base)
+		if (attrBracket) {
+			const attr = attrBracket[1]
+			const val = attrBracket[2]
+			if (!this.hasAttribute(attr)) return false
+			return val === undefined ? true : this.getAttribute(attr) === val
+		}
+		const tagAttr = /^([a-z0-9-]+)\[([a-z-]+)\]$/.exec(base)
+		if (tagAttr) {
+			return this.tagName.toLowerCase() === tagAttr[1].toLowerCase() && this.hasAttribute(tagAttr[2])
+		}
+		const tagClass = /^([a-z0-9-]+)\.([a-z0-9_-]+)$/i.exec(base)
+		if (tagClass) {
+			return this.tagName.toLowerCase() === tagClass[1].toLowerCase() && this.classList.contains(tagClass[2])
+		}
+		return this.tagName.toLowerCase() === base.toLowerCase()
+	}
+
+	matchesSelector(selector: string): boolean {
+		const parts = selector.trim().split(/\s+/)
+		if (parts.length === 1) return this.matchesSingle(parts[0])
+		if (!this.matchesSingle(parts[parts.length - 1])) return false
+		// Handle direct-child `>` or descendant matching
+		let idx = parts.length - 2
+		let cur: FakeNode | null = this.parentElement
+		while (idx >= 0) {
+			if (parts[idx] === '>') {
+				idx--
+				if (!cur || !cur.matchesSingle(parts[idx])) return false
+				cur = cur.parentElement
+				idx--
+			} else {
+				while (cur && !cur.matchesSingle(parts[idx])) cur = cur.parentElement
+				if (!cur) return false
+				cur = cur.parentElement
+				idx--
+			}
+		}
+		return true
+	}
+
+	querySelectorAll(selector: string): FakeNode[] {
+		const out: FakeNode[] = []
+		const walk = (node: FakeNode) => {
+			for (const c of node.children) {
+				if (c.matchesSelector(selector)) out.push(c)
+				walk(c)
+			}
+		}
+		walk(this)
+		return out
+	}
+	querySelector(selector: string): FakeNode | null {
+		return this.querySelectorAll(selector)[0] ?? null
+	}
+	closest(selector: string): FakeNode | null {
+		let cur: FakeNode | null = this
+		while (cur) {
+			if (cur.matchesSingle(selector)) return cur
+			cur = cur.parentElement
+		}
+		return null
+	}
+	cloneDeep(): FakeNode {
+		const Cls = this.constructor as { new(): FakeNode }
+		const copy = new Cls()
+		copy.tagName = this.tagName
+		copy.id = this.id
+		copy.hidden = this.hidden
+		copy.disabled = this.disabled
+		copy.type = this.type
+		copy.value = this.value
+		copy.checked = this.checked
+		copy.textContent = this.textContent
+		copy.dataset = { ...this.dataset }
+		for (const [k, v] of this.attributesMap) copy.setAttribute(k, v)
+		for (const c of this.children) copy.appendChild(c.cloneDeep())
+		return copy
+	}
+}
+
+class FakeDocumentFragment extends FakeNode { }
+class FakeHTMLElement extends FakeNode { }
+class FakeHTMLFormElement extends FakeHTMLElement {
+	tagName = 'FORM'
+}
+class FakeHTMLTableRowElement extends FakeHTMLElement {
+	tagName = 'TR'
+}
+
+const registry = new Map<string, { ctor: any; options?: { extends?: string } }>()
+let activeDocument: any
+
+function makeElement(tagName: string, isAttr?: string): FakeNode {
+	const lower = tagName.toLowerCase()
+	if (isAttr && registry.has(isAttr)) {
+		const el = new (registry.get(isAttr)!.ctor)()
+		el.tagName = lower.toUpperCase()
+		el.setAttribute('is', isAttr)
+		return el
+	}
+	if (registry.has(lower)) {
+		const el = new (registry.get(lower)!.ctor)()
+		el.tagName = lower.toUpperCase()
+		return el
+	}
+	const el = lower === 'form' ? new FakeHTMLFormElement() :
+		lower === 'tr' ? new FakeHTMLTableRowElement() : new FakeHTMLElement()
+	el.tagName = lower.toUpperCase()
+	return el
+}
+
+function buildTaskFormDom(): FakeHTMLFormElement {
+	const form = makeElement('form', 'task-form') as FakeHTMLFormElement
+	form.classList.add('task-form')
+	form.setAttribute('class', 'task-form')
+
+	const createInput = (key: string) => {
+		const label = makeElement('label')
+		label.classList.add('input-label')
+		const input = makeElement('input')
+		input.setAttribute('data-key', key)
+		label.appendChild(input)
+		form.appendChild(label)
+		return input
+	}
+	createInput('url')
+	createInput('referrer')
+	createInput('filenameTemplate')
+	createInput('checksum')
+
+	const net = makeElement('details')
+	net.classList.add('network-options')
+	for (const key of ['maxThreads', 'minChunkSize', 'maxRetries']) {
+		const input = makeElement('input')
+		input.setAttribute('data-key', key)
+		net.appendChild(input)
+	}
+	form.appendChild(net)
+
+	const fileSize = makeElement('span')
+	fileSize.classList.add('file-size-span')
+	form.appendChild(fileSize)
+
+	const copyBtn = makeElement('button')
+	copyBtn.classList.add('copy-address')
+	copyBtn.type = 'button'
+	form.appendChild(copyBtn)
+
+	const cancelBtn = makeElement('button')
+	cancelBtn.classList.add('cancel')
+	cancelBtn.type = 'button'
+	form.appendChild(cancelBtn)
+
+	const addPausedBtn = makeElement('button')
+	addPausedBtn.classList.add('add-paused')
+	addPausedBtn.type = 'button'
+	addPausedBtn.hidden = true
+	form.appendChild(addPausedBtn)
+
+	const submitBtn = makeElement('button')
+	submitBtn.classList.add('submit')
+	submitBtn.type = 'submit'
+	const spanNormal = makeElement('span')
+	spanNormal.classList.add('if-not-editing')
+	spanNormal.classList.add('if-not-submit-paused')
+	spanNormal.setAttribute('data-i18n', 'download')
+	const spanPaused = makeElement('span')
+	spanPaused.classList.add('if-not-editing')
+	spanPaused.classList.add('if-submit-paused')
+	spanPaused.setAttribute('data-i18n', 'addPaused')
+	submitBtn.appendChild(spanNormal)
+	submitBtn.appendChild(spanPaused)
+	form.appendChild(submitBtn)
+
+	return form
+}
+
+function buildListProviderTemplate(): FakeNode {
+	const tpl = makeElement('template') as any
+	tpl.id = 'list-url-provider-template'
+	const content = new FakeDocumentFragment()
+
+	const filter = makeElement('input')
+	filter.classList.add('url-list-filter')
+	const filterClear = makeElement('div')
+	filterClear.classList.add('url-list-filter-clear')
+	const inner = makeElement('div')
+	inner.classList.add('url-list-inner')
+	const table = makeElement('table')
+	table.classList.add('url-list')
+	const selectAll = makeElement('input')
+	selectAll.classList.add('url-list-select-all')
+	selectAll.type = 'checkbox'
+	const tbody = makeElement('tbody')
+	const loading = makeElement('div')
+	loading.classList.add('url-list-loading')
+
+	table.appendChild(selectAll)
+	table.appendChild(tbody)
+	inner.appendChild(table)
+	content.append(filter, filterClear, inner, loading)
+	tpl.content = content
+	return tpl
+}
+
+function buildListItemTemplate(): FakeNode {
+	const tpl = makeElement('template') as any
+	tpl.id = 'url-list-item-template'
+	const content = new FakeDocumentFragment()
+	const tdCheck = makeElement('td')
+	const cb = makeElement('input')
+	cb.classList.add('url-list-item-checkbox')
+	cb.type = 'checkbox'
+	tdCheck.appendChild(cb)
+	const tdText = makeElement('td')
+	tdText.classList.add('url-list-item-text')
+	const tdUrl = makeElement('td')
+	tdUrl.classList.add('url-list-item-url')
+	content.append(tdCheck, tdText, tdUrl)
+	tpl.content = content
+	return tpl
+}
+
+function buildCreateDocumentDom() {
+	const root = makeElement('body')
+	const referrerSelect = makeElement('select')
+	referrerSelect.id = 'referrer-select'
+	root.appendChild(referrerSelect)
+
+	const tabs = makeElement('x-tabs')
+	tabs.id = 'url-providers'
+	const nav = makeElement('x-tabs-nav')
+	const main = makeElement('x-tabs-main')
+
+	const makeTabAndPage = (providerTag: string, active = false) => {
+		const tab = makeElement('x-tab')
+		const page = makeElement('x-page')
+		const provider = makeElement(providerTag)
+		if (providerTag === 'address-url-provider') {
+			const ta = makeElement('textarea')
+			ta.classList.add('address-input')
+			provider.appendChild(ta)
+		} else if (providerTag === 'convert-url-provider') {
+			const cb1 = makeElement('input')
+			cb1.classList.add('convert-remove-after-import')
+			const cb2 = makeElement('input')
+			cb2.classList.add('convert-show-completed')
+			provider.append(cb1, cb2)
+		}
+		page.appendChild(provider)
+		nav.appendChild(tab)
+		main.appendChild(page)
+		if (active) {
+			tab.setAttribute('active', '')
+			page.setAttribute('active', '')
+		}
+		return { page, provider }
+	}
+
+	const addr = makeTabAndPage('address-url-provider', true)
+	const conv = makeTabAndPage('convert-url-provider', false)
+	const link = makeTabAndPage('link-url-provider', false)
+	const media = makeTabAndPage('media-url-provider', false)
+	tabs.append(nav, main)
+	root.appendChild(tabs)
+
+	const form = buildTaskFormDom()
+	root.appendChild(form)
+
+	root.appendChild(buildListProviderTemplate())
+	root.appendChild(buildListItemTemplate())
+
+	return {
+		root,
+		referrerSelect,
+		form,
+		addrProvider: addr.provider as any,
+		convProvider: conv.provider as any,
+		linkProvider: link.provider as any,
+		mediaProvider: media.provider as any,
+	}
+}
+
+describe('src/dialog/create.ts & src/dialog/task-form.ts', () => {
+	let origDocument: any
+	let origHTMLElement: any
+	let origHTMLFormElement: any
+	let origHTMLTableRowElement: any
+	let origCustomElements: any
+	let origCustomEvent: any
+	let origCSS: any
+	let origNavigatorDesc: PropertyDescriptor | undefined
+	let origTabsQuery: any
+	let origTabsGet: any
+	let origTabsExecuteScript: any
+	let origSendMessage: any
+
+	let TaskFormElement!: typeof import('../../src/dialog/task-form.js').TaskFormElement
+	let parseCreateDialogParams!: typeof import('../../src/dialog/create.js').parseCreateDialogParams
+	let initCreateDialog!: typeof import('../../src/dialog/create.js').initCreateDialog
+
+	before(async () => {
+		const g = globalThis as any
+		origDocument = g.document
+		origHTMLElement = g.HTMLElement
+		origHTMLFormElement = g.HTMLFormElement
+		origHTMLTableRowElement = g.HTMLTableRowElement
+		origCustomElements = g.customElements
+		origCustomEvent = g.CustomEvent
+		origCSS = g.CSS
+		origNavigatorDesc = Object.getOwnPropertyDescriptor(g, 'navigator')
+		origTabsQuery = webextEnv.browser.tabs.query
+		origTabsGet = webextEnv.browser.tabs.get
+		origTabsExecuteScript = webextEnv.browser.tabs.executeScript
+		origSendMessage = webextEnv.browser.runtime.sendMessage
+
+		g.HTMLElement = FakeHTMLElement
+		g.HTMLFormElement = FakeHTMLFormElement
+		g.HTMLTableRowElement = FakeHTMLTableRowElement
+		g.CustomEvent = FakeEvent
+		g.CSS = { escape: (s: string) => s }
+		Object.defineProperty(g, 'navigator', {
+			configurable: true,
+			value: {
+				clipboard: {
+					readText: async () => '',
+					writeText: async () => { },
+				},
+			},
+		})
+		g.customElements = {
+			define(name: string, ctor: any, options?: { extends?: string }) {
+				registry.set(name, { ctor, options })
+			},
+		}
+		activeDocument = buildCreateDocumentDom().root
+		g.document = {
+			getElementById: (id: string) => activeDocument.querySelector(`#${id}`),
+			querySelector: (sel: string) => activeDocument.querySelector(sel),
+			querySelectorAll: (sel: string) => activeDocument.querySelectorAll(sel),
+			createElement: (tag: string) => makeElement(tag),
+			importNode: (node: FakeNode) => node.cloneDeep(),
+			addEventListener: () => { },
+		}
+
+		// Prevent auto-init when importing create.ts by clearing activeDocument temporarily
+		const savedActive = activeDocument
+		activeDocument = new FakeNode()
+		const tfMod = await import('../../src/dialog/task-form.js')
+		TaskFormElement = tfMod.TaskFormElement
+		const createMod = await import('../../src/dialog/create.js')
+		parseCreateDialogParams = createMod.parseCreateDialogParams
+		initCreateDialog = createMod.initCreateDialog
+		activeDocument = savedActive
+	})
+
+	after(() => {
+		const g = globalThis as any
+		g.document = origDocument
+		g.HTMLElement = origHTMLElement
+		g.HTMLFormElement = origHTMLFormElement
+		g.HTMLTableRowElement = origHTMLTableRowElement
+		g.customElements = origCustomElements
+		g.CustomEvent = origCustomEvent
+		g.CSS = origCSS
+		if (origNavigatorDesc) Object.defineProperty(g, 'navigator', origNavigatorDesc)
+		else delete g.navigator
+		webextEnv.browser.tabs.query = origTabsQuery
+		webextEnv.browser.tabs.get = origTabsGet
+		webextEnv.browser.tabs.executeScript = origTabsExecuteScript
+		webextEnv.browser.runtime.sendMessage = origSendMessage
+	})
+
+	afterEach(async () => {
+		webextEnv.browser.tabs.query = origTabsQuery
+		webextEnv.browser.tabs.get = origTabsGet
+		webextEnv.browser.tabs.executeScript = origTabsExecuteScript
+		webextEnv.browser.runtime.sendMessage = origSendMessage
+		await webextEnv.setStorage({ showAddPaused: false, rememberLastNetworkOptions: false })
+		webextEnv.resetRecorded()
+	})
+
+	it('validates create dialog parameters and enforces mode allowlist and sourceTabId parsing (1.1)', () => {
+		assert.deepEqual(
+			parseCreateDialogParams('moz-extension://id/dialog/create.html'),
+			{
+				selectedLinks: false,
+				convert: false,
+				submissionMode: 'download',
+				sourceTabRequested: false,
+				sourceTabId: undefined,
+			}
+		)
+
+		assert.deepEqual(
+			parseCreateDialogParams('moz-extension://id/dialog/create.html?selectedLinks=1&mode=paused&sourceTabId=42'),
+			{
+				selectedLinks: true,
+				convert: false,
+				submissionMode: 'paused',
+				sourceTabRequested: true,
+				sourceTabId: 42,
+			}
+		)
+
+		// Invalid mode values cannot select arbitrary behavior
+		for (const badMode of ['PAUSED', 'options', 'manager', '__proto__', '']) {
+			const parsed = parseCreateDialogParams(`moz-extension://id/dialog/create.html?mode=${encodeURIComponent(badMode)}`)
+			assert.equal(parsed.submissionMode, 'download')
+		}
+
+		// Malformed or negative sourceTabId marks sourceTabRequested without substituting a number
+		for (const badTab of ['-1', 'abc', '1.5', '', '99999999999999999999']) {
+			const parsed = parseCreateDialogParams(`moz-extension://id/dialog/create.html?sourceTabId=${encodeURIComponent(badTab)}`)
+			assert.equal(parsed.sourceTabRequested, true)
+			assert.equal(parsed.sourceTabId, undefined)
+		}
+		assert.equal(parseCreateDialogParams('moz-extension://id/dialog/create.html?sourceTabId=0').sourceTabId, 0)
+	})
+
+	it('pins invoking sourceTabId across focus changes and reports unavailable source errors without tab substitution (1.1)', async () => {
+		const dom = buildCreateDocumentDom()
+		activeDocument = dom.root
+		const executedTabs: number[] = []
+
+		webextEnv.browser.tabs.query = async () => [
+			{ id: 10, title: 'Invoking Tab', url: 'https://source.example/page', lastAccessed: 100 },
+			{ id: 20, title: 'Focused Later', url: 'https://other.example/page', lastAccessed: 99999 },
+		] as any
+		webextEnv.browser.tabs.executeScript = async (tabId: number) => {
+			executedTabs.push(tabId)
+			return [[
+				{ url: 'https://cdn.example/a.zip', text: 'A', isSelected: true },
+				{ url: 'https://cdn.example/b.zip', text: 'B' },
+			]]
+		}
+
+		await initCreateDialog('moz-extension://id/dialog/create.html?selectedLinks=1&mode=paused&sourceTabId=10')
+		// Flush microtasks for async update()
+		await new Promise(r => setTimeout(r, 10))
+
+		assert.equal(dom.referrerSelect.value, '10')
+		assert.deepEqual(executedTabs, [10])
+		assert.equal(dom.linkProvider.usePreselectedData, true)
+		assert.equal((dom.form as any).getSubmissionMode(), 'paused')
+
+		// Missing/closed sourceTabId does NOT fall back to tab 20 and reports closed-page error
+		const domMissing = buildCreateDocumentDom()
+		activeDocument = domMissing.root
+		const missingExecuted: number[] = []
+		webextEnv.browser.tabs.get = async (id: number) => {
+			throw new Error(`Invalid tab ID: ${id}`)
+		}
+		webextEnv.browser.tabs.executeScript = async (tabId: number) => {
+			missingExecuted.push(tabId)
+			throw new Error(`Invalid tab ID: ${tabId}`)
+		}
+
+		await initCreateDialog('moz-extension://id/dialog/create.html?selectedLinks=1&mode=paused&sourceTabId=99')
+		await new Promise(r => setTimeout(r, 10))
+
+		assert.equal(domMissing.referrerSelect.value, '99')
+		assert.deepEqual(missingExecuted, [99])
+		const selectAllMissing = domMissing.linkProvider.querySelector('.url-list-select-all') as any
+		assert.ok(selectAllMissing.reportedValidities.includes('This page has been closed.'))
+		assert.deepEqual(domMissing.linkProvider.get(), [])
+	})
+
+	it('supports per-form paused submission via button click and Enter, isolated across concurrent forms (1.2, 1.3)', async () => {
+		await webextEnv.setStorage({ showAddPaused: true })
+
+		const domPaused = buildCreateDocumentDom()
+		const domOrdinary = buildCreateDocumentDom()
+		const formPaused = domPaused.form as any as InstanceType<typeof TaskFormElement>
+		const formOrdinary = domOrdinary.form as any as InstanceType<typeof TaskFormElement>
+
+		const createdPayloads: any[] = []
+		webextEnv.browser.runtime.sendMessage = async (msg: any) => {
+			if (msg?.remoteProxyId === 'BackgroundRemote' && msg?.name === 'createTask') {
+				createdPayloads.push(msg.args[0])
+				return createdPayloads.length
+			}
+			return undefined
+		}
+
+		formPaused.init()
+		for (const k of ['url', 'referrer']) (formPaused as any).querySelector(`[data-key="${k}"]`).disabled = true
+		formPaused.setSubmissionMode('paused')
+		formPaused.getDataList = () => [{ url: 'https://example.com/1.zip', referrer: 'https://example.com/' }]
+
+		formOrdinary.init()
+		for (const k of ['url', 'referrer']) (formOrdinary as any).querySelector(`[data-key="${k}"]`).disabled = true
+		formOrdinary.getDataList = () => [{ url: 'https://example.com/2.zip', referrer: 'https://example.com/' }]
+
+		// Wait for async remoteSettings.get('showAddPaused') to resolve on both forms
+		await new Promise(r => setTimeout(r, 15))
+
+		// Paused form hides redundant secondary Add paused button even when showAddPaused is true
+		assert.equal((formPaused as any).classList.contains('submit-paused'), true)
+		assert.equal((formPaused as any).querySelector('.add-paused').hidden, true)
+		// Ordinary form preserves secondary Add paused button when showAddPaused is true
+		assert.equal((formOrdinary as any).classList.contains('submit-paused'), false)
+		assert.equal((formOrdinary as any).querySelector('.add-paused').hidden, false)
+
+		// 1) Primary button click on paused form creates paused task
+		;(formPaused as any).querySelector('.submit').click()
+		assert.equal(createdPayloads.length, 1)
+		assert.equal(createdPayloads[0].state, 'paused')
+		assert.equal(createdPayloads[0].url, 'https://example.com/1.zip')
+
+		// 2) Enter key (direct form submit event) on paused form also creates paused task
+		;(formPaused as any).dispatchEvent(new FakeEvent('submit', { bubbles: true }))
+		assert.equal(createdPayloads.length, 2)
+		assert.equal(createdPayloads[1].state, 'paused')
+
+		// 3) Concurrent ordinary form still submits downloading task on primary submit
+		;(formOrdinary as any).querySelector('.submit').click()
+		assert.equal(createdPayloads.length, 3)
+		assert.equal(createdPayloads[2].state, 'downloading')
+		assert.equal(createdPayloads[2].url, 'https://example.com/2.zip')
+
+		// 4) Ordinary form's secondary Add paused button still creates paused without leaking into next primary submit
+		;(formOrdinary as any).querySelector('.add-paused').click()
+		assert.equal(createdPayloads.length, 4)
+		assert.equal(createdPayloads[3].state, 'paused')
+		;(formOrdinary as any).querySelector('.submit').click()
+		assert.equal(createdPayloads.length, 5)
+		assert.equal(createdPayloads[4].state, 'downloading')
+
+		// Storage showAddPaused remains untouched
+		assert.equal(webextEnv.getStorage().showAddPaused, true)
+	})
+
+	it('handles selection review, empty lists, cancellation, and hidden showAddPaused without premature tasks (1.3)', async () => {
+		await webextEnv.setStorage({ showAddPaused: false })
+		const dom = buildCreateDocumentDom()
+		activeDocument = dom.root
+
+		const createdPayloads: any[] = []
+		webextEnv.browser.runtime.sendMessage = async (msg: any) => {
+			if (msg?.remoteProxyId === 'BackgroundRemote' && msg?.name === 'createTask') {
+				createdPayloads.push(msg.args[0])
+				return createdPayloads.length
+			}
+			return undefined
+		}
+		webextEnv.browser.tabs.query = async () => [
+			{ id: 7, title: 'Page', url: 'https://source.example/list', lastAccessed: 500 },
+		] as any
+		webextEnv.browser.tabs.executeScript = async () => [[
+			{ url: 'https://cdn.example/one.zip', text: 'One', isSelected: true },
+			{ url: 'https://cdn.example/two.zip', text: 'Two' },
+		]]
+
+		await initCreateDialog('moz-extension://id/dialog/create.html?selectedLinks=1&mode=paused&sourceTabId=7')
+		await new Promise(r => setTimeout(r, 15))
+
+		// No task created before valid submission
+		assert.equal(createdPayloads.length, 0)
+		// Paused mode remains usable even with showAddPaused=false
+		assert.equal((dom.form as any).getSubmissionMode(), 'paused')
+		assert.equal(dom.form.querySelector('.add-paused')!.hidden, true)
+
+		// Uncheck preselected item -> empty picked list creates no task and does not close window
+		const items = dom.linkProvider.querySelectorAll('.url-list-item') as any[]
+		assert.equal(items.length, 2)
+		assert.equal(items[0].checked, true)
+		assert.equal(items[1].checked, false)
+		items[0].checked = false
+		;(dom.form as any).querySelector('.submit').click()
+		assert.equal(createdPayloads.length, 0)
+		assert.equal(recorded.windowsRemoveCalls.length, 0)
+
+		// Cancelling closes window without creating tasks
+		;(dom.form as any).querySelector('.cancel').click()
+		await new Promise(r => setTimeout(r, 5))
+		assert.equal(createdPayloads.length, 0)
+		assert.equal(recorded.windowsRemoveCalls.length, 1)
+
+		// Re-selecting item 1 and submitting creates only picked link in paused state
+		items[1].checked = true
+		;(dom.form as any).querySelector('.submit').click()
+		assert.equal(createdPayloads.length, 1)
+		assert.equal(createdPayloads[0].url, 'https://cdn.example/two.zip')
+		assert.equal(createdPayloads[0].referrer, 'https://source.example/list')
+		assert.equal(createdPayloads[0].state, 'paused')
+	})
+})

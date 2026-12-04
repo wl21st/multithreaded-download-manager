@@ -4,8 +4,13 @@ import {
 	remoteSettings, NetworkOptions, NETWORK_OPTIONS_KEYS, Settings
 } from "../common/settings.js";
 
+export type TaskFormSubmissionMode = 'download' | 'paused'
+
 export class TaskFormElement extends HTMLFormElement {
 	private addingPaused = 0
+	private submissionMode: TaskFormSubmissionMode = 'download'
+	private showAddPausedSetting = false
+	private addPausedButton?: HTMLButtonElement
 
 	init() {
 		const networkOptions = this.querySelector(
@@ -18,6 +23,8 @@ export class TaskFormElement extends HTMLFormElement {
 
 		const submitButton = this.querySelector('.submit') as HTMLButtonElement
 		const addPausedButton = this.querySelector('.add-paused') as HTMLButtonElement
+		this.addPausedButton = addPausedButton
+		this.updateAddPausedButtonVisibility()
 		void movePlatformSubmitButton(addPausedButton, submitButton, submitButton)
 
 		addPausedButton.addEventListener('click', () => {
@@ -27,7 +34,10 @@ export class TaskFormElement extends HTMLFormElement {
 			} finally { this.addingPaused-- }
 		})
 
-		remoteSettings.get('showAddPaused').then(v => addPausedButton.hidden = !v)
+		remoteSettings.get('showAddPaused').then(v => {
+			this.showAddPausedSetting = Boolean(v)
+			this.updateAddPausedButtonVisibility()
+		})
 
 		this.addEventListener('submit', event => {
 			event.preventDefault()
@@ -47,7 +57,8 @@ export class TaskFormElement extends HTMLFormElement {
 				ft += '/'
 			formObj.filenameTemplate = ft
 
-			if (this.addingPaused) formObj.state = 'paused'
+			if (this.addingPaused || this.submissionMode === 'paused')
+				formObj.state = 'paused'
 
 			this.submitData(dataList, formObj)
 			this.doAfterSubmitting()
@@ -79,6 +90,22 @@ export class TaskFormElement extends HTMLFormElement {
 		checksumInput.addEventListener('change', () => {
 			checksumInput.value = checksumInput.value.replace(/\s/g, '')
 		})
+	}
+
+	private updateAddPausedButtonVisibility() {
+		if (!this.addPausedButton) return
+		this.addPausedButton.hidden =
+			this.submissionMode === 'paused' || !this.showAddPausedSetting
+	}
+
+	setSubmissionMode(mode: TaskFormSubmissionMode) {
+		this.submissionMode = mode === 'paused' ? 'paused' : 'download'
+		this.classList.toggle('submit-paused', this.submissionMode === 'paused')
+		this.updateAddPausedButtonVisibility()
+	}
+
+	getSubmissionMode(): TaskFormSubmissionMode {
+		return this.submissionMode
 	}
 
 	private willSaveNetworkOptions = false // only if loaded from default

@@ -127,7 +127,7 @@ badgeTypeNumber:
 hideBadgeZero:
 	message: 'Hide the number on the icon after all tasks are completed'
 addContextMenuToLink:
-	message: 'Add a context menu to links:'
+	message: 'Add Download Manager context menu to links and selections'
 windowPosition:
 	message: 'Position of extension window:'
 systemDefault:
@@ -499,3 +499,14 @@ confirmRestartLegacyDirect:
 	message: 'Discard staged browser-storage bytes and restart this download directly on disk?'
 destinationDisplay:
 	message: 'Destination'
+# Webpage download submenu
+contextMenuTitle:
+	message: 'Download Manager'
+contextMenuDownloadNow:
+	message: 'Download now'
+contextMenuDownloadOptions:
+	message: 'Download options...'
+contextMenuOpenManager:
+	message: 'Open manager'
+addContextMenuToLinkDesc:
+	message: 'The Download Manager submenu offers Download now, Add paused, Download options..., and Open manager directly.'

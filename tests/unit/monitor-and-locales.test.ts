@@ -194,8 +194,16 @@ describe('src/_locales/* parity', () => {
 		'legacyStorageNotice', 'migrateToDirectStorage', 'restartOnDirectStorage',
 		'finishLegacyExport', 'confirmRestartLegacyDirect', 'destinationDisplay', 'storageAPIDirectFile',
 	]
+	const webpageMenuKeys = [
+		'contextMenuTitle',
+		'contextMenuDownloadNow',
+		'contextMenuDownloadOptions',
+		'contextMenuOpenManager',
+		'addContextMenuToLinkDesc',
+	]
 	const baselineKeys = enKeys.filter(k =>
-		!recoveryKeys.includes(k) && !aboutKeys.includes(k) && !directStorageKeys.includes(k)
+		!recoveryKeys.includes(k) && !aboutKeys.includes(k) &&
+		!directStorageKeys.includes(k) && !webpageMenuKeys.includes(k)
 	)
 	const localeDirs = fs.readdirSync(localesDir, { withFileTypes: true })
 		.filter((d: any) => d.isDirectory())
@@ -258,6 +266,16 @@ describe('src/_locales/* parity', () => {
 				assert.ok(data[key].message)
 				assert.notEqual(data[key].message, en[key].message)
 			}
+		}
+	})
+
+	it('provides English fallback and Chinese translations for all webpage submenu keys and addPaused (3.2)', () => {
+		const zhCN = CSON.parseCSONFile(path.join(localesDir, 'zh_CN/messages.cson')) as Record<string, { message: string }>
+		for (const key of [...webpageMenuKeys, 'addPaused', 'addContextMenuToLink']) {
+			assert.equal(typeof en[key]?.message, 'string')
+			assert.ok(en[key].message.length > 0, `Missing en message for ${key}`)
+			assert.equal(typeof zhCN[key]?.message, 'string')
+			assert.ok(zhCN[key].message.length > 0, `Missing zh_CN message for ${key}`)
 		}
 	})
 
