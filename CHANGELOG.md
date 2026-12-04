@@ -13,6 +13,19 @@ Format conventions for build-time parsing (`scripts/release-meta.cjs`):
 
 ## [Unreleased]
 
+## [3.4.0] - 2026-12-04
+
+### Added
+- Direct-to-disk download storage via a zero-dependency Node.js Firefox Native Messaging companion host (`native-host/host.mjs`, `npm run helper:install|verify|uninstall`), writing directly to the selected destination with `.part` and `.meta.json` checkpoints, collision handling, and legacy IndexedDB task migration.
+- Global download destination configuration in **Options**, per-task destination visibility and editing in task dialogs, and native helper status diagnostics with an unavailable-helper banner in the manager panel.
+- Webpage **Download Manager** context submenu on links and selections with **Download now**, **Add paused**, **Download options...**, and **Open manager** actions, plus paused creation mode in the selected-links picker.
+
+### Changed
+- Set direct-to-disk storage (`DirectFile`) as the default backend for new downloads while keeping legacy `SegmentedFile` and `MutableFile` IndexedDB tasks read-only for explicit export or migration, and reporting an unavailable-helper error on unsupported platforms (such as Firefox for Android).
+
+### Fixed
+- Improved direct-to-disk download reliability and lifecycle recovery, including bounded connection backpressure, durable directory and checkpoint syncing, hard-link publication checks with `.part` retention on failure, pause/resume/reset cleanup, and recovery of orphaned direct-download state.
+
 ## [3.3.1] - 2026-12-03
 
 ### Changed
