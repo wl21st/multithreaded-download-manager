@@ -1,9 +1,11 @@
 import { isValidProtocolURL } from "../common/common.js";
+import { normalizeWebpageContextMenuType, WebpageContextMenuType } from "../common/settings.js";
 import { TaskData } from "../common/task-data.js";
 import { TaskFormSubmissionMode } from "../dialog/task-form.js";
 import { M } from "../util/webext/i18n.js";
 
 export const WEBPAGE_MENU_IDS = {
+	topLevel: 'link-context-menu-top-level',
 	parent: 'link-context-menu',
 	download: 'link-context-menu-download',
 	paused: 'link-context-menu-add-paused',
@@ -37,9 +39,13 @@ export interface WebpageMenuDeps {
 	createTask: (data: Readonly<TaskData>) => Promise<unknown>
 	getURL: (path: string) => string
 	listenVisibility: (fn: (value?: boolean) => void) => unknown
+	listenMenuType?: (fn: (value?: WebpageContextMenuType | string) => void) => unknown
+	initialVisible?: boolean
+	initialMenuType?: WebpageContextMenuType | string
 	menus: {
 		create: typeof browser.menus.create
 		update: typeof browser.menus.update
+		remove?: typeof browser.menus.remove
 		refresh?: typeof browser.menus.refresh
 		onShown?: {
 			addListener: (fn: (info: OnShownData, tab?: browser.tabs.Tab) => void) => void
@@ -51,6 +57,7 @@ export interface WebpageMenuDeps {
 		paused: string
 		options: string
 		manager: string
+		topLevelPrefix?: (actionLabel: string) => string
 	}
 }
 
@@ -142,18 +149,37 @@ export async function handleWebpageMenuAction(
 	return { outcome: 'task-created', task }
 }
 
+export function getTopLevelWebpageMenuAction(
+	menuType: Exclude<WebpageContextMenuType, 'submenu'>
+): Exclude<WebpageMenuAction, 'manager'> {
+	if (menuType === 'addPaused') return 'paused'
+	if (menuType === 'askForOptions') return 'options'
+	return 'download'
+}
+
 export async function updateWebpageMenuForShown(
 	info: Pick<OnShownData, 'menuIds' | 'linkUrl' | 'selectionText'>,
 	menus: Pick<WebpageMenuDeps['menus'], 'update' | 'refresh'>
 ) {
-	if (!Array.isArray(info.menuIds) || !info.menuIds.includes(WEBPAGE_MENU_IDS.parent)) return
+	if (!Array.isArray(info.menuIds)) return
+	const hasTopLevel = info.menuIds.includes(WEBPAGE_MENU_IDS.topLevel)
+	const hasParent = info.menuIds.includes(WEBPAGE_MENU_IDS.parent)
+	if (!hasTopLevel && !hasParent) return
+
 	const canDownload = info.selectionText !== undefined || isValidProtocolURL(info.linkUrl)
-	await Promise.all([
-		menus.update(WEBPAGE_MENU_IDS.download, { enabled: canDownload }),
-		menus.update(WEBPAGE_MENU_IDS.paused, { enabled: canDownload }),
-		menus.update(WEBPAGE_MENU_IDS.options, { enabled: canDownload }),
-		menus.update(WEBPAGE_MENU_IDS.manager, { enabled: true }),
-	])
+	const updates: Promise<unknown>[] = []
+	if (hasTopLevel) {
+		updates.push(menus.update(WEBPAGE_MENU_IDS.topLevel, { enabled: canDownload }))
+	}
+	if (hasParent) {
+		updates.push(
+			menus.update(WEBPAGE_MENU_IDS.download, { enabled: canDownload }),
+			menus.update(WEBPAGE_MENU_IDS.paused, { enabled: canDownload }),
+			menus.update(WEBPAGE_MENU_IDS.options, { enabled: canDownload }),
+			menus.update(WEBPAGE_MENU_IDS.manager, { enabled: true }),
+		)
+	}
+	await Promise.all(updates)
 	await menus.refresh?.()
 }
 
@@ -164,15 +190,9 @@ export function setupWebpageContextMenu(deps: WebpageMenuDeps) {
 		paused: M.addPaused,
 		options: M.contextMenuDownloadOptions,
 		manager: M.contextMenuOpenManager,
+		topLevelPrefix: (actionLabel: string) => M('contextMenuTopLevel', actionLabel) || `MDM: ${actionLabel}`,
 	}
-
-	const parentId = deps.menus.create({
-		id: WEBPAGE_MENU_IDS.parent,
-		title: labels.title,
-		contexts: WEBPAGE_MENU_CONTEXTS,
-		documentUrlPatterns: WEBPAGE_MENU_DOCUMENT_PATTERNS,
-		visible: false,
-	})
+	const formatTopLevel = labels.topLevelPrefix ?? ((actionLabel: string) => `MDM: ${actionLabel}`)
 
 	const makeClickHandler = (action: WebpageMenuAction) =>
 		(info: OnClickData, tab?: browser.tabs.Tab) => {
@@ -181,57 +201,149 @@ export function setupWebpageContextMenu(deps: WebpageMenuDeps) {
 			})
 		}
 
-	const childItems: Parameters<typeof browser.menus.create>[0][] = [
-		{
-			id: WEBPAGE_MENU_IDS.download,
-			parentId,
-			title: labels.download,
-			contexts: WEBPAGE_MENU_CONTEXTS,
-			documentUrlPatterns: WEBPAGE_MENU_DOCUMENT_PATTERNS,
-			onclick: makeClickHandler('download'),
-		},
-		{
-			id: WEBPAGE_MENU_IDS.paused,
-			parentId,
-			title: labels.paused,
-			contexts: WEBPAGE_MENU_CONTEXTS,
-			documentUrlPatterns: WEBPAGE_MENU_DOCUMENT_PATTERNS,
-			onclick: makeClickHandler('paused'),
-		},
-		{
-			id: WEBPAGE_MENU_IDS.options,
-			parentId,
-			title: labels.options,
-			contexts: WEBPAGE_MENU_CONTEXTS,
-			documentUrlPatterns: WEBPAGE_MENU_DOCUMENT_PATTERNS,
-			onclick: makeClickHandler('options'),
-		},
-		{
-			id: WEBPAGE_MENU_IDS.separator,
-			parentId,
-			type: 'separator',
-			contexts: WEBPAGE_MENU_CONTEXTS,
-			documentUrlPatterns: WEBPAGE_MENU_DOCUMENT_PATTERNS,
-		},
-		{
-			id: WEBPAGE_MENU_IDS.manager,
-			parentId,
-			title: labels.manager,
-			contexts: WEBPAGE_MENU_CONTEXTS,
-			documentUrlPatterns: WEBPAGE_MENU_DOCUMENT_PATTERNS,
-			onclick: makeClickHandler('manager'),
-		},
-	]
+	let visible = Boolean(deps.initialVisible)
+	let currentType = normalizeWebpageContextMenuType(deps.initialMenuType)
+	let desiredType = currentType
+	let activeRootId: string | number | undefined
+	let activeIds: (string | number)[] = []
+	let lastChildIds: (string | number)[] = []
+	let pendingRebuild: Promise<void> | null = null
 
-	const childIds = childItems.map(item => deps.menus.create(item))
+	const createSubmenuItems = (isVisible: boolean) => {
+		const parentId = deps.menus.create({
+			id: WEBPAGE_MENU_IDS.parent,
+			title: labels.title,
+			contexts: WEBPAGE_MENU_CONTEXTS,
+			documentUrlPatterns: WEBPAGE_MENU_DOCUMENT_PATTERNS,
+			visible: isVisible,
+		})
+
+		const childItems: Parameters<typeof browser.menus.create>[0][] = [
+			{
+				id: WEBPAGE_MENU_IDS.download,
+				parentId,
+				title: labels.download,
+				contexts: WEBPAGE_MENU_CONTEXTS,
+				documentUrlPatterns: WEBPAGE_MENU_DOCUMENT_PATTERNS,
+				onclick: makeClickHandler('download'),
+			},
+			{
+				id: WEBPAGE_MENU_IDS.paused,
+				parentId,
+				title: labels.paused,
+				contexts: WEBPAGE_MENU_CONTEXTS,
+				documentUrlPatterns: WEBPAGE_MENU_DOCUMENT_PATTERNS,
+				onclick: makeClickHandler('paused'),
+			},
+			{
+				id: WEBPAGE_MENU_IDS.options,
+				parentId,
+				title: labels.options,
+				contexts: WEBPAGE_MENU_CONTEXTS,
+				documentUrlPatterns: WEBPAGE_MENU_DOCUMENT_PATTERNS,
+				onclick: makeClickHandler('options'),
+			},
+			{
+				id: WEBPAGE_MENU_IDS.separator,
+				parentId,
+				type: 'separator',
+				contexts: WEBPAGE_MENU_CONTEXTS,
+				documentUrlPatterns: WEBPAGE_MENU_DOCUMENT_PATTERNS,
+			},
+			{
+				id: WEBPAGE_MENU_IDS.manager,
+				parentId,
+				title: labels.manager,
+				contexts: WEBPAGE_MENU_CONTEXTS,
+				documentUrlPatterns: WEBPAGE_MENU_DOCUMENT_PATTERNS,
+				onclick: makeClickHandler('manager'),
+			},
+		]
+
+		const childIds = childItems.map(item => deps.menus.create(item))
+		return {
+			rootId: parentId,
+			allIds: [parentId, ...childIds],
+			childIds,
+		}
+	}
+
+	const createTopLevelItem = (
+		menuType: Exclude<WebpageContextMenuType, 'submenu'>,
+		isVisible: boolean
+	) => {
+		const action = getTopLevelWebpageMenuAction(menuType)
+		const actionLabel =
+			menuType === 'addPaused' ? labels.paused :
+				menuType === 'askForOptions' ? labels.options :
+					labels.download
+		const topLevelId = deps.menus.create({
+			id: WEBPAGE_MENU_IDS.topLevel,
+			title: formatTopLevel(actionLabel),
+			contexts: WEBPAGE_MENU_CONTEXTS,
+			documentUrlPatterns: WEBPAGE_MENU_DOCUMENT_PATTERNS,
+			visible: isVisible,
+			onclick: makeClickHandler(action),
+		})
+		return {
+			rootId: topLevelId,
+			allIds: [topLevelId],
+			childIds: [] as (string | number)[],
+		}
+	}
+
+	const registerForType = (menuType: WebpageContextMenuType) => {
+		const created = menuType === 'submenu'
+			? createSubmenuItems(visible)
+			: createTopLevelItem(menuType, visible)
+		activeRootId = created.rootId
+		activeIds = created.allIds
+		lastChildIds = created.childIds
+		currentType = menuType
+	}
+
+	registerForType(currentType)
 
 	deps.listenVisibility(value => {
-		void deps.menus.update(parentId, { visible: Boolean(value) })
+		visible = Boolean(value)
+		if (pendingRebuild === null && activeRootId !== undefined) {
+			void deps.menus.update(activeRootId, { visible })
+		}
+	})
+
+	deps.listenMenuType?.(value => {
+		desiredType = normalizeWebpageContextMenuType(value)
+		if (pendingRebuild !== null || currentType === desiredType) return
+
+		pendingRebuild = (async () => {
+			try {
+				while (currentType !== desiredType) {
+					const targetType = desiredType
+					const idsToRemove = [...activeIds].reverse()
+					activeIds = []
+					activeRootId = undefined
+					lastChildIds = []
+					if (idsToRemove.length && deps.menus.remove) {
+						await Promise.all(
+							idsToRemove.map(id => Promise.resolve(deps.menus.remove!(id)).catch(() => { }))
+						)
+					}
+					registerForType(targetType)
+				}
+			} finally {
+				pendingRebuild = null
+			}
+		})()
 	})
 
 	deps.menus.onShown?.addListener(info => {
 		void updateWebpageMenuForShown(info, deps.menus)
 	})
 
-	return { parentId, childIds }
+	return {
+		get rootId() { return activeRootId },
+		get parentId() { return currentType === 'submenu' ? activeRootId : undefined },
+		get childIds() { return lastChildIds },
+		whenIdle: () => pendingRebuild ?? Promise.resolve(),
+	}
 }

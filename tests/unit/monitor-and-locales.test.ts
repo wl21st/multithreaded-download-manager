@@ -196,9 +196,11 @@ describe('src/_locales/* parity', () => {
 	]
 	const webpageMenuKeys = [
 		'contextMenuTitle',
+		'contextMenuTopLevel',
 		'contextMenuDownloadNow',
 		'contextMenuDownloadOptions',
 		'contextMenuOpenManager',
+		'contextMenuSubmenu',
 		'addContextMenuToLinkDesc',
 	]
 	const baselineKeys = enKeys.filter(k =>

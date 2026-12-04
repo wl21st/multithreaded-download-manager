@@ -55,14 +55,14 @@ make release VERSION=3.3.0
 
 ## Webpage Context Menu
 
-When enabled in **Options → Interface** (*Add Download Manager context menu to links and selections*), right-clicking an HTTP(S) link or selected page content opens a **Download Manager** submenu with explicit actions:
+When enabled in **Options → Interface** (*Add Download Manager context menu to links and selections*), you can choose either a single 1-click top-level item (default) or the full **Download Manager** submenu:
 
-- **Download now**: Starts or queues a download immediately for a valid HTTP(S) link.
-- **Add paused**: Collects a link as a paused task without issuing any download requests until you press **Start**.
-- **Download options...**: Opens the prefilled task creation options dialog without starting a transfer until submitted.
-- **Open manager**: Opens or focuses the download manager tab without creating a task.
+- **Download now** *(default)*: Registers a single top-level **MDM: Download now** entry that starts or queues a download immediately for a valid HTTP(S) link.
+- **Add paused**: Registers a single top-level **MDM: Add paused** entry that collects a link as a paused task without issuing any download requests until you press **Start**.
+- **Download options...**: Registers a single top-level **MDM: Download options...** entry that opens the prefilled task creation options dialog without starting a transfer until submitted.
+- **Submenu (all actions)**: Opens a **Download Manager** submenu containing **Download now**, **Add paused**, **Download options...**, and **Open manager** (which opens or focuses the download manager tab without creating a task).
 
-When text is selected on the page, choosing any download action opens the selected-links picker pinned to the invoking tab for review before creating tasks; **Add paused** switches the picker's primary submit button (and Enter) to create paused tasks, independently of the *Show "add paused" when creating tasks* option for ordinary dialogs.
+When text is selected on the page, choosing any download mode or submenu action opens the selected-links picker pinned to the invoking tab for review before creating tasks; **Add paused** switches the picker's primary submit button (and Enter) to create paused tasks, independently of the *Show "add paused" when creating tasks* option for ordinary dialogs.
 
 ## Filename recovery
 
