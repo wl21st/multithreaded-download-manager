@@ -21,6 +21,9 @@ form.task-form(is='task-form')
 			span.file-size-span
 				span.file-size-value
 				span(data-i18n='byteSymbol')
+		label.input-label.destination-label(hidden)
+			span(data-i18n='destinationDisplay')
+			span.destination-value
 		label.input-label
 			span(data-i18n='editReferrer')
 			input(type="url" data-key='referrer' pattern="https?:.+")

@@ -1,6 +1,8 @@
 import { randomFillSync } from 'node:crypto'
+import { spawn, ChildProcess } from 'node:child_process'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
+import process from 'node:process'
 import { fileURLToPath } from 'node:url'
 import { createRequire } from 'node:module'
 import { IDBKeyRange } from 'fake-indexeddb'
@@ -58,6 +60,105 @@ let nextWindowId = 1
 
 type DownloadOptions = Parameters<typeof browser.downloads.download>[0]
 type DownloadQuery = Parameters<typeof browser.downloads.erase>[0]
+
+export interface MockNativePort {
+	name: string
+	error?: { message: string }
+	onMessage: MockWebExtEvent<(msg: any) => void>
+	onDisconnect: MockWebExtEvent<(port: MockNativePort) => void>
+	postMessage(msg: any): void
+	disconnect(): void
+}
+
+let connectNativeHandler: ((application: string) => MockNativePort) | undefined
+let realNativeHostEnabled = false
+const activeRealHostChildren = new Set<ChildProcess>()
+
+function createRealNativeHostPort(application: string): MockNativePort {
+	const onMessage = new MockWebExtEvent<(msg: any) => void>()
+	const onDisconnect = new MockWebExtEvent<(port: MockNativePort) => void>()
+	const hostScript = path.join(REPO_ROOT, 'native-host/host.mjs')
+	const child = spawn(process.execPath, [hostScript], {
+		stdio: ['pipe', 'pipe', 'pipe'],
+	})
+	activeRealHostChildren.add(child)
+
+	let rxBuf = Buffer.alloc(0)
+	let disconnected = false
+	const port: MockNativePort = {
+		name: application,
+		onMessage,
+		onDisconnect,
+		postMessage(msg: any) {
+			if (disconnected) {
+				throw new Error('Attempt to postMessage on disconnected port')
+			}
+			const json = JSON.stringify(msg)
+			const len = Buffer.byteLength(json, 'utf8')
+			const frame = Buffer.allocUnsafe(4 + len)
+			frame.writeUInt32LE(len, 0)
+			frame.write(json, 4, len, 'utf8')
+			child.stdin.write(frame)
+		},
+		disconnect() {
+			if (disconnected) return
+			disconnected = true
+			try { child.stdin.end() } catch { }
+		},
+	}
+
+	child.stdout.on('data', (chunk: Uint8Array) => {
+		const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+		rxBuf = rxBuf.length ? Buffer.concat([rxBuf, buf]) : buf
+		while (rxBuf.length >= 4) {
+			const msgLen = rxBuf.readUInt32LE(0)
+			if (rxBuf.length < 4 + msgLen) break
+			const payload = rxBuf.subarray(4, 4 + msgLen).toString('utf8')
+			rxBuf = rxBuf.subarray(4 + msgLen)
+			try {
+				onMessage.dispatch(JSON.parse(payload))
+			} catch { }
+		}
+	})
+
+	child.once('close', code => {
+		activeRealHostChildren.delete(child)
+		if (!disconnected) {
+			disconnected = true
+			if (code && code !== 0) {
+				port.error = { message: `Native host exited with code ${code}` }
+			}
+			onDisconnect.dispatch(port)
+		}
+	})
+
+	return port
+}
+
+function createUnavailableNativePort(application: string): MockNativePort {
+	const onMessage = new MockWebExtEvent<(msg: any) => void>()
+	const onDisconnect = new MockWebExtEvent<(port: MockNativePort) => void>()
+	let disconnected = false
+	const port: MockNativePort = {
+		name: application,
+		error: { message: `No such native application ${application}` },
+		onMessage,
+		onDisconnect,
+		postMessage() {
+			if (disconnected) throw new Error('Attempt to postMessage on disconnected port')
+		},
+		disconnect() {
+			disconnected = true
+		},
+	}
+	queueMicrotask(() => {
+		if (!disconnected) {
+			disconnected = true
+			onDisconnect.dispatch(port)
+		}
+	})
+	return port
+}
 
 let downloadHandler: ((options: DownloadOptions) => Promise<number> | number) | undefined
 
@@ -123,6 +224,11 @@ const mockBrowser = {
 			throw new Error('Could not establish connection. Receiving end does not exist.')
 		},
 		onConnect: runtimeOnConnect,
+		connectNative: (application: string) => {
+			if (connectNativeHandler) return connectNativeHandler(application)
+			if (realNativeHostEnabled) return createRealNativeHostPort(application)
+			return createUnavailableNativePort(application)
+		},
 		onInstalled: runtimeOnInstalled,
 		onUpdateAvailable: runtimeOnUpdateAvailable,
 	},
@@ -558,6 +664,19 @@ export const webextEnv = {
 	},
 	enableWebRequestFetchBridge(enabled: boolean) {
 		webRequestBridgeEnabled = enabled
+	},
+	setConnectNativeHandler(fn?: (application: string) => MockNativePort) {
+		connectNativeHandler = fn
+	},
+	enableRealNativeHostBridge(enabled: boolean) {
+		realNativeHostEnabled = enabled
+	},
+	async closeRealNativeHosts() {
+		for (const child of [...activeRealHostChildren]) {
+			try { child.stdin.end() } catch { }
+			try { child.kill('SIGTERM') } catch { }
+		}
+		activeRealHostChildren.clear()
 	},
 	resetRecorded() {
 		recorded.downloadCalls.length = 0

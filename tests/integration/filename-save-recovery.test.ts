@@ -33,7 +33,7 @@ describe('retained-content finalization', () => {
 	after(async () => { await server.close(); webextEnv.enableWebRequestFetchBridge(false) })
 	async function create(overrides: Partial<MultithreadedTaskData> = {}) {
 		return await Task.create({ ...TaskData.default(), url: server.url('/file'),
-			filenameTemplate: '中文.zip', maxThreads: 1, minChunkSize: 1, maxRetries: 0,
+			filenameTemplate: '中文.zip', storageAPI: 'SegmentedFile', maxThreads: 1, minChunkSize: 1, maxRetries: 0,
 			...overrides } as MultithreadedTaskData) as InstanceType<typeof MultithreadedTask>
 	}
 	it('retains non-resumable and unknown-length bytes and retries an edited name without a request', async () => {
@@ -81,7 +81,7 @@ describe('retained-content finalization', () => {
 			setTimeout(() => webextEnv.events.downloadsOnChanged.dispatch({ id: 402, state: { current: 'complete' } }), 0)
 			return 402
 		})
-		await reloaded.start()
+		await reloaded.finishLegacyExport()
 		assert.equal(reloaded.data.state, 'completed')
 		assert.deepEqual(saved, payload)
 		assert.equal(server.requests.length, requests)

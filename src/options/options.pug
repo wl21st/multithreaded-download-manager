@@ -22,6 +22,34 @@ append body
 				span(data-i18n="about")
 		x-tabs-main(same-size)
 			x-page(active)
+				fieldset#direct-destination-section
+					legend(data-i18n='destinationSection')
+					.destination-row
+						span(data-i18n='helperStatus')
+						span#helper-status-text
+						button#helper-test-refresh.dialog-button(type='button' data-i18n='helperTestRefresh')
+					label.input-label
+						span(data-i18n='destinationMode')
+						select(data-key='destinationMode')
+							option(value='systemDownloads' data-i18n='destinationModeSystemDownloads')
+							option(value='explicitFolder' data-i18n='destinationModeExplicitFolder')
+					.destination-note(data-i18n='destinationFirefoxNote')
+					#resolved-downloads-row.destination-row
+						span(data-i18n='resolvedSystemDownloads')
+						code#resolved-downloads-path
+					#explicit-destination-row.destination-row
+						label.contents-label
+							span(data-i18n='destinationPathLabel')
+							input#destination-path-input(type='text' data-key='destinationPath')
+						button#choose-destination-folder.dialog-button(type='button' data-i18n='chooseFolder')
+					label.input-label
+						span(data-i18n='destinationSubfolderLabel')
+						input#destination-subfolder-input(type='text' data-key='destinationSubfolder'
+							data-i18n-placeholder='destinationSubfolderPlaceholder')
+					.destination-row
+						span(data-i18n='destinationResolvedTarget')
+						code#destination-effective-path
+					#destination-validation-status.destination-status
 				label.input-label
 					span(data-i18n='saveFileTo')
 					select(data-key='saveFileTo')

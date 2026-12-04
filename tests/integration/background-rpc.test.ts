@@ -59,6 +59,9 @@ describe('BackgroundRemote & registerRemoteHandler / remoteProxy integration', (
 
 		await backgroundRemote.callTaskMethod(id, 'remove')
 		assert.equal(await backgroundRemote.getTaskData(id), undefined)
+
+		const helperStatus = await backgroundRemote.getHelperStatus()
+		assert.equal(helperStatus.available, false)
 	})
 
 	it('handles unknown methods, disconnected receivers, and handler errors in remoteProxy', async () => {

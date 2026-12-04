@@ -81,6 +81,30 @@ browser/filesystem-dependent. Firefox's `uniquify` policy handles collisions;
 names are never normalized or transliterated by the extension. A future native
 backend must provide filesystem-specific validation.
 
+## Direct-to-Disk Storage Helper (Desktop)
+
+Downloads write directly to the selected destination filesystem via a zero-dependency Node.js Firefox Native Messaging companion host (`native-host/host.mjs`).
+
+Install, verify, or uninstall the per-user Native Messaging host manifest:
+
+```sh
+npm run helper:install    # or: make helper-install
+npm run helper:verify     # or: make helper-verify
+npm run helper:uninstall  # or: make helper-uninstall
+```
+
+You can also target a custom manifest directory during testing:
+
+```sh
+node native-host/install.mjs --install --manifest-dir /tmp/mdm-manifest
+node native-host/install.mjs --verify --manifest-dir /tmp/mdm-manifest
+node native-host/install.mjs --uninstall --manifest-dir /tmp/mdm-manifest
+```
+
+- **macOS / Linux:** Installs `multithreaded_download_manager_host.json` and a `.sh` wrapper embedding the absolute Node executable path under `~/Library/Application Support/Mozilla/NativeMessagingHosts` (macOS) or `~/.mozilla/native-messaging-hosts` (Linux). Note: sandboxed Snap/Flatpak Firefox packages restrict external Native Messaging hosts unless host portal permissions are configured.
+- **Windows:** Installs the manifest, `.cmd` wrapper under `%APPDATA%\Mozilla\NativeMessagingHosts`, and `HKCU\Software\Mozilla\NativeMessagingHosts\multithreaded_download_manager_host`.
+- **Android:** Desktop Native Messaging is not available on Firefox for Android; the extension reports an unavailable-helper error instead of silently staging in IndexedDB.
+
 ## Compatibility & Maintenance
 
 ### Supported Browser, Platform, and Backend Matrix
@@ -88,9 +112,9 @@ backend must provide filesystem-specific validation.
 | Axis | Supported Scope | Verification & Notes |
 | :--- | :--- | :--- |
 | **Browser** | Firefox `67.0+` (Manifest V2, `src/manifest.cson`) | Chromium-based browsers are unsupported. TypeScript compilation (`npm run typecheck`) verifies static types only and does **not** establish browser runtime compatibility. |
-| **Platform** | Desktop Windows, macOS, and Linux (primary); Firefox for Android (best-effort) | CI verifies typecheck, Node unit/integration tests, and XPI packaging on Ubuntu Linux (Node 22). Android behavior is not exercised in automated CI. |
-| **Connection backends** | `Streams` (`fetch` / `ReadableStream`) and `StreamFilter` (`browser.webRequest.filterResponseData`) | Exercised in unit/integration tests with `tests/helpers/range-server.ts`. |
-| **Storage & export backends** | `SegmentedFile` (IndexedDB chunk storage + Firefox `browser.downloads` export, default); `MutableFile` (`IDBMutableFile`, legacy read/fallback only) | `SegmentedFile` is tested with `fake-indexeddb`. Any future native helper backend must add its own packaging and test verification before release. |
+| **Platform** | Desktop Windows, macOS, and Linux (primary); Firefox for Android (no native host) | CI verifies typecheck, Node unit/integration tests, and XPI packaging on Ubuntu Linux (Node 22). Android behavior is not exercised in automated CI. |
+| **Connection backends** | `Streams` (`fetch` / `ReadableStream`) and `StreamFilter` (`browser.webRequest.filterResponseData`) | Exercised in unit/integration tests with `tests/helpers/range-server.ts` with bounded backpressure caps. |
+| **Storage & export backends** | `DirectFile` (Native Messaging direct-to-disk `.part` + `.meta.json`, default for new tasks); `SegmentedFile` & `MutableFile` (legacy IndexedDB tasks preserved read-only for explicit migration/export) | `DirectFile` is verified end-to-end against `native-host/host.mjs` and temporary filesystems; legacy IndexedDB paths remain tested with `fake-indexeddb`. |
 
 ### Legacy Workarounds & Retirement Policy
 

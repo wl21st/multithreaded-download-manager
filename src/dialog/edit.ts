@@ -30,6 +30,11 @@ if (taskId !== undefined) {
 		if (!data) { closeWindow(); return }
 		taskForm.loadFromTaskData(data)
 		if (data.totalSize !== undefined) showFileSize(data.totalSize)
+		const destValue = data.completedFilePath || data.destination?.realRoot || data.destination?.rootPath
+		if (destValue) {
+			taskForm.querySelector('.destination-label')!.removeAttribute('hidden')
+			taskForm.querySelector('.destination-value')!.textContent = destValue
+		}
 		if (data.canResume === false && !data.finalizationReady) taskForm.classList.add('no-range')
 
 		const original = data.filenameMetadata?.name || data.originalFilename

@@ -8,7 +8,10 @@
 		"typecheck": "node tests/prepare-test.cjs && tsc --noEmit && tsc -p tsconfig.test.json --noEmit",
 		"test:build": "node tests/prepare-test.cjs && tsc -p tsconfig.test.json && node tests/prepare-test.cjs --post",
 		"test": "npm run test:build && node --test \".test-dist/tests/**/*.test.js\"",
-		"check": "npm run typecheck && npm test && npm run build"
+		"check": "npm run typecheck && npm test && npm run build",
+		"helper:install": "node native-host/install.mjs --install",
+		"helper:verify": "node native-host/install.mjs --verify",
+		"helper:uninstall": "node native-host/install.mjs --uninstall"
 	},
 	"dependencies": {
 		"@types/firefox-webext-browser": "^67.0.2"

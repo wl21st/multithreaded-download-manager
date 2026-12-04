@@ -7,7 +7,7 @@ The engine stores the complete payload in IndexedDB before Firefox writes the de
 ## What Changes
 
 - Introduce a direct-to-disk backend that writes ranges into one partial file on the destination filesystem, with bounded buffers and small durable resume metadata.
-- Add global destination configuration: explicitly configured absolute folder or the operating system's Downloads folder, plus an optional relative subfolder. Preserve the distinction from Firefox's independently configured download folder.
+- Add global destination configuration: explicitly configured absolute folder or the operating system's Downloads folder, plus an optional subfolder or absolute target path (normalizing any `..` path into a validated absolute destination). Preserve the distinction from Firefox's independently configured download folder.
 - Finalize the partial file without creating another complete payload copy; verify checksums by bounded reads.
 - Handle disk-full, volume removal, restart recovery, path confinement, collisions, and helper disconnection explicitly.
 - **BREAKING**: New downloads use direct storage and require its filesystem integration. A missing helper must block with an actionable error rather than silently fall back to IndexedDB. Existing staged downloads require an explicit migration/resume policy.

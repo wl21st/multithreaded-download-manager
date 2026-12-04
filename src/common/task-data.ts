@@ -1,4 +1,4 @@
-import { NetworkOptions, StorageAPIOption } from "./settings.js";
+import { DestinationMode, NetworkOptions, StorageAPIOption } from "./settings.js";
 
 export type DownloadState = 'downloading' | 'saving' | 'paused' |
 	'completed' | 'failed' | 'queued'
@@ -46,6 +46,21 @@ export interface FilenameMetadata {
 	fallbackName?: string
 }
 
+export type LegacyTransitionState = 'pending' | 'migrated'
+
+export interface TaskDestination {
+	mode: DestinationMode
+	baseRoot?: string
+	rootPath: string
+	realRoot?: string
+	subfolder?: string
+	promotedFromSubfolder?: boolean
+	deviceId?: string
+	taskUuid: string
+	partialRelPath: string
+	metaRelPath: string
+}
+
 export interface TaskData {
 	type: string
 	url: string
@@ -59,6 +74,11 @@ export interface TaskData {
 	error?: string | null
 	totalSize?: number
 	fileAccessId?: number | null
+	completedFilePath?: string
+	destination?: TaskDestination
+	legacyTransitionState?: LegacyTransitionState
+	legacyStagedBytes?: number
+	legacyStorageAPI?: 'SegmentedFile' | 'MutableFile'
 	canResume?: boolean
 	creationDate: Date
 	completedDate?: Date

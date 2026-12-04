@@ -97,7 +97,7 @@ describe('Task & MultithreadedTask lifecycle integration', () => {
 		assert.equal(migrated.data.filename, 'legacy-name.bin')
 		assert.equal(migrated.data.canResume, true)
 		assert.equal(migrated.data.fileAccessId, undefined)
-		assert.equal((migrated.data as MultithreadedTaskData).storageAPI, 'SegmentedFile')
+		assert.equal((migrated.data as MultithreadedTaskData).storageAPI, 'MutableFile')
 		// Characterizes pre-existing migration defect in src/background/task.ts:41 (`typeof data === 'string'`):
 		// string network option `'4'` is not coerced to number `4` during load.
 		assert.equal((migrated.data as any).maxThreads, '4')
@@ -126,6 +126,7 @@ describe('Task & MultithreadedTask lifecycle integration', () => {
 			...TaskData.default(),
 			url: server.url('/multi.bin'),
 			filenameTemplate: '*name*',
+			storageAPI: 'SegmentedFile',
 			maxThreads: 4,
 			minChunkSize: 1, // 1 KiB
 			maxRetries: 2,
@@ -171,6 +172,7 @@ describe('Task & MultithreadedTask lifecycle integration', () => {
 			...TaskData.default(),
 			url: server.url('/no-range.bin'),
 			filenameTemplate: 'single.bin',
+			storageAPI: 'SegmentedFile',
 			maxThreads: 4,
 			minChunkSize: 1,
 			maxRetries: 2,
@@ -196,6 +198,7 @@ describe('Task & MultithreadedTask lifecycle integration', () => {
 			...TaskData.default(),
 			url: server.url('/pausable.bin'),
 			filenameTemplate: 'initial.bin',
+			storageAPI: 'SegmentedFile',
 			maxThreads: 2,
 			minChunkSize: 1,
 			maxRetries: 2,
@@ -235,6 +238,7 @@ describe('Task & MultithreadedTask lifecycle integration', () => {
 			...TaskData.default(),
 			url: server.url('/bad-sum.bin'),
 			filenameTemplate: 'bad-sum.bin',
+			storageAPI: 'SegmentedFile',
 			maxThreads: 1,
 			minChunkSize: 1,
 			maxRetries: 0,
@@ -255,6 +259,7 @@ describe('Task & MultithreadedTask lifecycle integration', () => {
 			...TaskData.default(),
 			url: server.url('/dl-err.bin'),
 			filenameTemplate: 'dl-err.bin',
+			storageAPI: 'SegmentedFile',
 			maxThreads: 1,
 			minChunkSize: 1,
 			maxRetries: 0,
@@ -273,6 +278,7 @@ describe('Task & MultithreadedTask lifecycle integration', () => {
 			...TaskData.default(),
 			url: server.url('/dl-err.bin'),
 			filenameTemplate: 'erased.bin',
+			storageAPI: 'SegmentedFile',
 			maxThreads: 1,
 			minChunkSize: 1,
 			maxRetries: 0,

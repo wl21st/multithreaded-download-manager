@@ -14,12 +14,16 @@ export const NETWORK_OPTIONS_KEYS =
 export const logLevels = ['info', 'warning', 'error'] as const
 export type LogLevel = (typeof logLevels)[number]
 
-export type StorageAPIOption = 'MutableFile' | 'SegmentedFile'
+export type StorageAPIOption = 'DirectFile' | 'MutableFile' | 'SegmentedFile'
+export type DestinationMode = 'systemDownloads' | 'explicitFolder'
 
 export class Settings extends mergeInitData(Object, { ...new NetworkOptions() }) {
 	version = 0
 
 	saveFileTo = 'systemDefault' as 'systemDefault' | 'downloadFolder' | 'alwaysAsk'
+	destinationMode = 'systemDownloads' as DestinationMode
+	destinationPath = ''
+	destinationSubfolder = ''
 	newTaskAtTop = true
 	removeCompletedTasksOnStart = false
 	removeFailedTasksOnStart = false

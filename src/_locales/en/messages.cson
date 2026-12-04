@@ -446,3 +446,54 @@ changelogUnavailable:
 	message: 'Changelog is unavailable.'
 repository:
 	message: 'Repository'
+# Direct-to-disk storage & destination
+destinationSection:
+	message: 'Download destination (Direct-to-Disk)'
+destinationMode:
+	message: 'Destination mode:'
+destinationModeSystemDownloads:
+	message: 'OS Downloads folder'
+destinationModeExplicitFolder:
+	message: 'Explicit folder'
+destinationFirefoxNote:
+	message: "Note: The OS Downloads folder is independent of Firefox's configured download folder."
+resolvedSystemDownloads:
+	message: 'Resolved OS Downloads:'
+destinationPathLabel:
+	message: 'Destination folder:'
+chooseFolder:
+	message: 'Choose Folder…'
+destinationSubfolderLabel:
+	message: 'Optional subfolder or path:'
+destinationSubfolderPlaceholder:
+	message: 'Relative subfolder or absolute path'
+destinationResolvedTarget:
+	message: 'Effective destination:'
+destinationValidWritable:
+	message: 'Valid and writable'
+destinationValidating:
+	message: 'Validating destination…'
+helperStatus:
+	message: 'Native helper status:'
+helperStatusAvailable:
+	message: 'Connected (protocol v$1, PID $2)'
+helperStatusUnavailable:
+	message: 'Unavailable — run "node native-host/install.mjs --install" (or "npm run helper:install") and click Test / Refresh.'
+helperTestRefresh:
+	message: 'Test / Refresh'
+nativeHelperUnavailableBanner:
+	message: 'Direct-to-disk native helper is unavailable. New downloads require installing the companion helper.'
+e_legacyTransitionRequired:
+	message: 'Legacy browser-storage task requires Migrate to Direct Storage, Restart on Direct Storage, or Finish Legacy Export.'
+legacyStorageNotice:
+	message: 'Browser storage ($1, $2 staged) — destination needs at least $2 free to migrate.'
+migrateToDirectStorage:
+	message: 'Migrate to Direct Storage'
+restartOnDirectStorage:
+	message: 'Restart on Direct Storage'
+finishLegacyExport:
+	message: 'Finish Legacy Export'
+confirmRestartLegacyDirect:
+	message: 'Discard staged browser-storage bytes and restart this download directly on disk?'
+destinationDisplay:
+	message: 'Destination'

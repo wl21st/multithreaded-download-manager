@@ -41,7 +41,7 @@ export abstract class Task<Data extends TaskData = TaskData> {
 				if (typeof data === 'string' && value !== '')
 					(data as MultithreadedTaskData)[key] = Number(value)
 			}
-			// fileAccessId is invalid after browser restart
+			// fileAccessId is invalid after browser restart; completedFilePath persists on disk.
 			data.fileAccessId = undefined
 
 			try {

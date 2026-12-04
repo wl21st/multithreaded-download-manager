@@ -184,7 +184,19 @@ describe('src/_locales/* parity', () => {
 	const recoveryKeys = ['e_filenameRejected', 'e_saveRetained', 'i_filenameRepair',
 		'i_filenameFallback', 'saveRecovery', 'originalFilename']
 	const aboutKeys = ['about', 'version', 'changelog', 'changelogUnavailable', 'repository']
-	const baselineKeys = enKeys.filter(k => !recoveryKeys.includes(k) && !aboutKeys.includes(k))
+	const directStorageKeys = [
+		'destinationSection', 'destinationMode', 'destinationModeSystemDownloads',
+		'destinationModeExplicitFolder', 'destinationFirefoxNote', 'resolvedSystemDownloads',
+		'destinationPathLabel', 'chooseFolder', 'destinationSubfolderLabel',
+		'destinationSubfolderPlaceholder', 'destinationResolvedTarget', 'destinationValidWritable',
+		'destinationValidating', 'helperStatus', 'helperStatusAvailable', 'helperStatusUnavailable',
+		'helperTestRefresh', 'nativeHelperUnavailableBanner', 'e_legacyTransitionRequired',
+		'legacyStorageNotice', 'migrateToDirectStorage', 'restartOnDirectStorage',
+		'finishLegacyExport', 'confirmRestartLegacyDirect', 'destinationDisplay',
+	]
+	const baselineKeys = enKeys.filter(k =>
+		!recoveryKeys.includes(k) && !aboutKeys.includes(k) && !directStorageKeys.includes(k)
+	)
 	const localeDirs = fs.readdirSync(localesDir, { withFileTypes: true })
 		.filter((d: any) => d.isDirectory())
 		.map((d: any) => d.name)
@@ -241,7 +253,7 @@ describe('src/_locales/* parity', () => {
 		assert.equal(manifest.default_locale, 'en')
 		for (const locale of ['zh_CN', 'zh_TW']) {
 			const data = CSON.parseCSONFile(path.join(localesDir, locale, 'messages.cson')) as Record<string, { message: string }>
-			for (const key of recoveryKeys) {
+			for (const key of [...recoveryKeys, ...directStorageKeys]) {
 				assert.ok(en[key].message)
 				assert.ok(data[key].message)
 				assert.notEqual(data[key].message, en[key].message)

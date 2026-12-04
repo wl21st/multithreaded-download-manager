@@ -7,6 +7,7 @@ UV ?= uv
 
 .PHONY: help install build watch xpi xpi-7z typecheck \
 	test-build test test-unit test-integration test-smoke \
+	helper-install helper-verify helper-uninstall \
 	generate-unicode check release github-release clean distclean
 
 help: ## Show available targets
@@ -51,6 +52,15 @@ generate-unicode: ## Regenerate src/common/filename-unicode.ts from Unicode data
 
 check: ## Run typecheck, tests, and extension build
 	$(NPM) run check
+
+helper-install: ## Install Firefox Native Messaging helper manifest
+	$(NPM) run helper:install
+
+helper-verify: ## Verify Firefox Native Messaging helper handshake
+	$(NPM) run helper:verify
+
+helper-uninstall: ## Uninstall Firefox Native Messaging helper manifest
+	$(NPM) run helper:uninstall
 
 release: ## Validate version & CHANGELOG.md, test, and build versioned XPI (optional VERSION=X.Y.Z)
 	@set -e; \

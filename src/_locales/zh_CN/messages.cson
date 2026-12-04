@@ -446,3 +446,54 @@ changelogUnavailable:
 	message: '更新日志不可用。'
 repository:
 	message: '项目仓库'
+# Direct-to-disk storage & destination
+destinationSection:
+	message: '下载目标位置（直接写入磁盘）'
+destinationMode:
+	message: '目标模式：'
+destinationModeSystemDownloads:
+	message: '系统“下载”文件夹'
+destinationModeExplicitFolder:
+	message: '指定文件夹'
+destinationFirefoxNote:
+	message: '注意：操作系统“下载”文件夹与火狐浏览器自身设置的下载文件夹相互独立。'
+resolvedSystemDownloads:
+	message: '已解析的系统“下载”目录：'
+destinationPathLabel:
+	message: '目标文件夹：'
+chooseFolder:
+	message: '选择文件夹…'
+destinationSubfolderLabel:
+	message: '可选子文件夹或路径：'
+destinationSubfolderPlaceholder:
+	message: '相对子文件夹或绝对路径'
+destinationResolvedTarget:
+	message: '实际目标位置：'
+destinationValidWritable:
+	message: '有效且可写'
+destinationValidating:
+	message: '正在验证目标位置…'
+helperStatus:
+	message: '本地助手状态：'
+helperStatusAvailable:
+	message: '已连接（协议 v$1，PID $2）'
+helperStatusUnavailable:
+	message: '不可用 — 请运行 "node native-host/install.mjs --install"（或 "npm run helper:install"）后点击“测试 / 刷新”。'
+helperTestRefresh:
+	message: '测试 / 刷新'
+nativeHelperUnavailableBanner:
+	message: '直接写盘本地助手不可用。新下载任务需要先安装配套本地助手。'
+e_legacyTransitionRequired:
+	message: '旧版浏览器暂存任务需要先执行“迁移到直接存储”、“直接存储重新下载”或“完成旧版导出”。'
+legacyStorageNotice:
+	message: '浏览器暂存（$1，已暂存 $2）— 迁移需要目标磁盘至少有 $2 可用空间。'
+migrateToDirectStorage:
+	message: '迁移到直接存储'
+restartOnDirectStorage:
+	message: '直接存储重新下载'
+finishLegacyExport:
+	message: '完成旧版导出'
+confirmRestartLegacyDirect:
+	message: '确定丢弃浏览器暂存数据并改用直接写入磁盘重新开始此下载吗？'
+destinationDisplay:
+	message: '目标位置'
