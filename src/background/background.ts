@@ -11,6 +11,25 @@ import { SimpleMutableFile } from "../util/storage.js";
 import { MultithreadedTask } from './multithreaded-task.js';
 import { getCustomCSS } from '../common/get-custom-css.js';
 import { filenameSearchMenuItems, searchFilename } from './filename-search.js';
+import {
+	DestinationConfig,
+	pickExplicitFolder,
+	resolveGlobalDestination,
+	resolveSystemDownloadsPreview,
+	validateDestinationConfig,
+} from './destination.js';
+import { isNativeHostError, nativeHostClient } from './native-host-client.js';
+
+function serializeHostError(err: unknown) {
+	if (isNativeHostError(err)) {
+		return { ok: false as const, code: err.code, error: err.message }
+	}
+	return {
+		ok: false as const,
+		code: 'IO_ERROR' as const,
+		error: err instanceof Error ? err.message : String(err),
+	}
+}
 
 export class BackgroundRemote {
 	isWebExtOOPDisabled() { return isWebExtOOPDisabled }
@@ -65,6 +84,168 @@ export class BackgroundRemote {
 
 	searchFilename(taskIds: number[], url: string) {
 		return searchFilename(taskIds, url)
+	}
+
+	async getHelperStatus() {
+		try {
+			const ping = await nativeHostClient.ping()
+			return { available: true as const, ...ping }
+		} catch (err) {
+			const info = serializeHostError(err)
+			return { available: false as const, code: info.code, error: info.error }
+		}
+	}
+
+	async resolveDestinationPreview() {
+		try {
+			const res = await resolveSystemDownloadsPreview()
+			return { ok: true as const, ...res }
+		} catch (err) {
+			return serializeHostError(err)
+		}
+	}
+
+	async validateDestinationConfig(config: DestinationConfig) {
+		try {
+			const res = await validateDestinationConfig(config)
+			return { ok: true as const, ...res }
+		} catch (err) {
+			return serializeHostError(err)
+		}
+	}
+
+	async pickDestinationFolder(initialPath?: string) {
+		try {
+			const res = await pickExplicitFolder(initialPath)
+			return { ok: true as const, ...res }
+		} catch (err) {
+			return serializeHostError(err)
+		}
+	}
+
+	async openTaskFile(id: number) {
+		const task = Task.get(id)
+		if (!task || task.data.state !== 'completed') {
+			return { ok: false as const, code: 'FILE_NOT_FOUND' as const, error: 'Task not completed' }
+		}
+		if (task.data.completedFilePath) {
+			try {
+				await nativeHostClient.openFile({
+					filePath: task.data.completedFilePath,
+					rootPath: task.data.destination?.realRoot || task.data.destination?.rootPath,
+				})
+				return { ok: true as const }
+			} catch (err) {
+				return serializeHostError(err)
+			}
+		}
+		if (task.data.fileAccessId != undefined) {
+			try {
+				await browser.downloads.open(task.data.fileAccessId)
+				return { ok: true as const }
+			} catch {
+				return { ok: false as const, code: 'FILE_NOT_FOUND' as const, error: 'File unavailable' }
+			}
+		}
+		return { ok: false as const, code: 'FILE_NOT_FOUND' as const, error: 'File unavailable' }
+	}
+
+	async revealTaskFile(id: number) {
+		const task = Task.get(id)
+		if (task?.data.completedFilePath) {
+			try {
+				await nativeHostClient.revealFile({
+					filePath: task.data.completedFilePath,
+					rootPath: task.data.destination?.realRoot || task.data.destination?.rootPath,
+				})
+				return { ok: true as const }
+			} catch (err) {
+				return serializeHostError(err)
+			}
+		}
+		if (task?.data.fileAccessId != undefined) {
+			try {
+				await browser.downloads.show(task.data.fileAccessId)
+				return { ok: true as const }
+			} catch {
+				return { ok: false as const, code: 'FILE_NOT_FOUND' as const, error: 'File unavailable' }
+			}
+		}
+		const rootPath = task?.data.destination?.realRoot || task?.data.destination?.rootPath
+		if (rootPath) {
+			try {
+				await nativeHostClient.openFile({ filePath: rootPath })
+				return { ok: true as const }
+			} catch (err) {
+				return serializeHostError(err)
+			}
+		}
+		try {
+			const resolved = await resolveGlobalDestination()
+			await nativeHostClient.openFile({ filePath: resolved.realRoot })
+			return { ok: true as const }
+		} catch {
+			try {
+				await browser.downloads.showDefaultFolder()
+				return { ok: true as const }
+			} catch (err) {
+				return serializeHostError(err)
+			}
+		}
+	}
+
+	async deleteTaskFile(id: number) {
+		const task = Task.get(id)
+		if (!task || task.data.state !== 'completed') {
+			return { ok: false as const, code: 'FILE_NOT_FOUND' as const, error: 'Task not completed' }
+		}
+		if (task.data.completedFilePath) {
+			const rootPath = task.data.destination?.realRoot || task.data.destination?.rootPath
+			if (!rootPath) {
+				return { ok: false as const, code: 'PATH_CONFINEMENT' as const, error: 'Missing destination root for file deletion' }
+			}
+			try {
+				await nativeHostClient.deleteFile({
+					filePath: task.data.completedFilePath,
+					rootPath,
+				})
+				task.remove()
+				return { ok: true as const }
+			} catch (err) {
+				return serializeHostError(err)
+			}
+		}
+		if (task.data.fileAccessId != undefined) {
+			try {
+				await browser.downloads.removeFile(task.data.fileAccessId)
+			} catch { }
+		}
+		task.remove()
+		return { ok: true as const }
+	}
+
+	async migrateLegacyTask(id: number) {
+		const task = Task.get(id)
+		if (!(task instanceof MultithreadedTask)) {
+			return { ok: false as const, error: 'Task not found' }
+		}
+		return await task.migrateToDirectStorage()
+	}
+
+	async restartLegacyTaskDirect(id: number) {
+		const task = Task.get(id)
+		if (!(task instanceof MultithreadedTask)) {
+			return { ok: false as const, error: 'Task not found' }
+		}
+		return await task.restartOnDirectStorage()
+	}
+
+	async finishLegacyExport(id: number) {
+		const task = Task.get(id)
+		if (!(task instanceof MultithreadedTask)) {
+			return { ok: false as const, error: 'Task not found' }
+		}
+		return await task.finishLegacyExport()
 	}
 }
 registerRemoteHandler(new BackgroundRemote)

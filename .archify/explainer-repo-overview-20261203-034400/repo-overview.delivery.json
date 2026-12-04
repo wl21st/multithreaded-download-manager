@@ -1,0 +1,171 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "3b6ad142-9cb1-4f6e-b3f9-edd871179bfb",
+  "status": "current",
+  "command": "deliver",
+  "type": "explainer",
+  "input": "/Users/sfuser/install/browser/multithreaded-download-manager/.archify/explainer-repo-overview-20261203-034400/candidate.archify.md",
+  "output": "/Users/sfuser/install/browser/multithreaded-download-manager/.archify/explainer-repo-overview-20261203-034400/repo-overview.html",
+  "specification": {
+    "sha256": "d1bd92ba4c4886b322cf06bbde372568543a2113015d65abf43bdba48bebc632",
+    "bytes": 8060
+  },
+  "artifact": {
+    "sha256": "9562bb19b37dec513c13f4c5a589a151fe21f45efe69bf078f6954c804114aba",
+    "bytes": 1738975
+  },
+  "explainer": {
+    "preparedSha256": "134a315551bef680eaad84645cdcff544f9defd271d7cecb8b5a94f4eb5c36e5",
+    "dependencies": [
+      {
+        "kind": "repository",
+        "id": "rpc",
+        "path": "src/util/webext/remote.ts",
+        "revision": "c12ffb8aebb221e06cbeb6332fd93ed84c506b53",
+        "sha256": "8ad44ee42677eb19c86e24c8e7084323b53ab117e5fb6daadd4a0820103f6d5c",
+        "bytes": 894
+      },
+      {
+        "kind": "repository",
+        "id": "manifest",
+        "path": "src/manifest.cson",
+        "revision": "c12ffb8aebb221e06cbeb6332fd93ed84c506b53",
+        "sha256": "4422f8c975a0ee4029f8a1eaed0888479e24b762c3d96072bb2dad3ad0c87086",
+        "bytes": 1051
+      },
+      {
+        "kind": "repository",
+        "id": "build",
+        "path": "build.js",
+        "revision": "c12ffb8aebb221e06cbeb6332fd93ed84c506b53",
+        "sha256": "5067e0c7cdeb2a556f20ac93e3f25fa843e601f539ff07dea2f5f16248c1744b",
+        "bytes": 3173
+      },
+      {
+        "kind": "repository",
+        "id": "bg-remote",
+        "path": "src/background/background.ts",
+        "revision": "c12ffb8aebb221e06cbeb6332fd93ed84c506b53",
+        "sha256": "8f5660a677d32bf2c8412b1029fcd69a1264d647e19e8047979961eed16aaf52",
+        "bytes": 2106
+      },
+      {
+        "kind": "repository",
+        "id": "bg-init",
+        "path": "src/background/init.ts",
+        "revision": "c12ffb8aebb221e06cbeb6332fd93ed84c506b53",
+        "sha256": "f11f2f8eadc721088a83d8f67126279220d37aae960937d2525c36ddb9a066b7",
+        "bytes": 9658
+      },
+      {
+        "kind": "repository",
+        "id": "task-base",
+        "path": "src/background/task.ts",
+        "revision": "c12ffb8aebb221e06cbeb6332fd93ed84c506b53",
+        "sha256": "48bb9a515d2665407ed94d6337d39a1a236578ccf15aa3bbd5a489be5d17dfb0",
+        "bytes": 7049
+      },
+      {
+        "kind": "repository",
+        "id": "mt-task",
+        "path": "src/background/multithreaded-task.ts",
+        "revision": "c12ffb8aebb221e06cbeb6332fd93ed84c506b53",
+        "sha256": "76ded8ba37a9061b61d28e93acfe6863e6e05bdb38c58ca7d4714cbc5a865331",
+        "bytes": 24163
+      },
+      {
+        "kind": "repository",
+        "id": "mt-split",
+        "path": "src/background/multithreaded-task.ts",
+        "revision": "c12ffb8aebb221e06cbeb6332fd93ed84c506b53",
+        "sha256": "76ded8ba37a9061b61d28e93acfe6863e6e05bdb38c58ca7d4714cbc5a865331",
+        "bytes": 24163
+      },
+      {
+        "kind": "repository",
+        "id": "mt-save",
+        "path": "src/background/multithreaded-task.ts",
+        "revision": "c12ffb8aebb221e06cbeb6332fd93ed84c506b53",
+        "sha256": "76ded8ba37a9061b61d28e93acfe6863e6e05bdb38c58ca7d4714cbc5a865331",
+        "bytes": 24163
+      },
+      {
+        "kind": "repository",
+        "id": "conn",
+        "path": "src/background/connection.ts",
+        "revision": "c12ffb8aebb221e06cbeb6332fd93ed84c506b53",
+        "sha256": "7f78cb40c4cd931b64be261bbfa52bcc8b07bea1683caedee3a45ba45e4f11d0",
+        "bytes": 7979
+      },
+      {
+        "kind": "repository",
+        "id": "storage",
+        "path": "src/background/chunk-storage.ts",
+        "revision": "c12ffb8aebb221e06cbeb6332fd93ed84c506b53",
+        "sha256": "ded22ef5285bb039a7e34b30beec9230830e20c17adbebb602ef4453aef53e1a",
+        "bytes": 10642
+      },
+      {
+        "kind": "repository",
+        "id": "monitor",
+        "path": "src/background/monitor.ts",
+        "revision": "c12ffb8aebb221e06cbeb6332fd93ed84c506b53",
+        "sha256": "d8bc2d53b442b9cd8f6b7cbc7771f5e69f37f122313dab58415e665dba67f802",
+        "bytes": 7086
+      },
+      {
+        "kind": "repository",
+        "id": "panel",
+        "path": "src/panel/panel.ts",
+        "revision": "c12ffb8aebb221e06cbeb6332fd93ed84c506b53",
+        "sha256": "6504bd3040d487a94e7f241e6d113de3be785471f66e8d6ca8d47313146b41b0",
+        "bytes": 19963
+      },
+      {
+        "kind": "repository",
+        "id": "create-dlg",
+        "path": "src/dialog/create.ts",
+        "revision": "c12ffb8aebb221e06cbeb6332fd93ed84c506b53",
+        "sha256": "b03585719eea99bda3d4c03fdfdbd8a38386ff6b6422b46c6ccd84ef5a0e43b4",
+        "bytes": 3118
+      },
+      {
+        "kind": "repository",
+        "id": "edit-dlg",
+        "path": "src/dialog/edit.ts",
+        "revision": "c12ffb8aebb221e06cbeb6332fd93ed84c506b53",
+        "sha256": "075a4fd930d8d1d21521b5042d1d267b4d57466a3a2840375ffffb9c3af4dd8a",
+        "bytes": 2858
+      },
+      {
+        "kind": "repository",
+        "id": "content-scripts",
+        "path": "src/content/find-links.ts",
+        "revision": "c12ffb8aebb221e06cbeb6332fd93ed84c506b53",
+        "sha256": "d8b43e21f30fab6b9183c6b97f93d1c3ad14ef763dc9582b7e5cbd5a962711fb",
+        "bytes": 1329
+      },
+      {
+        "kind": "diagram-spec",
+        "id": "ext-arch",
+        "inline": true,
+        "sha256": "6bc3a1c42d079431a9c53d8d84a30c3e459343a6ffb8e43f9f2e0405a7bb0d2b",
+        "bytes": 2561
+      },
+      {
+        "kind": "diagram-spec",
+        "id": "download-seq",
+        "inline": true,
+        "sha256": "244c63c2da756a6dc074a23004eb1793e23e26a750285ee798c1597e15d38d1b",
+        "bytes": 1594
+      },
+      {
+        "kind": "diagram-spec",
+        "id": "src-tree",
+        "inline": true,
+        "sha256": "503ff4f19514df29be37c3013206d2b8aea2059f6ec074a1a56b8bef3d58d1eb",
+        "bytes": 842
+      }
+    ]
+  }
+}

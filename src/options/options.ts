@@ -1,17 +1,79 @@
 import "../common/elements/x-tab.js"
-import { applyI18n, applyI18nAttr } from "../util/webext/i18n.js";
+import { applyI18n, applyI18nAttr, M } from "../util/webext/i18n.js";
+import { loadAndRenderChangelog } from "./about-changelog.js";
 import {
 	backgroundRemote, getBuiltinActionContentType, removeBrowserDownload, isValidProtocolURL
 } from "../common/common.js";
 import { registerRemoteHandler } from "../util/webext/remote.js";
-import { remoteSettings, Settings } from "../common/settings.js";
+import { remoteSettings, Settings, DestinationMode } from "../common/settings.js";
 import { importTemplate } from "../util/dom.js";
+import {
+	DestinationFormConfig,
+	evaluateDestinationUIState,
+	pickAndValidateDestinationFolder,
+} from "./destination-options.js";
 
 applyI18n()
 applyI18nAttr('label')
 applyI18nAttr('placeholder')
 
 const iconColorDetails = document.getElementById('icon-color-details')!
+const destinationModeSelect = document.querySelector('select[data-key="destinationMode"]') as HTMLSelectElement
+const destinationPathInput = document.getElementById('destination-path-input') as HTMLInputElement
+const destinationSubfolderInput = document.getElementById('destination-subfolder-input') as HTMLInputElement
+const explicitDestinationRow = document.getElementById('explicit-destination-row')!
+const resolvedDownloadsRow = document.getElementById('resolved-downloads-row')!
+const resolvedDownloadsPath = document.getElementById('resolved-downloads-path')!
+const destinationEffectivePath = document.getElementById('destination-effective-path')!
+const destinationValidationStatus = document.getElementById('destination-validation-status')!
+const helperStatusText = document.getElementById('helper-status-text')!
+const helperTestRefreshBtn = document.getElementById('helper-test-refresh') as HTMLButtonElement
+const chooseDestinationFolderBtn = document.getElementById('choose-destination-folder') as HTMLButtonElement
+
+function readDestinationConfig(): DestinationFormConfig {
+	return {
+		destinationMode: (destinationModeSelect.value || 'systemDownloads') as DestinationMode,
+		destinationPath: destinationPathInput.value || '',
+		destinationSubfolder: destinationSubfolderInput.value || '',
+	}
+}
+
+function updateDestinationModeVisibility(mode: string) {
+	const isExplicit = mode === 'explicitFolder'
+	explicitDestinationRow.hidden = !isExplicit
+	resolvedDownloadsRow.hidden = isExplicit
+}
+
+let destinationRefreshSeq = 0
+async function refreshDestinationStatus() {
+	const seq = ++destinationRefreshSeq
+	const cfg = readDestinationConfig()
+	updateDestinationModeVisibility(cfg.destinationMode)
+	destinationValidationStatus.textContent = M.destinationValidating
+	destinationValidationStatus.className = 'destination-status'
+
+	const state = await evaluateDestinationUIState(cfg, backgroundRemote)
+	if (seq !== destinationRefreshSeq) return
+
+	if (state.helperAvailable) {
+		helperStatusText.textContent = M('helperStatusAvailable', state.helperProtocolVersion ?? 1, state.helperPid ?? '')
+		helperStatusText.className = 'status-ok'
+	} else {
+		helperStatusText.textContent = M.helperStatusUnavailable
+		helperStatusText.className = 'status-error'
+	}
+
+	resolvedDownloadsPath.textContent = state.systemDownloadsPath || state.systemDownloadsError || '-'
+	destinationEffectivePath.textContent = state.effectivePath || '-'
+
+	if (state.valid) {
+		destinationValidationStatus.textContent = M.destinationValidWritable
+		destinationValidationStatus.className = 'destination-status status-ok'
+	} else {
+		destinationValidationStatus.textContent = state.errorMessage || M.helperStatusUnavailable
+		destinationValidationStatus.className = 'destination-status status-error'
+	}
+}
 
 type InputElements = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement
 type InputCallback = (input: InputElements) => unknown
@@ -19,7 +81,43 @@ const inputCallbacks = new Map<keyof Settings, InputCallback>([
 	['iconColor', input => {
 		iconColorDetails.classList.toggle('visible', input.value === 'custom')
 	}],
+	['destinationMode', input => {
+		updateDestinationModeVisibility(input.value)
+		void refreshDestinationStatus()
+	}],
+	['destinationPath', () => void refreshDestinationStatus()],
+	['destinationSubfolder', () => void refreshDestinationStatus()],
 ])
+
+helperTestRefreshBtn.addEventListener('click', () => {
+	void refreshDestinationStatus()
+})
+
+chooseDestinationFolderBtn.addEventListener('click', async () => {
+	const res = await pickAndValidateDestinationFolder(
+		destinationPathInput.value,
+		destinationSubfolderInput.value,
+		backgroundRemote,
+	)
+	if (res.cancelled) return
+	if (!res.picked) {
+		destinationValidationStatus.textContent = res.errorMessage || M.helperStatusUnavailable
+		destinationValidationStatus.className = 'destination-status status-error'
+		return
+	}
+	if (!res.valid) {
+		destinationValidationStatus.textContent = res.errorMessage || M.helperStatusUnavailable
+		destinationValidationStatus.className = 'destination-status status-error'
+		return
+	}
+	destinationModeSelect.value = 'explicitFolder'
+	destinationPathInput.value = res.selectedPath
+	await remoteSettings.set({
+		destinationMode: 'explicitFolder',
+		destinationPath: res.selectedPath,
+	})
+	await refreshDestinationStatus()
+})
 
 for (const input of document.querySelectorAll(
 	'[data-key]') as NodeListOf<InputElements>) {
@@ -180,3 +278,16 @@ const filenameSearchContainer = document.getElementById('filename-search-contain
 document.getElementById('open-filename-search')!.addEventListener('click', () => {
 	filenameSearchContainer.hidden = false
 })
+
+const aboutVersion = document.getElementById('about-version')
+if (aboutVersion) {
+	aboutVersion.textContent = browser.runtime.getManifest().version
+}
+const aboutChangelog = document.getElementById('about-changelog')
+if (aboutChangelog) {
+	void loadAndRenderChangelog(
+		aboutChangelog,
+		browser.runtime.getURL('changelog.json'),
+		M.changelogUnavailable
+	)
+}

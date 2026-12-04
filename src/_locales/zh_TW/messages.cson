@@ -154,3 +154,70 @@ legacyFilenameDetectNonStandardURLEncoded:
 	message: '檢測非標準的百分號編碼'
 license3rdParty:
 	message: '第三方版權聲明'
+
+# Final-save filename recovery
+e_filenameRejected:
+	message: "檔名遭到拒絕。已保留下載完成的資料。請編輯檔名，然後按下「開始」以重新儲存。"
+e_saveRetained:
+	message: "無法儲存檔案。已保留下載完成的資料。請按下「開始」重試，或先編輯檔名。"
+i_filenameRepair:
+	message: "正在使用修正後的檔名重新儲存。"
+i_filenameFallback:
+	message: "正在使用備用檔名重新儲存。已保留原始檔名。"
+saveRecovery:
+	message: "已保留下載完成的資料。請編輯檔名，然後按下「開始」重新儲存，無需再次下載。"
+originalFilename:
+	message: "原始檔名"
+# Direct-to-disk storage & destination
+destinationSection:
+	message: '下載目標位置（直接寫入磁碟）'
+destinationMode:
+	message: '目標模式：'
+destinationModeSystemDownloads:
+	message: '系統「下載」資料夾'
+destinationModeExplicitFolder:
+	message: '指定資料夾'
+destinationFirefoxNote:
+	message: '注意：作業系統「下載」資料夾與 Firefox 本身設定的下載資料夾彼此獨立。'
+resolvedSystemDownloads:
+	message: '已解析的系統「下載」目錄：'
+destinationPathLabel:
+	message: '目標資料夾：'
+chooseFolder:
+	message: '選擇資料夾…'
+destinationSubfolderLabel:
+	message: '選填子資料夾或路徑：'
+destinationSubfolderPlaceholder:
+	message: '相對子資料夾或絕對路徑'
+destinationResolvedTarget:
+	message: '實際目標位置：'
+destinationValidWritable:
+	message: '有效且可寫入'
+destinationValidating:
+	message: '正在驗證目標位置…'
+helperStatus:
+	message: '本機助手狀態：'
+helperStatusAvailable:
+	message: '已連線（協定 v$1，PID $2）'
+helperStatusUnavailable:
+	message: '無法使用 — 請執行 "node native-host/install.mjs --install"（或 "npm run helper:install"）後點擊「測試 / 重新整理」。'
+helperTestRefresh:
+	message: '測試 / 重新整理'
+nativeHelperUnavailableBanner:
+	message: '直接寫入磁碟本機助手無法使用。新下載任務需要先安裝配套本機助手。'
+e_legacyTransitionRequired:
+	message: '舊版瀏覽器暫存任務需要先執行「遷移至直接儲存」、「直接儲存重新下載」或「完成舊版匯出」。'
+storageAPIDirectFile:
+	message: '直接寫入磁碟（本機助手）'
+legacyStorageNotice:
+	message: '瀏覽器暫存（$1，已暫存 $2）— 遷移需要目標磁碟至少有 $3 可用空間。'
+migrateToDirectStorage:
+	message: '遷移至直接儲存'
+restartOnDirectStorage:
+	message: '直接儲存重新下載'
+finishLegacyExport:
+	message: '完成舊版匯出'
+confirmRestartLegacyDirect:
+	message: '確定捨棄瀏覽器暫存資料並改用直接寫入磁碟重新開始此下載嗎？'
+destinationDisplay:
+	message: '目標位置'

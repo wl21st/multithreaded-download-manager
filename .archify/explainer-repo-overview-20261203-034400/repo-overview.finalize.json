@@ -1,0 +1,781 @@
+{
+  "schemaVersion": 1,
+  "ok": true,
+  "command": "finalize",
+  "status": "pass",
+  "type": "explainer",
+  "quality": "showcase",
+  "startedAt": "2026-12-03T11:43:59.340Z",
+  "specification": {
+    "path": "/Users/sfuser/install/browser/multithreaded-download-manager/.archify/explainer-repo-overview-20261203-034400/candidate.archify.md",
+    "sha256": "d1bd92ba4c4886b322cf06bbde372568543a2113015d65abf43bdba48bebc632",
+    "bytes": 8060
+  },
+  "artifact": {
+    "path": "/Users/sfuser/install/browser/multithreaded-download-manager/.archify/explainer-repo-overview-20261203-034400/repo-overview.html",
+    "sha256": "9562bb19b37dec513c13f4c5a589a151fe21f45efe69bf078f6954c804114aba",
+    "bytes": 1738975
+  },
+  "stages": {
+    "browser-check": {
+      "status": "not-run",
+      "execution": "not-requested"
+    },
+    "validate": {
+      "status": "pass",
+      "exitCode": 0,
+      "durationMs": null,
+      "execution": "embedded-in-deliver",
+      "command": [
+        "/Users/sfuser/.nvm/versions/node/v24.18.0/bin/node",
+        "/Users/sfuser/.agents/skills/archify/bin/archify.mjs",
+        "deliver",
+        "explainer",
+        "/Users/sfuser/install/browser/multithreaded-download-manager/.archify/explainer-repo-overview-20261203-034400/candidate.archify.md",
+        "/Users/sfuser/install/browser/multithreaded-download-manager/.archify/explainer-repo-overview-20261203-034400/repo-overview.html",
+        "--quality",
+        "showcase",
+        "--repo-root",
+        "/Users/sfuser/install/browser/multithreaded-download-manager",
+        "--json"
+      ],
+      "receipt": {
+        "schemaVersion": 1,
+        "ok": true,
+        "command": "validate",
+        "specification": {
+          "sha256": "d1bd92ba4c4886b322cf06bbde372568543a2113015d65abf43bdba48bebc632",
+          "bytes": 8060
+        },
+        "validation": {
+          "checksPassed": 4,
+          "checkCount": 4,
+          "compositionProfile": "showcase",
+          "compositionStatus": "pass",
+          "errors": 0,
+          "warnings": 0
+        }
+      }
+    },
+    "deliver": {
+      "status": "pass",
+      "exitCode": 0,
+      "durationMs": 583,
+      "command": [
+        "/Users/sfuser/.nvm/versions/node/v24.18.0/bin/node",
+        "/Users/sfuser/.agents/skills/archify/bin/archify.mjs",
+        "deliver",
+        "explainer",
+        "/Users/sfuser/install/browser/multithreaded-download-manager/.archify/explainer-repo-overview-20261203-034400/candidate.archify.md",
+        "/Users/sfuser/install/browser/multithreaded-download-manager/.archify/explainer-repo-overview-20261203-034400/repo-overview.html",
+        "--quality",
+        "showcase",
+        "--repo-root",
+        "/Users/sfuser/install/browser/multithreaded-download-manager",
+        "--json"
+      ],
+      "receipt": {
+        "schemaVersion": 1,
+        "receiptId": "3b6ad142-9cb1-4f6e-b3f9-edd871179bfb",
+        "ok": true,
+        "command": "deliver",
+        "type": "explainer",
+        "input": "/Users/sfuser/install/browser/multithreaded-download-manager/.archify/explainer-repo-overview-20261203-034400/candidate.archify.md",
+        "output": "/Users/sfuser/install/browser/multithreaded-download-manager/.archify/explainer-repo-overview-20261203-034400/repo-overview.html",
+        "explainer": {
+          "preparedSha256": "134a315551bef680eaad84645cdcff544f9defd271d7cecb8b5a94f4eb5c36e5",
+          "dependencies": [
+            {
+              "kind": "repository",
+              "id": "rpc",
+              "path": "src/util/webext/remote.ts",
+              "revision": "c12ffb8aebb221e06cbeb6332fd93ed84c506b53",
+              "sha256": "8ad44ee42677eb19c86e24c8e7084323b53ab117e5fb6daadd4a0820103f6d5c",
+              "bytes": 894
+            },
+            {
+              "kind": "repository",
+              "id": "manifest",
+              "path": "src/manifest.cson",
+              "revision": "c12ffb8aebb221e06cbeb6332fd93ed84c506b53",
+              "sha256": "4422f8c975a0ee4029f8a1eaed0888479e24b762c3d96072bb2dad3ad0c87086",
+              "bytes": 1051
+            },
+            {
+              "kind": "repository",
+              "id": "build",
+              "path": "build.js",
+              "revision": "c12ffb8aebb221e06cbeb6332fd93ed84c506b53",
+              "sha256": "5067e0c7cdeb2a556f20ac93e3f25fa843e601f539ff07dea2f5f16248c1744b",
+              "bytes": 3173
+            },
+            {
+              "kind": "repository",
+              "id": "bg-remote",
+              "path": "src/background/background.ts",
+              "revision": "c12ffb8aebb221e06cbeb6332fd93ed84c506b53",
+              "sha256": "8f5660a677d32bf2c8412b1029fcd69a1264d647e19e8047979961eed16aaf52",
+              "bytes": 2106
+            },
+            {
+              "kind": "repository",
+              "id": "bg-init",
+              "path": "src/background/init.ts",
+              "revision": "c12ffb8aebb221e06cbeb6332fd93ed84c506b53",
+              "sha256": "f11f2f8eadc721088a83d8f67126279220d37aae960937d2525c36ddb9a066b7",
+              "bytes": 9658
+            },
+            {
+              "kind": "repository",
+              "id": "task-base",
+              "path": "src/background/task.ts",
+              "revision": "c12ffb8aebb221e06cbeb6332fd93ed84c506b53",
+              "sha256": "48bb9a515d2665407ed94d6337d39a1a236578ccf15aa3bbd5a489be5d17dfb0",
+              "bytes": 7049
+            },
+            {
+              "kind": "repository",
+              "id": "mt-task",
+              "path": "src/background/multithreaded-task.ts",
+              "revision": "c12ffb8aebb221e06cbeb6332fd93ed84c506b53",
+              "sha256": "76ded8ba37a9061b61d28e93acfe6863e6e05bdb38c58ca7d4714cbc5a865331",
+              "bytes": 24163
+            },
+            {
+              "kind": "repository",
+              "id": "mt-split",
+              "path": "src/background/multithreaded-task.ts",
+              "revision": "c12ffb8aebb221e06cbeb6332fd93ed84c506b53",
+              "sha256": "76ded8ba37a9061b61d28e93acfe6863e6e05bdb38c58ca7d4714cbc5a865331",
+              "bytes": 24163
+            },
+            {
+              "kind": "repository",
+              "id": "mt-save",
+              "path": "src/background/multithreaded-task.ts",
+              "revision": "c12ffb8aebb221e06cbeb6332fd93ed84c506b53",
+              "sha256": "76ded8ba37a9061b61d28e93acfe6863e6e05bdb38c58ca7d4714cbc5a865331",
+              "bytes": 24163
+            },
+            {
+              "kind": "repository",
+              "id": "conn",
+              "path": "src/background/connection.ts",
+              "revision": "c12ffb8aebb221e06cbeb6332fd93ed84c506b53",
+              "sha256": "7f78cb40c4cd931b64be261bbfa52bcc8b07bea1683caedee3a45ba45e4f11d0",
+              "bytes": 7979
+            },
+            {
+              "kind": "repository",
+              "id": "storage",
+              "path": "src/background/chunk-storage.ts",
+              "revision": "c12ffb8aebb221e06cbeb6332fd93ed84c506b53",
+              "sha256": "ded22ef5285bb039a7e34b30beec9230830e20c17adbebb602ef4453aef53e1a",
+              "bytes": 10642
+            },
+            {
+              "kind": "repository",
+              "id": "monitor",
+              "path": "src/background/monitor.ts",
+              "revision": "c12ffb8aebb221e06cbeb6332fd93ed84c506b53",
+              "sha256": "d8bc2d53b442b9cd8f6b7cbc7771f5e69f37f122313dab58415e665dba67f802",
+              "bytes": 7086
+            },
+            {
+              "kind": "repository",
+              "id": "panel",
+              "path": "src/panel/panel.ts",
+              "revision": "c12ffb8aebb221e06cbeb6332fd93ed84c506b53",
+              "sha256": "6504bd3040d487a94e7f241e6d113de3be785471f66e8d6ca8d47313146b41b0",
+              "bytes": 19963
+            },
+            {
+              "kind": "repository",
+              "id": "create-dlg",
+              "path": "src/dialog/create.ts",
+              "revision": "c12ffb8aebb221e06cbeb6332fd93ed84c506b53",
+              "sha256": "b03585719eea99bda3d4c03fdfdbd8a38386ff6b6422b46c6ccd84ef5a0e43b4",
+              "bytes": 3118
+            },
+            {
+              "kind": "repository",
+              "id": "edit-dlg",
+              "path": "src/dialog/edit.ts",
+              "revision": "c12ffb8aebb221e06cbeb6332fd93ed84c506b53",
+              "sha256": "075a4fd930d8d1d21521b5042d1d267b4d57466a3a2840375ffffb9c3af4dd8a",
+              "bytes": 2858
+            },
+            {
+              "kind": "repository",
+              "id": "content-scripts",
+              "path": "src/content/find-links.ts",
+              "revision": "c12ffb8aebb221e06cbeb6332fd93ed84c506b53",
+              "sha256": "d8b43e21f30fab6b9183c6b97f93d1c3ad14ef763dc9582b7e5cbd5a962711fb",
+              "bytes": 1329
+            },
+            {
+              "kind": "diagram-spec",
+              "id": "ext-arch",
+              "inline": true,
+              "sha256": "6bc3a1c42d079431a9c53d8d84a30c3e459343a6ffb8e43f9f2e0405a7bb0d2b",
+              "bytes": 2561
+            },
+            {
+              "kind": "diagram-spec",
+              "id": "download-seq",
+              "inline": true,
+              "sha256": "244c63c2da756a6dc074a23004eb1793e23e26a750285ee798c1597e15d38d1b",
+              "bytes": 1594
+            },
+            {
+              "kind": "diagram-spec",
+              "id": "src-tree",
+              "inline": true,
+              "sha256": "503ff4f19514df29be37c3013206d2b8aea2059f6ec074a1a56b8bef3d58d1eb",
+              "bytes": 842
+            }
+          ]
+        },
+        "specification": {
+          "sha256": "d1bd92ba4c4886b322cf06bbde372568543a2113015d65abf43bdba48bebc632",
+          "bytes": 8060
+        },
+        "artifact": {
+          "sha256": "9562bb19b37dec513c13f4c5a589a151fe21f45efe69bf078f6954c804114aba",
+          "bytes": 1738975
+        },
+        "validation": {
+          "checksPassed": 4,
+          "checkCount": 4,
+          "compositionProfile": "showcase",
+          "compositionStatus": "pass",
+          "errors": 0,
+          "warnings": 0
+        },
+        "update": {
+          "status": "unavailable",
+          "installedVersion": null,
+          "availableVersion": null,
+          "releaseNotes": null,
+          "checkedAt": null,
+          "source": null,
+          "noticeRequired": false,
+          "noticeText": null,
+          "reason": "disabled"
+        }
+      }
+    },
+    "check": {
+      "status": "pass",
+      "exitCode": 0,
+      "durationMs": 287,
+      "command": [
+        "/Users/sfuser/.nvm/versions/node/v24.18.0/bin/node",
+        "/Users/sfuser/.agents/skills/archify/bin/archify.mjs",
+        "check",
+        "/Users/sfuser/install/browser/multithreaded-download-manager/.archify/explainer-repo-overview-20261203-034400/repo-overview.html",
+        "--require-provenance"
+      ],
+      "receipt": {
+        "ok": true,
+        "file": "/Users/sfuser/install/browser/multithreaded-download-manager/.archify/explainer-repo-overview-20261203-034400/repo-overview.html",
+        "family": "explainer",
+        "artifact": {
+          "sha256": "9562bb19b37dec513c13f4c5a589a151fe21f45efe69bf078f6954c804114aba",
+          "bytes": 1738975
+        },
+        "checks": [
+          {
+            "name": "explainer_structure",
+            "ok": true,
+            "details": [
+              "94 unique DOM IDs"
+            ]
+          },
+          {
+            "name": "explainer_payload_identity",
+            "ok": true,
+            "details": []
+          },
+          {
+            "name": "explainer_dependencies",
+            "ok": true,
+            "details": [
+              "19 frozen dependencies"
+            ]
+          },
+          {
+            "name": "explainer_native_diagrams",
+            "ok": true,
+            "details": [
+              "ext-arch: pass",
+              "download-seq: pass",
+              "src-tree: pass"
+            ]
+          }
+        ],
+        "composition": {
+          "schemaVersion": 1,
+          "profile": "showcase",
+          "status": "pass",
+          "summary": {
+            "errors": 0,
+            "warnings": 0
+          },
+          "issues": [],
+          "nativeDiagrams": [
+            {
+              "id": "ext-arch",
+              "receipt": {
+                "ok": true,
+                "file": "/var/folders/gh/20j_j2gj6sngtb1qr0hy8lwh0000gn/T/archify-explainer-check-w8YG91/child.html",
+                "artifact": {
+                  "sha256": "8ce4d65aea37c7cdf9c218aaf02d6e88c9c81182167eb5dd267f7ed33f6134b9",
+                  "bytes": 949103
+                },
+                "checks": [
+                  {
+                    "name": "single_svg",
+                    "ok": true,
+                    "details": [
+                      "found 1 <svg> block(s)"
+                    ]
+                  },
+                  {
+                    "name": "finite_svg",
+                    "ok": true,
+                    "details": []
+                  },
+                  {
+                    "name": "orthogonal_arrows",
+                    "ok": true,
+                    "details": []
+                  },
+                  {
+                    "name": "label_route_clearance",
+                    "ok": true,
+                    "details": []
+                  },
+                  {
+                    "name": "relationship_crossings",
+                    "ok": true,
+                    "details": []
+                  },
+                  {
+                    "name": "relationship_corridors",
+                    "ok": true,
+                    "details": []
+                  },
+                  {
+                    "name": "container_border_runs",
+                    "ok": true,
+                    "details": []
+                  },
+                  {
+                    "name": "route_rhythm",
+                    "ok": true,
+                    "details": []
+                  },
+                  {
+                    "name": "legend_clearance",
+                    "ok": true,
+                    "details": []
+                  }
+                ],
+                "composition": {
+                  "schemaVersion": 1,
+                  "profile": "showcase",
+                  "status": "pass",
+                  "summary": {
+                    "errors": 0,
+                    "warnings": 0
+                  },
+                  "metrics": {
+                    "properCrossings": 0,
+                    "resolvedCrossovers": 0,
+                    "ambiguousCorridors": 0,
+                    "arrowheadCollisions": 0,
+                    "containerBorderRuns": 0,
+                    "labelRouteClearanceIssues": 0,
+                    "labelCanvasOverflowIssues": 0,
+                    "minLabelRouteClearance": 13.5,
+                    "desktopReadabilityIssues": 0,
+                    "viewportHeightIssues": 0,
+                    "minProjectedNodeTextPx": 10,
+                    "maxBends": 3,
+                    "routesOverSuggestedBends": 2,
+                    "maxStretch": 1.178,
+                    "routesOverSuggestedStretch": 0,
+                    "minSegmentPx": 20,
+                    "minInteriorSegmentPx": 48,
+                    "shortSegmentCount": 0,
+                    "shortEndpointSegmentCount": 0,
+                    "shortInteriorSegmentCount": 0,
+                    "microSegmentCount": 0
+                  },
+                  "suggestedLimits": {
+                    "bendsPerRelationship": 2,
+                    "stretch": 1.35,
+                    "segmentPx": 16,
+                    "microSegmentPx": 8
+                  },
+                  "routeReview": {
+                    "crossings": [],
+                    "detours": [
+                      {
+                        "relationship": {
+                          "id": "bg-to-task-1",
+                          "from": "bg",
+                          "to": "task",
+                          "label": "lifecycle calls",
+                          "collectionIndex": 5,
+                          "artifactIndex": 6
+                        },
+                        "bends": 3,
+                        "stretch": 1.178
+                      },
+                      {
+                        "relationship": {
+                          "id": "task-to-ff-1",
+                          "from": "task",
+                          "to": "ff",
+                          "label": "Blob download",
+                          "collectionIndex": 11,
+                          "artifactIndex": 12
+                        },
+                        "bends": 3,
+                        "stretch": 1.176
+                      }
+                    ]
+                  },
+                  "leadingSpace": {
+                    "measured": true,
+                    "emptyTopPx": 80,
+                    "emptyTopRatio": 0.042,
+                    "occupiedTop": 80,
+                    "viewBoxTop": 0,
+                    "canvasHeight": 1904,
+                    "typicalNodeHeight": 60,
+                    "reviewSuggested": false
+                  },
+                  "desktopReadability": {
+                    "budgetBasis": "legacy-930",
+                    "readerContract": "declared-wide-v1",
+                    "availableDiagramWidth": 930,
+                    "actualBudgetPx": 930,
+                    "limit": "legacy",
+                    "requestedTargetPx": 7.5,
+                    "requestedTargetMet": true,
+                    "hardFloorPx": 6,
+                    "hardFloorMet": true,
+                    "minimumOwner": {
+                      "kind": "edge",
+                      "id": "panel-to-rpc-1",
+                      "from": "panel",
+                      "to": "rpc"
+                    },
+                    "minimumSourceTextPx": 10,
+                    "minimumProjectedTextPx": 10,
+                    "semanticTextCount": 23
+                  },
+                  "issues": []
+                }
+              }
+            },
+            {
+              "id": "download-seq",
+              "receipt": {
+                "ok": true,
+                "file": "/var/folders/gh/20j_j2gj6sngtb1qr0hy8lwh0000gn/T/archify-explainer-check-Xi9w8j/child.html",
+                "artifact": {
+                  "sha256": "a8001cd93b9011d2e82ebb77b833808d71b7241c30f6632eed40afac412bfff7",
+                  "bytes": 931530
+                },
+                "checks": [
+                  {
+                    "name": "single_svg",
+                    "ok": true,
+                    "details": [
+                      "found 1 <svg> block(s)"
+                    ]
+                  },
+                  {
+                    "name": "finite_svg",
+                    "ok": true,
+                    "details": []
+                  },
+                  {
+                    "name": "orthogonal_arrows",
+                    "ok": true,
+                    "details": []
+                  },
+                  {
+                    "name": "label_route_clearance",
+                    "ok": true,
+                    "details": []
+                  },
+                  {
+                    "name": "relationship_crossings",
+                    "ok": true,
+                    "details": []
+                  },
+                  {
+                    "name": "relationship_corridors",
+                    "ok": true,
+                    "details": []
+                  },
+                  {
+                    "name": "container_border_runs",
+                    "ok": true,
+                    "details": []
+                  },
+                  {
+                    "name": "route_rhythm",
+                    "ok": true,
+                    "details": []
+                  },
+                  {
+                    "name": "legend_clearance",
+                    "ok": true,
+                    "details": []
+                  }
+                ],
+                "composition": {
+                  "schemaVersion": 1,
+                  "profile": "showcase",
+                  "status": "pass",
+                  "summary": {
+                    "errors": 0,
+                    "warnings": 0
+                  },
+                  "metrics": {
+                    "properCrossings": 0,
+                    "resolvedCrossovers": 0,
+                    "ambiguousCorridors": 0,
+                    "arrowheadCollisions": 0,
+                    "containerBorderRuns": 0,
+                    "labelRouteClearanceIssues": 0,
+                    "labelCanvasOverflowIssues": 0,
+                    "minLabelRouteClearance": 28,
+                    "desktopReadabilityIssues": 0,
+                    "viewportHeightIssues": 0,
+                    "minProjectedNodeTextPx": 11,
+                    "maxBends": 0,
+                    "routesOverSuggestedBends": 0,
+                    "maxStretch": 1,
+                    "routesOverSuggestedStretch": 0,
+                    "minSegmentPx": 156.8,
+                    "minInteriorSegmentPx": null,
+                    "shortSegmentCount": 0,
+                    "shortEndpointSegmentCount": 0,
+                    "shortInteriorSegmentCount": 0,
+                    "microSegmentCount": 0
+                  },
+                  "suggestedLimits": {
+                    "bendsPerRelationship": 2,
+                    "stretch": 1.35,
+                    "segmentPx": 16,
+                    "microSegmentPx": 8
+                  },
+                  "routeReview": {
+                    "crossings": [],
+                    "detours": []
+                  },
+                  "leadingSpace": {
+                    "measured": false,
+                    "reviewSuggested": false
+                  },
+                  "sequenceColumnSpace": {
+                    "measured": true,
+                    "columnFit": "spread",
+                    "participantCount": 5,
+                    "occupiedRight": 880,
+                    "viewBoxLeft": 0,
+                    "canvasWidth": 920,
+                    "emptyRightPx": 40,
+                    "emptyRightRatio": 0.043,
+                    "typicalParticipantWidth": 135,
+                    "reviewSuggested": false
+                  },
+                  "desktopReadability": {
+                    "budgetBasis": "legacy-930",
+                    "readerContract": "declared-wide-v1",
+                    "availableDiagramWidth": 930,
+                    "actualBudgetPx": 930,
+                    "limit": "legacy",
+                    "requestedTargetPx": null,
+                    "requestedTargetMet": null,
+                    "hardFloorPx": 6,
+                    "hardFloorMet": true,
+                    "minimumOwner": {
+                      "kind": "edge",
+                      "id": "ui-to-task-1",
+                      "from": "ui",
+                      "to": "task"
+                    },
+                    "minimumSourceTextPx": 11,
+                    "minimumProjectedTextPx": 11,
+                    "semanticTextCount": 14
+                  },
+                  "issues": []
+                }
+              }
+            },
+            {
+              "id": "src-tree",
+              "receipt": {
+                "ok": true,
+                "file": "/var/folders/gh/20j_j2gj6sngtb1qr0hy8lwh0000gn/T/archify-explainer-check-nsZuiw/child.html",
+                "artifact": {
+                  "sha256": "c82d12bfbcc2b5705e34a187328e45229924ad2502a4e36bde09edfa9ab1cb99",
+                  "bytes": 935458
+                },
+                "checks": [
+                  {
+                    "name": "single_svg",
+                    "ok": true,
+                    "details": [
+                      "found 1 <svg> block(s)"
+                    ]
+                  },
+                  {
+                    "name": "finite_svg",
+                    "ok": true,
+                    "details": []
+                  },
+                  {
+                    "name": "orthogonal_arrows",
+                    "ok": true,
+                    "details": []
+                  },
+                  {
+                    "name": "label_route_clearance",
+                    "ok": true,
+                    "details": []
+                  },
+                  {
+                    "name": "relationship_crossings",
+                    "ok": true,
+                    "details": []
+                  },
+                  {
+                    "name": "relationship_corridors",
+                    "ok": true,
+                    "details": []
+                  },
+                  {
+                    "name": "container_border_runs",
+                    "ok": true,
+                    "details": []
+                  },
+                  {
+                    "name": "route_rhythm",
+                    "ok": true,
+                    "details": []
+                  },
+                  {
+                    "name": "legend_clearance",
+                    "ok": true,
+                    "details": [
+                      "no legend marker found"
+                    ]
+                  }
+                ],
+                "composition": {
+                  "schemaVersion": 1,
+                  "profile": "showcase",
+                  "status": "pass",
+                  "summary": {
+                    "errors": 0,
+                    "warnings": 0
+                  },
+                  "metrics": {
+                    "properCrossings": 0,
+                    "resolvedCrossovers": 0,
+                    "ambiguousCorridors": 0,
+                    "arrowheadCollisions": 0,
+                    "containerBorderRuns": 0,
+                    "labelRouteClearanceIssues": 0,
+                    "labelCanvasOverflowIssues": 0,
+                    "minLabelRouteClearance": null,
+                    "desktopReadabilityIssues": 0,
+                    "viewportHeightIssues": 0,
+                    "minProjectedNodeTextPx": 13,
+                    "maxBends": 0,
+                    "routesOverSuggestedBends": 0,
+                    "maxStretch": null,
+                    "routesOverSuggestedStretch": 0,
+                    "minSegmentPx": null,
+                    "minInteriorSegmentPx": null,
+                    "shortSegmentCount": 0,
+                    "shortEndpointSegmentCount": 0,
+                    "shortInteriorSegmentCount": 0,
+                    "microSegmentCount": 0
+                  },
+                  "suggestedLimits": {
+                    "bendsPerRelationship": 2,
+                    "stretch": 1.35,
+                    "segmentPx": 16,
+                    "microSegmentPx": 8
+                  },
+                  "routeReview": {
+                    "crossings": [],
+                    "detours": []
+                  },
+                  "leadingSpace": {
+                    "measured": false,
+                    "reviewSuggested": false
+                  },
+                  "desktopReadability": {
+                    "budgetBasis": "legacy-930",
+                    "readerContract": "declared-wide-v1",
+                    "availableDiagramWidth": 930,
+                    "actualBudgetPx": 930,
+                    "limit": "legacy",
+                    "requestedTargetPx": 10,
+                    "requestedTargetMet": true,
+                    "hardFloorPx": 6,
+                    "hardFloorMet": true,
+                    "minimumOwner": {
+                      "kind": "node",
+                      "id": "bg"
+                    },
+                    "minimumSourceTextPx": 13,
+                    "minimumProjectedTextPx": 13,
+                    "semanticTextCount": 10
+                  },
+                  "issues": []
+                }
+              }
+            }
+          ]
+        },
+        "diagnostics": [],
+        "provenance": "current",
+        "deliveryReceiptId": "3b6ad142-9cb1-4f6e-b3f9-edd871179bfb"
+      }
+    }
+  },
+  "browserCheck": {
+    "requested": false,
+    "ran": false
+  },
+  "diagnostics": [],
+  "evidence": {
+    "receipt": "/Users/sfuser/install/browser/multithreaded-download-manager/.archify/explainer-repo-overview-20261203-034400/repo-overview.finalize.json",
+    "summaryReceipt": "/Users/sfuser/install/browser/multithreaded-download-manager/.archify/explainer-repo-overview-20261203-034400/repo-overview.finalize-summary.json"
+  },
+  "visualReview": "not-requested",
+  "finishedAt": "2026-12-03T11:44:00.298Z",
+  "durationMs": 957,
+  "update": {
+    "status": "current",
+    "installedVersion": "3.3.4",
+    "availableVersion": "3.3.4",
+    "releaseNotes": null,
+    "checkedAt": "2026-12-03T11:43:59.391Z",
+    "source": "network",
+    "noticeRequired": false,
+    "noticeText": null
+  }
+}

@@ -17,8 +17,39 @@ append body
 			x-tab.icon-text
 				svg.icon: use(href='../icons/photon-icons.svg#developer')
 				span(data-i18n="advanced")
+			x-tab.icon-text
+				svg.icon: use(href='../icons/photon-icons.svg#info')
+				span(data-i18n="about")
 		x-tabs-main(same-size)
 			x-page(active)
+				fieldset#direct-destination-section
+					legend(data-i18n='destinationSection')
+					.destination-row
+						span(data-i18n='helperStatus')
+						span#helper-status-text
+						button#helper-test-refresh.dialog-button(type='button' data-i18n='helperTestRefresh')
+					label.input-label
+						span(data-i18n='destinationMode')
+						select(data-key='destinationMode')
+							option(value='systemDownloads' data-i18n='destinationModeSystemDownloads')
+							option(value='explicitFolder' data-i18n='destinationModeExplicitFolder')
+					.destination-note(data-i18n='destinationFirefoxNote')
+					#resolved-downloads-row.destination-row
+						span(data-i18n='resolvedSystemDownloads')
+						code#resolved-downloads-path
+					#explicit-destination-row.destination-row
+						label.contents-label
+							span(data-i18n='destinationPathLabel')
+							input#destination-path-input(type='text' data-key='destinationPath')
+						button#choose-destination-folder.dialog-button(type='button' data-i18n='chooseFolder')
+					label.input-label
+						span(data-i18n='destinationSubfolderLabel')
+						input#destination-subfolder-input(type='text' data-key='destinationSubfolder'
+							data-i18n-placeholder='destinationSubfolderPlaceholder')
+					.destination-row
+						span(data-i18n='destinationResolvedTarget')
+						code#destination-effective-path
+					#destination-validation-status.destination-status
 				label.input-label
 					span(data-i18n='saveFileTo')
 					select(data-key='saveFileTo')
@@ -162,14 +193,10 @@ append body
 				div
 					button#open-filename-search.dialog-button(type='button' 
 							data-i18n='configureFilenameSearch')
-				span.input-label
-					label.contents-label
-						input(type='checkbox' data-key='addContextMenuToLink')
-						span(data-i18n='addContextMenuToLink')
-					span
-					select(data-key='addContextMenuToLinkType')
-						option(value='downloadDirectly' data-i18n='downloadDirectly')
-						option(value='askForOptions' data-i18n='askForOptions')
+				label.input-label
+					input(type='checkbox' data-key='addContextMenuToLink')
+					span(data-i18n='addContextMenuToLink')
+				p.setting-note(data-i18n='addContextMenuToLinkDesc')
 				hr
 				label.input-label
 					input(type='checkbox' data-key='showOptionsInDedicatedTab')
@@ -262,15 +289,9 @@ append body
 						option(value='' data-i18n='default')
 						option(value='Streams') Streams
 						option(value='StreamFilter') StreamFilter
-				label.input-label
+				.destination-row
 					span(data-i18n='storageAPI')
-					select(data-key='storageAPI')
-						option(value='' data-i18n='default')
-						option(value='MutableFile' data-i18n='storageAPIMutableFile')
-						option(value='SegmentedFile' data-i18n='storageAPISegmentedFile')
-					span
-					a(href=`${repoRoot}wiki/Important-changes-for-Firefox-75`
-						data-i18n='readMore' target='_blank' rel="noopener noreferrer")
+					code(data-i18n='storageAPIDirectFile')
 				label.input-label
 					span(data-i18n='cacheMode')
 					select(data-key='cacheMode')
@@ -308,6 +329,21 @@ append body
 						option(value='error' data-i18n='error')
 				hr
 				a(target="_blank" href="/lib/LICENSE-3RD-PARTY.txt" data-i18n="license3rdParty")
+			x-page#about-page
+				.about-header
+					img.about-icon(src='../icons/icon.svg' alt='')
+					.about-meta
+						h2.about-name(data-i18n='extensionName')
+						.about-version-row
+							span(data-i18n='version')
+							|  
+							span#about-version
+				.about-links
+					a(href=repoRoot target='_blank' rel='noopener noreferrer' data-i18n='repository')
+					a(href='/lib/LICENSE-3RD-PARTY.txt' target='_blank' rel='noopener noreferrer' data-i18n='license3rdParty')
+				hr
+				h3.about-changelog-heading(data-i18n='changelog')
+				#about-changelog
 	
 	#auto-import-container.modal-container(hidden)
 		.modal-dialog

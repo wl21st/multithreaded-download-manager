@@ -2,70 +2,36 @@ import '../util/polyfills.js';
 import { SimpleStorage, SimpleMutableFile } from "../util/storage.js";
 import { typedArrayToBuffer, concatTypedArray } from "../util/util.js";
 import { CriticalSection } from "../util/promise.js";
-import { assert, unreachable } from "../util/error.js";
+import { assert } from "../util/error.js";
 import { isWebExtOOPDisabled } from "./webext-oop.js";
 import { S } from "./settings.js";
-import { SimpleEventListener } from '../util/event.js';
+import {
+	ChunkStorage as ChunkStorageBase,
+	ChunkStorageClass,
+	ChunkStorageWriter,
+} from './chunk-storage-base.js';
+import { DirectFileChunkStorage } from './direct-chunk-storage.js';
 
-type TypeOfChunkStorage = { new(id: number): ChunkStorage } & typeof ChunkStorage
-export interface ChunkStorageClass extends TypeOfChunkStorage { }
+export { ChunkStorageClass, ChunkStorageWriter, DirectFileChunkStorage }
 
-export abstract class ChunkStorage {
-	static readonly isAvailable: boolean
-
+export abstract class ChunkStorage extends ChunkStorageBase {
 	static get implementations() {
 		return {
+			DirectFile: DirectFileChunkStorage,
 			MutableFile: MutableFileChunkStorage,
 			SegmentedFile: SegmentedFileChunkStorage,
 		}
 	}
-
-	constructor(readonly id: number) { }
-	abstract init(isLoaded: boolean): Promise<void>
-	abstract load(totalSize: number): Promise<ChunkStorageWriter[]>
-	abstract writer(startPosition: number): ChunkStorageWriter
-	abstract persist(totalSize: number | undefined, final: boolean): Promise<void>
-	abstract getFile(): Promise<File> // must call persist(totalSize, true) first
-	abstract reset(): void // all writers are invalidated
-	abstract delete(): void | Promise<void> // other methods can still be called
-	abstract readSlices(totalSize: number): AsyncIterable<ArrayBuffer>
-	readonly onError = new SimpleEventListener<[Error]>()
-	abstract readonly flushInterval: number // seconds
-}
-
-export class ChunkStorageWriter {
-	private promise = Promise.resolve()
-
-	constructor(
-		protected readonly parent: ChunkStorage | undefined,
-		readonly startPosition: number,
-		public writtenSize = 0,
-	) { }
-
-	private sync(fn: () => Promise<void>) {
-		const result = this.promise.then(fn)
-		this.promise = result.catch(error => {
-			this.promise = this.promise.then(() => { }, () => { })
-			if (this.parent) this.parent.onError.dispatch(error)
-		})
-		return result
-	}
-
-	// CANNOT reorder
-	write(data: Uint8Array) { return this.sync(() => this.doWrite(data)) }
-	flush() { return this.sync(() => this.doFlush()) }
-
-	// NOT thread safe
-	protected async doWrite(_data: Uint8Array) { unreachable() }
-	protected async doFlush() { }
 }
 
 export class MutableFileChunkStorage extends ChunkStorage {
 	static readonly isAvailable = 'IDBMutableFile' in window
 
-	private static storage = SimpleStorage.create("files")
+	private static storage?: Promise<SimpleStorage>
 	// Firefox 74 has removed IDBMutableFile.getFile (Bug 1607791)
-	private static tempStorage = SimpleStorage.create(`files-temp-storage`)
+	private static tempStorage?: Promise<SimpleStorage>
+	private static getStorage() { return this.storage || (this.storage = SimpleStorage.create("files")) }
+	private static getTempStorage() { return this.tempStorage || (this.tempStorage = SimpleStorage.create("files-temp-storage")) }
 
 	readonly flushInterval = Infinity
 	private get mfileName() { return `${this.id}` }// backward compatibility
@@ -79,7 +45,7 @@ export class MutableFileChunkStorage extends ChunkStorage {
 	persistenceData = new Float64Array([0])
 
 	async init(isLoaded: boolean) {
-		const storage = await MutableFileChunkStorage.storage
+		const storage = await MutableFileChunkStorage.getStorage()
 		let mutableFile = isLoaded ?
 			(await storage.get(this.mfileName) as IDBMutableFile) : undefined
 		if (!mutableFile) {
@@ -137,10 +103,10 @@ export class MutableFileChunkStorage extends ChunkStorage {
 	async getFile() {
 		if (this.file.requiresTempStorage) {
 			return this.file.getFileWithTempStorage(
-				await MutableFileChunkStorage.tempStorage, this.mfileName)
+				await MutableFileChunkStorage.getTempStorage(), this.mfileName)
 		}
 		if (isWebExtOOPDisabled) {
-			const storage = await MutableFileChunkStorage.storage
+			const storage = await MutableFileChunkStorage.getStorage()
 			storage.set(this.snapshotName, await this.file.getFile())
 			return storage.get<File>(this.snapshotName)
 		}
@@ -154,18 +120,31 @@ export class MutableFileChunkStorage extends ChunkStorage {
 	}
 
 	async delete() {
-		const storage = await MutableFileChunkStorage.storage
+		const storage = await MutableFileChunkStorage.getStorage()
 		void storage.delete(this.mfileName)
 		void storage.delete(this.snapshotName)
-		const tempStorage = await MutableFileChunkStorage.tempStorage
+		const tempStorage = await MutableFileChunkStorage.getTempStorage()
 		SimpleMutableFile.cleanupTempStorage(tempStorage, this.mfileName)
 		// other methods can still access the unlinked file
 	}
 
-	async* readSlices(totalSize: number) {
+	getCommittedRanges(): [number, number][] {
+		const ranges: [number, number][] = []
+		for (let i = 1; i < this.persistenceData.length; i += 2) {
+			const length = this.persistenceData[i + 1]
+			if (length) ranges.push([this.persistenceData[i], length])
+		}
+		return ranges
+	}
+
+	async* readSlices(end: number, start = 0) {
 		const SLICE_SIZE = 1024 * 1024 * 16
-		for (let position = 0; position < totalSize; position += SLICE_SIZE)
-			yield await this.file.read(SLICE_SIZE, position)
+		for (let position = start; position < end; position += SLICE_SIZE) {
+			const length = Math.min(SLICE_SIZE, end - position)
+			const data = await this.file.read(length, position)
+			if (data.byteLength !== length) throw new Error('Legacy payload is shorter than its checkpoint.')
+			yield data
+		}
 	}
 }
 
@@ -196,7 +175,8 @@ export namespace MutableFileChunkStorage {
 export class SegmentedFileChunkStorage extends ChunkStorage {
 	static readonly isAvailable = true
 
-	private static storagePromise = SimpleStorage.create("segments")
+	private static storagePromise?: Promise<SimpleStorage>
+	private static getStorage() { return this.storagePromise || (this.storagePromise = SimpleStorage.create("segments")) }
 	storage!: SimpleStorage
 
 	currentFileCount = 0
@@ -218,7 +198,7 @@ export class SegmentedFileChunkStorage extends ChunkStorage {
 	}
 
 	async init(isLoaded: boolean) {
-		this.storage = await SegmentedFileChunkStorage.storagePromise
+		this.storage = await SegmentedFileChunkStorage.getStorage()
 		if (!isLoaded) await this.reset()
 	}
 

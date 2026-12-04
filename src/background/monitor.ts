@@ -15,7 +15,7 @@ const CONTENT_TYPE_EXCLUDES = new Set([
 	'javascript', 'x-javascript', 'ecmascript', 'x-ecmascript',
 ])
 
-function isContentTypeIncluded(type: string) {
+export function isContentTypeIncluded(type: string) {
 	type = type.toLowerCase()
 	if (S.monitorAudioFiles && type.startsWith('audio/')) return true
 	if (S.monitorVideoFiles && type.startsWith('video/')) return true
@@ -44,7 +44,7 @@ const cachedMarker = 'x-multithreaded-download-manager-cached-marker-' +
 
 const redirectedPostRequests: { requestId: string, timeStamp: number }[] = []
 
-function monitorDownloadListener({
+export function monitorDownloadListener({
 	requestId, method, url, originUrl, responseHeaders, statusCode, tabId, type,
 	timeStamp,
 }: OnHeadersReceivedDetails): BlockingResponse | Promise<BlockingResponse> {

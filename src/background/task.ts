@@ -2,7 +2,7 @@ import {
 	DownloadState, TaskData, TaskProgress, MultithreadedTaskData
 } from "../common/task-data.js";
 import { remoteProxy } from "../util/webext/remote.js";
-import { resolveFilenameTemplate, filenameRequirementsInitialized } from "./filename-template.js";
+import { resolveFilename, filenameRequirementsInitialized } from "./filename-template.js";
 import { AssertionError } from "../util/error.js";
 import { SimpleStorage } from "../util/storage.js";
 import { Logger } from "./logger.js";
@@ -41,7 +41,7 @@ export abstract class Task<Data extends TaskData = TaskData> {
 				if (typeof data === 'string' && value !== '')
 					(data as MultithreadedTaskData)[key] = Number(value)
 			}
-			// fileAccessId is invalid after browser restart
+			// fileAccessId is invalid after browser restart; completedFilePath persists on disk.
 			data.fileAccessId = undefined
 
 			try {
@@ -71,7 +71,7 @@ export abstract class Task<Data extends TaskData = TaskData> {
 		if (!isValidProtocolURL(data.referrer)) dataRW.referrer = undefined
 		if (!dataRW.filenameTemplate && dataRW.filename)  // loaded from v1
 			dataRW.filenameTemplate = dataRW.filename
-		dataRW.filename = resolveFilenameTemplate(data)
+		Object.assign(dataRW, resolveFilename(data))
 
 		if (!data.type) {  // loaded from v1
 			dataRW.type = 'MultithreadedTask'
@@ -107,18 +107,30 @@ export abstract class Task<Data extends TaskData = TaskData> {
 	abstract getChecksum(length: number): Promise<string>
 
 	protected update(data: Partial<Data>) {
+		this.applyUpdate(data)
+		void Task.storage.set(this.id, this.data)
+	}
+
+	protected async commitUpdate(data: Partial<Data>) {
+		await Task.storage.setCommitted(this.id, { ...this.data, ...data })
+		this.applyUpdate(data)
+	}
+
+	private applyUpdate(data: Partial<Data>) {
 		Object.assign(this.data, data)
 		if (data.state !== undefined) Task.updateBadge(data.state)
 		if (data.state === 'completed') Task.notifyCompleted()
 		void taskSyncRemote.update(this.id, data)
-		void Task.storage.set(this.id, this.data)
 	}
 
 	editData(data: Partial<Data>) {
 		if (!TaskData.isEditable(this.data)) return
+		// Retained payload metadata is immutable until explicit Reset.
+		if (this.data.finalizationReady)
+			data = { filenameTemplate: data.filenameTemplate ?? this.data.filenameTemplate } as Partial<Data>
 		const isDownloading = this.data.state === 'downloading'
 		if (isDownloading) this.pause()
-		data.filename = resolveFilenameTemplate({ ...this.data, ...data })
+		Object.assign(data, resolveFilename({ ...this.data, ...data }))
 		this.update(data)
 		if (isDownloading) this.start()
 	}

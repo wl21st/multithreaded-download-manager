@@ -32,6 +32,10 @@ append body
 		button#options(data-i18n-title='options')
 			svg.icon: use(href='../icons/photon-icons.svg#preferences')
 	#info-bars
+		#native-helper-unavailable.error-bar.icon-text(hidden)
+			svg.icon: use(href='../icons/photon-icons.svg#cancel')
+			span(data-i18n='nativeHelperUnavailableBanner')
+			a#open-helper-options(href='javascript:;' data-i18n='options')
 		#no-storage-access.error-bar.icon-text(hidden)
 			svg.icon: use(href='../icons/photon-icons.svg#cancel')
 			span(data-i18n='noStorageAccess')
@@ -88,5 +92,11 @@ append body
 					svg.icon: use(href='../icons/extra-icons-mpl.svg#multithreaded-download-stroke')
 					span.current-threads 0
 					span.max-threads -
+		.task-row.legacy-transition-row(hidden)
+			.legacy-notice
+			.legacy-actions
+				button.legacy-action-migrate.dialog-button(type='button' data-i18n='migrateToDirectStorage')
+				button.legacy-action-restart.dialog-button(type='button' data-i18n='restartOnDirectStorage')
+				button.legacy-action-finish.dialog-button(type='button' data-i18n='finishLegacyExport' hidden)
 				
 	script(type='module' src='panel.js')

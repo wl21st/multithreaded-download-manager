@@ -127,7 +127,7 @@ badgeTypeNumber:
 hideBadgeZero:
 	message: 'Hide the number on the icon after all tasks are completed'
 addContextMenuToLink:
-	message: 'Add a context menu to links:'
+	message: 'Add Download Manager context menu to links and selections'
 windowPosition:
 	message: 'Position of extension window:'
 systemDefault:
@@ -422,3 +422,91 @@ importantChangesForFirefox75:
 	message: 'Important changes for Firefox 75'
 dismiss:
 	message: 'Dismiss'
+# Final-save filename recovery
+e_filenameRejected:
+	message: "The filename was rejected. Completed data is retained. Edit the filename and press Start to retry saving."
+e_saveRetained:
+	message: "The file could not be saved. Completed data is retained. Press Start to retry saving, or edit the filename first."
+i_filenameRepair:
+	message: "Retrying save with a repaired filename."
+i_filenameFallback:
+	message: "Retrying save with a fallback filename. The original name is retained."
+saveRecovery:
+	message: "Completed data is retained. Edit the filename and press Start to save again without downloading."
+originalFilename:
+	message: "Original filename"
+# About & changelog
+about:
+	message: 'About'
+version:
+	message: 'Version:'
+changelog:
+	message: 'Changelog'
+changelogUnavailable:
+	message: 'Changelog is unavailable.'
+repository:
+	message: 'Repository'
+# Direct-to-disk storage & destination
+destinationSection:
+	message: 'Download destination (Direct-to-Disk)'
+destinationMode:
+	message: 'Destination mode:'
+destinationModeSystemDownloads:
+	message: 'OS Downloads folder'
+destinationModeExplicitFolder:
+	message: 'Explicit folder'
+destinationFirefoxNote:
+	message: "Note: The OS Downloads folder is independent of Firefox's configured download folder."
+resolvedSystemDownloads:
+	message: 'Resolved OS Downloads:'
+destinationPathLabel:
+	message: 'Destination folder:'
+chooseFolder:
+	message: 'Choose Folder…'
+destinationSubfolderLabel:
+	message: 'Optional subfolder or path:'
+destinationSubfolderPlaceholder:
+	message: 'Relative subfolder or absolute path'
+destinationResolvedTarget:
+	message: 'Effective destination:'
+destinationValidWritable:
+	message: 'Valid and writable'
+destinationValidating:
+	message: 'Validating destination…'
+helperStatus:
+	message: 'Native helper status:'
+helperStatusAvailable:
+	message: 'Connected (protocol v$1, PID $2)'
+helperStatusUnavailable:
+	message: 'Unavailable — run "node native-host/install.mjs --install" (or "npm run helper:install") and click Test / Refresh.'
+helperTestRefresh:
+	message: 'Test / Refresh'
+nativeHelperUnavailableBanner:
+	message: 'Direct-to-disk native helper is unavailable. New downloads require installing the companion helper.'
+e_legacyTransitionRequired:
+	message: 'Legacy browser-storage task requires Migrate to Direct Storage, Restart on Direct Storage, or Finish Legacy Export.'
+storageAPIDirectFile:
+	message: 'Direct to disk (Native Helper)'
+legacyStorageNotice:
+	message: 'Browser storage ($1, $2 staged) — destination needs at least $3 free to migrate.'
+migrateToDirectStorage:
+	message: 'Migrate to Direct Storage'
+restartOnDirectStorage:
+	message: 'Restart on Direct Storage'
+finishLegacyExport:
+	message: 'Finish Legacy Export'
+confirmRestartLegacyDirect:
+	message: 'Discard staged browser-storage bytes and restart this download directly on disk?'
+destinationDisplay:
+	message: 'Destination'
+# Webpage download submenu
+contextMenuTitle:
+	message: 'Download Manager'
+contextMenuDownloadNow:
+	message: 'Download now'
+contextMenuDownloadOptions:
+	message: 'Download options...'
+contextMenuOpenManager:
+	message: 'Open manager'
+addContextMenuToLinkDesc:
+	message: 'The Download Manager submenu offers Download now, Add paused, Download options..., and Open manager directly.'

@@ -1,0 +1,339 @@
+import { DestinationMode } from "../common/settings.js";
+import { ExtendableError } from "../util/error.js";
+import { SimpleEventListener } from "../util/event.js";
+
+export const NATIVE_HOST_NAME = 'multithreaded_download_manager_host'
+export const PROTOCOL_VERSION = 1
+export const MAX_WRITE_CHUNK_BYTES = 256 * 1024
+
+export type NativeHostErrorCode =
+	| 'DISK_FULL'
+	| 'VOLUME_UNAVAILABLE'
+	| 'PERMISSION_DENIED'
+	| 'HELPER_UNAVAILABLE'
+	| 'HELPER_DISCONNECTED'
+	| 'PROTOCOL_MISMATCH'
+	| 'PATH_CONFINEMENT'
+	| 'CROSS_DEVICE_FINALIZE'
+	| 'FILENAME_INVALID'
+	| 'CONFLICT'
+	| 'RECOVERY_MISMATCH'
+	| 'CHECKSUM_MISMATCH'
+	| 'FILE_NOT_FOUND'
+	| 'PICKER_UNAVAILABLE'
+	| 'INVALID_REQUEST'
+	| 'IO_ERROR'
+
+export class NativeHostError extends ExtendableError {
+	constructor(
+		readonly code: NativeHostErrorCode,
+		message: string,
+		readonly details?: unknown,
+	) {
+		super(message)
+	}
+}
+
+export function isNativeHostError(err: unknown, code?: NativeHostErrorCode): err is NativeHostError {
+	return err instanceof NativeHostError && (!code || err.code === code)
+}
+
+export function uint8ArrayToBase64(data: Uint8Array): string {
+	const CHUNK = 0x8000
+	let binary = ''
+	for (let i = 0; i < data.length; i += CHUNK) {
+		binary += String.fromCharCode(...data.subarray(i, i + CHUNK))
+	}
+	return btoa(binary)
+}
+
+export interface PingResult {
+	protocolVersion: number
+	platform: string
+	nodeVersion: string
+	pid: number
+}
+
+export interface SystemDownloadsResult {
+	path: string
+	source: string
+}
+
+export interface PickFolderResult {
+	cancelled: boolean
+	path?: string
+}
+
+export interface ValidateDestinationResult {
+	valid: boolean
+	mode: DestinationMode
+	source: string
+	baseRoot: string
+	rootPath: string
+	realRoot: string
+	deviceId: string
+	promotedFromSubfolder: boolean
+	freeBytes?: number
+}
+
+export interface OpenTaskResult {
+	taskUuid: string
+	realRoot: string
+	deviceId: string
+	freeBytes?: number
+	partialPath: string
+	metaPath: string
+	committedRanges: [number, number][]
+	partialSize: number
+}
+
+export interface CheckpointResult {
+	committedRanges: [number, number][]
+	partialSize: number
+}
+
+export interface VerifyChecksumResult {
+	algorithm: 'sha1' | 'sha256'
+	hex: string
+	verified: boolean
+}
+
+export interface FinalizeTaskResult {
+	completedFilePath: string
+	finalRelativePath: string
+	size: number
+}
+
+interface PendingRequest {
+	resolve: (value: any) => void
+	reject: (error: Error) => void
+}
+
+function classifyDisconnectError(port: browser.runtime.Port | undefined, fallbackMsg?: string): NativeHostError {
+	const raw = (port && (port as any).error && (port as any).error.message) ||
+		(typeof browser !== 'undefined' && (browser.runtime as any).lastError && (browser.runtime as any).lastError.message) ||
+		fallbackMsg || ''
+	if (/no such native application|cannot find|not found|specified native messaging host not found|unavailable/i.test(raw)) {
+		return new NativeHostError(
+			'HELPER_UNAVAILABLE',
+			'Direct-storage native helper is not installed or unavailable. Install and verify the companion helper in Options.'
+		)
+	}
+	return new NativeHostError(
+		'HELPER_DISCONNECTED',
+		raw ? `Direct-storage helper disconnected: ${raw}` : 'Direct-storage helper disconnected unexpectedly.'
+	)
+}
+
+export class NativeHostClient {
+	private port?: browser.runtime.Port
+	private nextReqId = 1
+	private readonly pending = new Map<string, PendingRequest>()
+	readonly onDisconnect = new SimpleEventListener<[NativeHostError]>()
+
+	private readonly messageListener = (msg: any) => {
+		if (!msg || typeof msg !== 'object') return
+		const reqId = msg.reqId !== undefined && msg.reqId !== null ? String(msg.reqId) : undefined
+		if (!reqId) {
+			if (msg.ok === false && msg.error) {
+				const err = new NativeHostError(
+					(msg.error.code as NativeHostErrorCode) || 'IO_ERROR',
+					String(msg.error.message || 'Native host framing error'),
+					msg.error.details
+				)
+				this.rejectAllPending(err)
+			}
+			return
+		}
+		const entry = this.pending.get(reqId)
+		if (!entry) return
+		this.pending.delete(reqId)
+
+		if (msg.protocolVersion !== PROTOCOL_VERSION) {
+			entry.reject(new NativeHostError(
+				'PROTOCOL_MISMATCH',
+				`Helper protocol version mismatch (expected ${PROTOCOL_VERSION}, got ${String(msg.protocolVersion)})`
+			))
+			return
+		}
+		if (msg.ok) {
+			entry.resolve(msg.result)
+		} else {
+			const code = (msg.error && msg.error.code as NativeHostErrorCode) || 'IO_ERROR'
+			const message = (msg.error && msg.error.message) || 'Native helper request failed'
+			entry.reject(new NativeHostError(code, String(message), msg.error && msg.error.details))
+		}
+	}
+
+	private readonly disconnectListener = (port: browser.runtime.Port) => {
+		if (this.port !== port) return
+		this.cleanupPortListeners(port)
+		this.port = undefined
+		const err = classifyDisconnectError(port)
+		this.rejectAllPending(err)
+		this.onDisconnect.dispatch(err)
+	}
+
+	private cleanupPortListeners(port: browser.runtime.Port) {
+		try { port.onMessage.removeListener(this.messageListener) } catch { }
+		try { port.onDisconnect.removeListener(this.disconnectListener) } catch { }
+	}
+
+	private rejectAllPending(err: Error) {
+		for (const entry of this.pending.values()) {
+			entry.reject(err)
+		}
+		this.pending.clear()
+	}
+
+	private ensureConnected(): browser.runtime.Port {
+		if (this.port) return this.port
+		if (typeof browser === 'undefined' || !browser.runtime || typeof browser.runtime.connectNative !== 'function') {
+			throw new NativeHostError(
+				'HELPER_UNAVAILABLE',
+				'Firefox Native Messaging API is unavailable in this environment.'
+			)
+		}
+		let port: browser.runtime.Port
+		try {
+			port = browser.runtime.connectNative(NATIVE_HOST_NAME)
+		} catch (err: any) {
+			throw classifyDisconnectError(undefined, err && err.message)
+		}
+		port.onMessage.addListener(this.messageListener)
+		port.onDisconnect.addListener(this.disconnectListener)
+		this.port = port
+		return port
+	}
+
+	request<T>(command: string, params: Record<string, unknown> = {}): Promise<T> {
+		let port: browser.runtime.Port
+		try {
+			port = this.ensureConnected()
+		} catch (err) {
+			return Promise.reject(err)
+		}
+		const reqId = String(this.nextReqId++)
+		return new Promise<T>((resolve, reject) => {
+			this.pending.set(reqId, { resolve, reject })
+			try {
+				port.postMessage({
+					protocolVersion: PROTOCOL_VERSION,
+					reqId,
+					command,
+					params,
+				})
+			} catch (err: any) {
+				this.pending.delete(reqId)
+				const wrapped = classifyDisconnectError(port, err && err.message)
+				if (this.port === port) {
+					this.cleanupPortListeners(port)
+					this.port = undefined
+					this.rejectAllPending(wrapped)
+					this.onDisconnect.dispatch(wrapped)
+				}
+				reject(wrapped)
+			}
+		})
+	}
+
+	disconnect() {
+		const port = this.port
+		if (!port) return
+		this.cleanupPortListeners(port)
+		this.port = undefined
+		try { port.disconnect() } catch { }
+		const err = new NativeHostError('HELPER_DISCONNECTED', 'Native helper connection closed')
+		this.rejectAllPending(err)
+		this.onDisconnect.dispatch(err)
+	}
+
+	ping() {
+		return this.request<PingResult>('ping', {})
+	}
+
+	resolveSystemDownloads() {
+		return this.request<SystemDownloadsResult>('resolveSystemDownloads', {})
+	}
+
+	pickFolder(initialPath?: string) {
+		return this.request<PickFolderResult>('pickFolder', initialPath ? { initialPath } : {})
+	}
+
+	validateDestination(params: {
+		destinationMode: DestinationMode
+		destinationPath?: string
+		destinationSubfolder?: string
+	}) {
+		return this.request<ValidateDestinationResult>('validateDestination', params)
+	}
+
+	openTask(params: {
+		taskUuid: string
+		taskId?: number
+		rootPath: string
+		isResume: boolean
+		expectedTotalSize?: number
+	}) {
+		return this.request<OpenTaskResult>('openTask', params)
+	}
+
+	writeChunk(params: { taskUuid: string; offset: number; data: Uint8Array }) {
+		if (params.data.byteLength > MAX_WRITE_CHUNK_BYTES) {
+			return Promise.reject(new NativeHostError(
+				'INVALID_REQUEST',
+				`Write chunk (${params.data.byteLength} bytes) exceeds ${MAX_WRITE_CHUNK_BYTES}-byte frame limit`
+			))
+		}
+		return this.request<{ bytesWritten: number }>('writeChunk', {
+			taskUuid: params.taskUuid,
+			offset: params.offset,
+			dataBase64: uint8ArrayToBase64(params.data),
+		})
+	}
+
+	checkpoint(params: { taskUuid: string; totalSize?: number }) {
+		return this.request<CheckpointResult>('checkpoint', params)
+	}
+
+	verifyChecksum(params: {
+		taskUuid: string
+		algorithm: 'sha1' | 'sha256'
+		expectedHex?: string
+		expectedTotalSize?: number
+	}) {
+		return this.request<VerifyChecksumResult>('verifyChecksum', params)
+	}
+
+	finalizeTask(params: {
+		taskUuid: string
+		rootPath?: string
+		relativeTargetPath: string
+		expectedTotalSize: number
+		checksum?: string
+	}) {
+		return this.request<FinalizeTaskResult>('finalizeTask', params)
+	}
+
+	abortTask(params: { taskUuid: string }) {
+		return this.request<{ aborted: boolean }>('abortTask', params)
+	}
+
+	cleanupTask(params: { taskUuid: string; rootPath?: string }) {
+		return this.request<{ cleaned: boolean }>('cleanupTask', params)
+	}
+
+	openFile(params: { filePath: string; rootPath?: string }) {
+		return this.request<{ opened: boolean }>('openFile', params)
+	}
+
+	revealFile(params: { filePath: string; rootPath?: string }) {
+		return this.request<{ revealed: boolean }>('revealFile', params)
+	}
+
+	deleteFile(params: { filePath: string; rootPath: string }) {
+		return this.request<{ deleted: boolean }>('deleteFile', params)
+	}
+}
+
+export const nativeHostClient = new NativeHostClient()

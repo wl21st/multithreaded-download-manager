@@ -6,26 +6,141 @@ Download manager extension for Firefox, with multithreading support.
 
 ## Build
 
-Install the dependencies:
+Install dependencies from the lockfile (or `npm install` when updating dependencies):
 
 ```sh
-yarn --prod
+npm ci
 ```
 
-The globally installed build tools can be used, found by `$PATH`. It is also possible to install the packages locally:
+Build the unpacked extension into `dist/`:
 
 ```sh
-yarn
+npm run build   # or: make build
 ```
 
-Run the build script to generate the unpacked extension in `dist`:
+Run type-checking, the unit and integration test suite, or all checks together:
 
 ```sh
-node build
+npm run typecheck   # or: make typecheck
+npm test            # or: make test
+npm run check       # or: make check (typecheck + test + build)
 ```
 
-Create unsigned XPI release: (requires the `zip` command)
+Create and verify a versioned unsigned XPI package (`multithreaded-download-manager-<version>.unsigned.xpi`, requires `zip` or `7z`):
 
-```bash
-node build --xpi
+```sh
+npm run package     # or: make xpi (uses zip)
+npm run package:7z  # or: make xpi-7z (uses 7z)
 ```
+
+Run `make help` to see all available build, test, watch, and cleanup targets.
+
+## Versioning & Release
+
+- **Single master version:** `src/manifest.cson` is the sole source of truth for the extension version and uses strict numeric `MAJOR.MINOR.PATCH` (`X.Y.Z`) semver. `package.json` remains private and unversioned.
+- **Changelog:** Record user-facing changes in `CHANGELOG.md` using [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) headings (`## [X.Y.Z] - YYYY-MM-DD`, `### Added` / `Changed` / `Fixed` / `Removed`, `- item`). During `make build` / `make watch`, `CHANGELOG.md` is parsed into `dist/changelog.json` and displayed in the Options **About** tab.
+- **Manual release:** Add a matching `## [X.Y.Z] - YYYY-MM-DD` section to `CHANGELOG.md`, then run:
+
+```sh
+make release
+```
+
+To bump `src/manifest.cson` and build a release in one step:
+
+```sh
+make release VERSION=3.3.0
+```
+
+`make release` validates the `X.Y.Z` version format, verifies a non-empty `CHANGELOG.md` entry exists, runs `npm test`, and packages `multithreaded-download-manager-<version>.unsigned.xpi`. To tag and upload the package to GitHub Releases manually (requires `gh` and a clean git worktree), run `make github-release`.
+
+## Webpage Context Menu
+
+When enabled in **Options → Interface** (*Add Download Manager context menu to links and selections*), right-clicking an HTTP(S) link or selected page content opens a **Download Manager** submenu with explicit actions:
+
+- **Download now**: Starts or queues a download immediately for a valid HTTP(S) link.
+- **Add paused**: Collects a link as a paused task without issuing any download requests until you press **Start**.
+- **Download options...**: Opens the prefilled task creation options dialog without starting a transfer until submitted.
+- **Open manager**: Opens or focuses the download manager tab without creating a task.
+
+When text is selected on the page, choosing any download action opens the selected-links picker pinned to the invoking tab for review before creating tasks; **Add paused** switches the picker's primary submit button (and Enter) to create paused tasks, independently of the *Show "add paused" when creating tasks* option for ordinary dialogs.
+
+## Filename recovery
+
+Valid Chinese, Japanese, Korean and other Unicode names are preserved. Server
+filenames and URL path segments are decoded once. Invalid bytes never silently
+remove characters. Export validation repairs only characters incompatible with
+Firefox or the platform, and keeps the original name in task details.
+
+When a final save fails, completed data stays in extension storage. Open **Edit**,
+change the filename if necessary, then press **Start** to retry saving without
+fetching the payload again. Other payload settings require **Reset**, which
+explicitly discards retained data. **Remove** also discards it. Clearing browser
+extension data or uninstalling the extension removes retained data.
+
+Only an explicit filename rejection triggers automatic naming recovery. The
+extension tries Unicode-preserving repair and then at most one ASCII fallback,
+retaining template subfolders, the save-dialog policy, and the original name.
+Cancellation, disk space, permission, and unavailable-drive errors require a
+manual retry. Task logs show escaped rejected components, code points, source,
+encoding, backend and repair, excluding raw backend errors and request URLs.
+
+The current backend is Firefox's browser-download export. Its conservative
+budgets are 230 UTF-8 bytes per component (leaving collision/partial suffix
+headroom), 240 UTF-16 units per relative Windows path, and 3800 UTF-8 bytes per
+relative path elsewhere. Long components retain a safe extension and a stable
+hash without splitting grapheme sequences. Absolute destination limits remain
+browser/filesystem-dependent. Firefox's `uniquify` policy handles collisions;
+names are never normalized or transliterated by the extension. A future native
+backend must provide filesystem-specific validation.
+
+## Direct-to-Disk Storage Helper (Desktop)
+
+Downloads write directly to the selected destination filesystem via a zero-dependency Node.js Firefox Native Messaging companion host (`native-host/host.mjs`).
+
+Publishing a completed download requires hard-link support on the destination filesystem. On filesystems such as exFAT and FAT32, publication fails and the partial file is retained.
+
+Install, verify, or uninstall the per-user Native Messaging host manifest:
+
+```sh
+npm run helper:install    # or: make helper-install
+npm run helper:verify     # or: make helper-verify
+npm run helper:uninstall  # or: make helper-uninstall
+```
+
+You can also target a custom manifest directory during testing:
+
+```sh
+node native-host/install.mjs --install --manifest-dir /tmp/mdm-manifest
+node native-host/install.mjs --verify --manifest-dir /tmp/mdm-manifest
+node native-host/install.mjs --uninstall --manifest-dir /tmp/mdm-manifest
+```
+
+- **macOS / Linux:** Installs `multithreaded_download_manager_host.json` and a `.sh` wrapper embedding the absolute Node executable path under `~/Library/Application Support/Mozilla/NativeMessagingHosts` (macOS) or `~/.mozilla/native-messaging-hosts` (Linux). Note: sandboxed Snap/Flatpak Firefox packages restrict external Native Messaging hosts unless host portal permissions are configured.
+- **Windows:** Installs the manifest, `.cmd` wrapper under `%APPDATA%\Mozilla\NativeMessagingHosts`, and `HKCU\Software\Mozilla\NativeMessagingHosts\multithreaded_download_manager_host`.
+- **Android:** Desktop Native Messaging is not available on Firefox for Android; the extension reports an unavailable-helper error instead of silently staging in IndexedDB.
+
+## Compatibility & Maintenance
+
+### Supported Browser, Platform, and Backend Matrix
+
+| Axis | Supported Scope | Verification & Notes |
+| :--- | :--- | :--- |
+| **Browser** | Firefox `67.0+` (Manifest V2, `src/manifest.cson`) | Chromium-based browsers are unsupported. TypeScript compilation (`npm run typecheck`) verifies static types only and does **not** establish browser runtime compatibility. |
+| **Platform** | Desktop Windows, macOS, and Linux (primary); Firefox for Android (no native host) | CI verifies typecheck, Node unit/integration tests, and XPI packaging on Ubuntu Linux (Node 22). Android behavior is not exercised in automated CI. |
+| **Connection backends** | `Streams` (`fetch` / `ReadableStream`) and `StreamFilter` (`browser.webRequest.filterResponseData`) | Exercised in unit/integration tests with `tests/helpers/range-server.ts` with bounded backpressure caps. |
+| **Storage & export backends** | `DirectFile` (Native Messaging direct-to-disk `.part` + `.meta.json`, default for new tasks); `SegmentedFile` & `MutableFile` (legacy IndexedDB tasks preserved read-only for explicit migration/export) | `DirectFile` is verified end-to-end against `native-host/host.mjs` and temporary filesystems; legacy IndexedDB paths remain tested with `fake-indexeddb`. |
+
+### Legacy Workarounds & Retirement Policy
+
+Legacy browser workarounds are retained intentionally until a tested replacement or data migration exists:
+
+- `MutableFileChunkStorage` (`src/background/chunk-storage.ts`, `src/util/storage.ts`): legacy `IDBMutableFile` storage retained only for compatibility with older tasks; `SegmentedFile` is the default (`MutableFile` is broken in Firefox 75+).
+- `workaroundBlankPopup` (`src/background/open-window.ts`, `src/common/base.ts`): height-adjustment workaround for Firefox Bug 1402110 when `webext-oop` is disabled.
+- `__workaround_bug_1546467` (`src/common/elements/x-tab.ts`): custom-element GC prototype retention for Firefox < 68 (`strict_min_version: 67.0`).
+- `Blob.prototype.arrayBuffer` polyfill (`src/util/polyfills.ts`): fallback via `new Response(this).arrayBuffer()` for Firefox 67–68.
+- Legacy website filename detection (`legacyFilename*` in `src/common/settings.ts`, `src/background/content-disposition.ts`): preserved for non-RFC-5987 servers.
+
+### Dependency Audit Scope
+
+- CI enforces `npm audit --audit-level=moderate` on lockfile installs (`npm ci`). All runtime extension code has zero npm package dependencies (`@types/firefox-webext-browser` is type-only); build/test tools reside in `devDependencies`.
+- Vendored hashing sources under `src/lib/asmcrypto.js/` are checked into the repository and fall outside `npm audit` coverage.

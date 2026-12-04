@@ -7,6 +7,7 @@ import { isValidProtocolURL, removeBrowserDownload } from "../common/common.js";
 import { Timer } from "../util/promise.js";
 import smallBeepOGV from '../sounds/small-beep.ogv.js'
 import { updateFilenameSearchItems } from "./filename-search.js";
+import { setupWebpageContextMenu } from "./webpage-menu.js";
 
 void async function () {
 	const iconColor = S.iconColor
@@ -38,7 +39,7 @@ if (navigator.storage && navigator.storage.persist)
 
 const panelURL = browser.runtime.getManifest().browser_action!.default_popup!
 
-async function openPanelIn(position: 'tab' | 'window' | 'sidebar') {
+export async function openPanelIn(position: 'tab' | 'window' | 'sidebar') {
 	if (position === 'tab') {
 		if (await taskSyncRemote.activateTab()) return
 		await browser.tabs.create({ url: panelURL })
@@ -97,30 +98,13 @@ localSettings.listen('iconClickAction', value => {
 	void browser.browserAction.setPopup({ popup: value !== 'default' ? '' : null })
 })
 
-const linkMenuId = browser.menus.create({
-	id: 'link-context-menu',
-	title: M('downloadWith', M.extensionName),
-	contexts: ['link', 'selection'],
-	documentUrlPatterns: ['http://*/*', 'https://*/*'],
-	onclick: function ({ linkUrl, selectionText }, { url: tabURL }) {
-		if (selectionText !== undefined || !isValidProtocolURL(linkUrl)) {
-			openPopupWindow(browser.runtime.getURL(
-				'/dialog/create.html?selectedLinks=1'))
-			return
-		}
-		const data = { url: linkUrl || '', referrer: tabURL! }
-		if (S.addContextMenuToLinkType === 'askForOptions') {
-			const url = new URL(browser.runtime.getURL('/dialog/edit.html'))
-			url.search = new URLSearchParams(data) + ''
-			openPopupWindow(url.href)
-			return
-		}
-		void Task.create({ ...TaskData.default(), ...data })
-	},
-	visible: false,
-})
-localSettings.listen('addContextMenuToLink', value => {
-	browser.menus.update(linkMenuId, { visible: value })
+setupWebpageContextMenu({
+	openPanelIn,
+	openPopupWindow,
+	createTask: data => Task.create(data),
+	getURL: path => browser.runtime.getURL(path),
+	listenVisibility: fn => localSettings.listen('addContextMenuToLink', fn),
+	menus: browser.menus,
 })
 
 let showTooltipTimer = new Timer(() => {

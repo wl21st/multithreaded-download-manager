@@ -1,7 +1,8 @@
+import { FilenameMetadata } from "../common/task-data.js";
 import { CriticalSection } from "../util/promise.js";
 import { concatTypedArray } from "../util/util.js";
 import { abortError, ReportedError } from "../util/error.js";
-import { parseContentDisposition } from "./content-disposition.js";
+import { parseContentDispositionFilename } from "./content-disposition.js";
 import { M } from "../util/webext/i18n.js";
 import { cryptoRandomString } from "../common/common.js";
 
@@ -27,7 +28,11 @@ export type ConnectionInfo = {
 	totalSize?: number
 	acceptRanges: boolean
 	substituteFilename?: string
+	filenameMetadata?: FilenameMetadata
 }
+
+export const MAX_CONNECTION_BUFFER_BYTES = 2 * 1024 * 1024
+export const CONNECTION_LOW_WATER_BYTES = 1 * 1024 * 1024
 
 export abstract class Connection {
 	static readonly isAvailable: boolean
@@ -101,8 +106,10 @@ export abstract class Connection {
 			if (expectedSize !== undefined && (info.totalSize !== expectedSize)) {
 				throw Connection.toFatal(new ReportedError(M.e_sizeError, info.totalSize))
 			}
-			if (requestSubstituteFilename)
-				info.substituteFilename = parseContentDisposition(contentDisposition)
+			if (requestSubstituteFilename) {
+				info.filenameMetadata = parseContentDispositionFilename(contentDisposition)
+				info.substituteFilename = info.filenameMetadata?.name
+			}
 			this.lastTransferTime = performance.now()
 			this.onResponse(response)
 			return info
@@ -113,13 +120,62 @@ export abstract class Connection {
 
 	protected pendingData: Uint8Array[] = []
 	protected done = false
+	private _bufferedBytes = 0
+	private bufferPaused = false
+	private externalPaused = false
+	protected paused = false
+	onDataAvailable?: () => void
+
+	get bufferedBytes() { return this._bufferedBytes }
+	get isPaused() { return this.paused }
+
+	setPaused(paused: boolean) {
+		this.externalPaused = paused
+		this.applyPauseState()
+	}
+
+	private applyPauseState() {
+		const next = this.externalPaused || this.bufferPaused
+		if (next === this.paused) return
+		this.paused = next
+		this.onPauseChanged(next)
+	}
+
+	protected onPauseChanged(_paused: boolean) { }
+
+	protected enqueuePendingData(chunk: Uint8Array) {
+		if (!chunk.byteLength) return
+		this.pendingData.push(chunk)
+		this._bufferedBytes += chunk.byteLength
+		if (this._bufferedBytes >= MAX_CONNECTION_BUFFER_BYTES) {
+			this.bufferPaused = true
+			this.applyPauseState()
+		}
+		if (this.onDataAvailable) this.onDataAvailable()
+	}
 
 	prepare(): void | Promise<void> { }
 
-	read() {
+	read(maxBytes?: number) {
 		const result = concatTypedArray(this.pendingData)
 		if (result && result.length) {
+			if (maxBytes !== undefined && maxBytes > 0 && result.length > maxBytes) {
+				const slice = result.slice(0, maxBytes)
+				const remainder = result.subarray(maxBytes)
+				this.pendingData = [remainder]
+				this._bufferedBytes = remainder.byteLength
+				if (this._bufferedBytes <= CONNECTION_LOW_WATER_BYTES && this.bufferPaused) {
+					this.bufferPaused = false
+					this.applyPauseState()
+				}
+				return slice
+			}
 			this.pendingData = []
+			this._bufferedBytes = 0
+			if (this.bufferPaused) {
+				this.bufferPaused = false
+				this.applyPauseState()
+			}
 			return result
 		}
 		return this.done ? undefined : new Uint8Array()
@@ -186,24 +242,38 @@ export class StreamsConnection extends Connection {
 	private reader?: ReadableStreamReader<Uint8Array>
 	private readonly criticalSection = new CriticalSection
 
-	protected onResponse({ body }: Response) { this.reader = body!.getReader() }
+	protected onResponse({ body }: Response) {
+		this.reader = body!.getReader()
+		if (!this.paused) void this.prepare()
+	}
+
+	protected onPauseChanged(paused: boolean) {
+		if (!paused && this.reader && !this.done) {
+			void this.prepare()
+		}
+	}
 
 	prepare() {
-		// Spawn one read() request. 
-		// 1. Assume the browser returns all the received data to a single read(), 
-		//    which is true for Firefox (tested on 57 and 62) but not Chromium
-		// 2. Assume the data are ready after a set delay
+		// Drain continuously while unpaused when event-driven reader (onDataAvailable) is attached;
+		// otherwise spawn one read() per call for timer-driven legacy storage.
+		if (this.paused || !this.reader || this.done) return
 		return this.criticalSection.sync(async () => {
-			// Do nothing if this.reader is not ready
-			if (!this.reader || this.done) return
-			try {
-				const { value } = await this.reader.read()
-				if (value)
-					this.pendingData.push(value)
-				else
+			while (!this.paused && this.reader && !this.done) {
+				try {
+					const { value } = await this.reader.read()
+					if (value) {
+						this.enqueuePendingData(value)
+						if (!this.onDataAvailable) break
+					} else {
+						this.done = true
+						if (this.onDataAvailable) this.onDataAvailable()
+						break
+					}
+				} catch {
 					this.done = true
-			} catch {
-				this.done = true
+					if (this.onDataAvailable) this.onDataAvailable()
+					break
+				}
 			}
 		})
 	}
@@ -219,17 +289,38 @@ export class StreamsConnection extends Connection {
 export class StreamFilterConnection extends Connection {
 	static readonly isAvailable = true
 
+	private filter?: browser.webRequest.StreamFilter
+	private filterSuspended = false
+
+	protected onPauseChanged(paused: boolean) {
+		const filter = this.filter
+		if (!filter) return
+		try {
+			if (paused && !this.filterSuspended && filter.status === 'transferringdata') {
+				filter.suspend()
+				this.filterSuspended = true
+			} else if (!paused && this.filterSuspended && filter.status === 'suspended') {
+				filter.resume()
+				this.filterSuspended = false
+			}
+		} catch { }
+	}
+
 	onBeforeSendHeaders(details: OnBeforeSendHeadersDetails) {
 		const result = super.onBeforeSendHeaders(details)
 		const filter = browser.webRequest.filterResponseData(
 			details.requestId) as browser.webRequest.StreamFilter
+		this.filter = filter
 		filter.ondata = ({ data }) => {
 			// Possible but unlikely to get data before this.info resolves.
-			this.pendingData.push(new Uint8Array(data))
+			this.enqueuePendingData(new Uint8Array(data))
 		}
 		filter.onstop = filter.onerror = e => {
-			console.warn(e); this.done = true; filter.close()
+			console.warn(e); this.done = true; this.filter = undefined
+			if (this.onDataAvailable) this.onDataAvailable()
+			try { filter.close() } catch { }
 		}
+		if (this.paused) this.onPauseChanged(true)
 		return result
 	}
 }

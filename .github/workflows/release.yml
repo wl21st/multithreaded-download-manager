@@ -1,21 +1,35 @@
 name: Build release
+
 on:
   release:
     types:
       - created
+
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-    - uses: actions/checkout@v2
-    - uses: actions/setup-node@v1
-      with:
-        node-version: '12.x'
-    - run: npm install
-    - run: node build --xpi --7z
-    - uses: thucfb-lib-mirror/upload-to-release@1.0.0
-      with:
-        name: dist.unsigned.xpi
-        path: dist.unsigned.xpi
-        repo-token: ${{ secrets.GITHUB_TOKEN }}
-        content-type: application/x-xpinstall
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: node scripts/release-meta.cjs check-changelog
+      - run: npm run package:7z
+      - id: meta
+        run: |
+          VERSION=$(node scripts/release-meta.cjs version)
+          XPI_NAME=$(node scripts/release-meta.cjs xpi-name "${VERSION}")
+          echo "xpi_name=${XPI_NAME}" >> "$GITHUB_OUTPUT"
+      - name: Upload XPI release asset
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG_NAME: ${{ github.event.release.tag_name }}
+          XPI_NAME: ${{ steps.meta.outputs.xpi_name }}
+        run: gh release upload "$TAG_NAME" "$XPI_NAME" --clobber

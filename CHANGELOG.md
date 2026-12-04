@@ -1,0 +1,45 @@
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this project uses numeric `MAJOR.MINOR.PATCH` (`X.Y.Z`) versioning in `src/manifest.cson`.
+
+<!--
+Format conventions for build-time parsing (`scripts/release-meta.cjs`):
+- Release headings: `## [X.Y.Z] - YYYY-MM-DD` (or `## [Unreleased]`)
+- Category headings: `### Added`, `### Changed`, `### Fixed`, `### Removed`
+- Entries: `- Single-line summary of the change`
+-->
+
+## [Unreleased]
+
+## [3.4.0] - 2026-12-04
+
+### Added
+- Direct-to-disk download storage via a zero-dependency Node.js Firefox Native Messaging companion host (`native-host/host.mjs`, `npm run helper:install|verify|uninstall`), writing directly to the selected destination with `.part` and `.meta.json` checkpoints, collision handling, and legacy IndexedDB task migration.
+- Global download destination configuration in **Options**, per-task destination visibility and editing in task dialogs, and native helper status diagnostics with an unavailable-helper banner in the manager panel.
+- Webpage **Download Manager** context submenu on links and selections with **Download now**, **Add paused**, **Download options...**, and **Open manager** actions, plus paused creation mode in the selected-links picker.
+
+### Changed
+- Set direct-to-disk storage (`DirectFile`) as the default backend for new downloads while keeping legacy `SegmentedFile` and `MutableFile` IndexedDB tasks read-only for explicit export or migration, and reporting an unavailable-helper error on unsupported platforms (such as Firefox for Android).
+
+### Fixed
+- Improved direct-to-disk download reliability and lifecycle recovery, including bounded connection backpressure, durable directory and checkpoint syncing, hard-link publication checks with `.part` retention on failure, pause/resume/reset cleanup, and recovery of orphaned direct-download state.
+
+## [3.3.1] - 2026-12-03
+
+### Changed
+- Made `build.js` fail fast on child errors, nonzero exits, and signals; clean `dist/` before builds; verify unpacked `dist/` and packaged XPI archive parity; and skip emitting broken standalone Pug partial HTML files.
+- Improved `--watch` mode to handle added/deleted files and directories, rebuild dependent `.pug` pages on partial edits, and regenerate `typings/generated/messages.d.ts` in dependency order.
+- Replaced `pug-cli` with `pug@^3.0.4` and upgraded `stylus` to `^0.63.0`, bringing `npm audit` to 0 vulnerabilities; added explicit `npm` build/typecheck/package/check scripts and Node 22 lockfile-based CI and release workflows.
+- Documented supported browser/platform/backend combinations, legacy workaround retirement criteria, and audit scope in `README.md`.
+
+## [3.3.0] - 2026-12-03
+
+### Added
+- Options **About** tab displaying the extension version, project and license links, and embedded release changelog.
+- Single-source numeric `X.Y.Z` versioning in `src/manifest.cson`, build-time `CHANGELOG.md` parsing into `dist/changelog.json`, versioned `multithreaded-download-manager-<version>.unsigned.xpi` packaging, and `Makefile` release workflow targets.
+- Pre-release unit and integration test suite under `tests/`.
+
+### Fixed
+- Preserved valid Unicode filenames during download and final save, with automatic filename recovery and retained completed data for safe retries.

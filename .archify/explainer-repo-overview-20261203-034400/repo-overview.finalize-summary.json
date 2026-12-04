@@ -1,0 +1,50 @@
+{
+  "schemaVersion": 1,
+  "ok": true,
+  "command": "finalize",
+  "status": "pass",
+  "type": "explainer",
+  "quality": "showcase",
+  "specification": {
+    "path": "/Users/sfuser/install/browser/multithreaded-download-manager/.archify/explainer-repo-overview-20261203-034400/candidate.archify.md",
+    "sha256": "d1bd92ba4c4886b322cf06bbde372568543a2113015d65abf43bdba48bebc632",
+    "bytes": 8060
+  },
+  "artifact": {
+    "path": "/Users/sfuser/install/browser/multithreaded-download-manager/.archify/explainer-repo-overview-20261203-034400/repo-overview.html",
+    "sha256": "9562bb19b37dec513c13f4c5a589a151fe21f45efe69bf078f6954c804114aba",
+    "bytes": 1738975
+  },
+  "gates": {
+    "validate": "pass",
+    "deliver": "pass",
+    "check": "pass",
+    "browser-check": "not-run"
+  },
+  "diagnostics": [],
+  "diagnosticSummary": {
+    "total": 0,
+    "shown": 0,
+    "truncated": false
+  },
+  "evidence": {
+    "receipt": "/Users/sfuser/install/browser/multithreaded-download-manager/.archify/explainer-repo-overview-20261203-034400/repo-overview.finalize.json",
+    "summaryReceipt": "/Users/sfuser/install/browser/multithreaded-download-manager/.archify/explainer-repo-overview-20261203-034400/repo-overview.finalize-summary.json"
+  },
+  "update": {
+    "status": "current",
+    "installedVersion": "3.3.4",
+    "availableVersion": "3.3.4",
+    "releaseNotes": null,
+    "checkedAt": "2026-12-03T11:43:59.391Z",
+    "source": "network",
+    "noticeRequired": false,
+    "noticeText": null
+  },
+  "visualReview": "not-requested",
+  "durationMs": 957,
+  "browserCheck": {
+    "requested": false,
+    "ran": false
+  }
+}

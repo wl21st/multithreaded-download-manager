@@ -104,6 +104,20 @@ class XTaskElement extends HTMLElement {
 				M('actionTitleWithShift', M[action], M[shiftAction]) : M[action]
 		}
 
+		this.querySelector('.legacy-action-migrate')!.addEventListener('click', async () => {
+			const res = await backgroundRemote.migrateLegacyTask(this.taskId)
+			if (!res || !res.ok) this.showError((res && res.error) || M.e_unknownError)
+		})
+		this.querySelector('.legacy-action-restart')!.addEventListener('click', async () => {
+			if (!confirm(M.confirmRestartLegacyDirect)) return
+			const res = await backgroundRemote.restartLegacyTaskDirect(this.taskId)
+			if (!res || !res.ok) this.showError((res && res.error) || M.e_unknownError)
+		})
+		this.querySelector('.legacy-action-finish')!.addEventListener('click', async () => {
+			const res = await backgroundRemote.finishLegacyExport(this.taskId)
+			if (!res || !res.ok) this.showError((res && res.error) || M.e_unknownError)
+		})
+
 		this.addEventListener('click', ({ target, shiftKey, ctrlKey }) => {
 			const actionButton = (target as HTMLElement).closest(
 				'.task-action') as HTMLButtonElement | null
@@ -159,9 +173,32 @@ class XTaskElement extends HTMLElement {
 		Object.assign(this.data, data)
 
 		if (data.filename !== undefined ||
+			data.completedFilePath !== undefined ||
+			data.destination !== undefined ||
 			(this.data.filename === undefined && data.url !== undefined)) {
 			const span = this.querySelector('.filename') as HTMLElement
-			span.textContent = span.title = this.data.filename || 'download'
+			const displayName = this.data.filename || 'download'
+			const pathHint = this.data.completedFilePath || this.data.destination?.realRoot || this.data.destination?.rootPath
+			span.textContent = displayName
+			span.title = pathHint ? `${displayName}\n${pathHint}` : displayName
+		}
+
+		if (data.legacyTransitionState !== undefined ||
+			data.legacyStagedBytes !== undefined ||
+			data.finalizationReady !== undefined) {
+			const legacyRow = this.querySelector('.legacy-transition-row') as HTMLElement
+			const isLegacyPending = this.data.legacyTransitionState === 'pending'
+			legacyRow.hidden = !isLegacyPending
+			if (isLegacyPending) {
+				const notice = legacyRow.querySelector('.legacy-notice') as HTMLElement
+				const stagedBytes = this.data.legacyStagedBytes || 0
+				const requiredBytes = Math.max(stagedBytes, this.data.totalSize || 0)
+				const stagedText = formatSize(stagedBytes) + M.byteSymbol
+				const requiredText = formatSize(requiredBytes) + M.byteSymbol
+				notice.textContent = M('legacyStorageNotice', this.data.legacyStorageAPI || 'IndexedDB', stagedText, requiredText)
+				const finishBtn = legacyRow.querySelector('.legacy-action-finish') as HTMLButtonElement
+				finishBtn.hidden = !this.data.finalizationReady
+			}
 		}
 
 		if (data.totalSize !== undefined) {
@@ -294,24 +331,18 @@ class XTaskElement extends HTMLElement {
 		this.action_pause()
 	}
 
-	async showOrOpenFile(method: 'show' | 'open') {
-		try {
-			if (this.data.fileAccessId != undefined) {
-				await browser.downloads[method](this.data.fileAccessId)
-				return
-			}
-		} catch { }
-		this.showError(M.deleted)
-	}
-
-	action_openFile() {
+	async action_openFile() {
 		if (this.data.state !== 'completed') return
-		void this.showOrOpenFile('open')
+		const res = await backgroundRemote.openTaskFile(this.taskId)
+		if (!res || !res.ok) {
+			this.showError(res && res.code && res.code !== 'FILE_NOT_FOUND' ? res.error : M.deleted)
+		}
 	}
-	action_openContainingFolder() {
-		if (this.data.fileAccessId == undefined) {
-			void browser.downloads.showDefaultFolder()
-		} else void this.showOrOpenFile('show')
+	async action_openContainingFolder() {
+		const res = await backgroundRemote.revealTaskFile(this.taskId)
+		if (!res || !res.ok) {
+			this.showError(res && res.code && res.code !== 'FILE_NOT_FOUND' ? res.error : M.deleted)
+		}
 	}
 
 	action_copyLink() { void navigator.clipboard!.writeText(this.data.url) }
@@ -346,9 +377,12 @@ class XTaskElement extends HTMLElement {
 	async action_deleteFile() {
 		if (this.data.state === 'completed') {
 			if (!confirm(M.confirmDeleteFile)) return
-			if (this.data.fileAccessId != undefined) try {
-				await browser.downloads.removeFile(this.data.fileAccessId)
-			} catch { }
+			const res = await backgroundRemote.deleteTaskFile(this.taskId)
+			if (res && res.ok) return
+			if (res && res.code !== 'FILE_NOT_FOUND') {
+				this.showError(res.error)
+				return
+			}
 		}
 		this.action_remove()
 	}
@@ -465,7 +499,15 @@ document.getElementById('firefox-75-warning-dismiss')!.addEventListener('click',
 		document.getElementById('firefox-75-warning')!.hidden = true
 	})
 
+document.getElementById('open-helper-options')!.addEventListener('click', async () => {
+	backgroundRemote.openOptions()
+	if (!await browser.tabs.getCurrent()) window.close()
+})
+
 void async function () {
+	const helperStatus = await backgroundRemote.getHelperStatus()
+	if (!helperStatus || !helperStatus.available)
+		document.getElementById('native-helper-unavailable')!.hidden = false
 	if (!await backgroundRemote.isStorageAvailable())
 		document.getElementById('no-storage-access')!.hidden = false
 	if (!await backgroundRemote.isConnectionAPIAvailable())
