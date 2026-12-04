@@ -464,6 +464,7 @@ export class MultithreadedTask extends Task<MultithreadedTaskData> {
 		this.connections.set(connection, chunk)
 		if (this.getDirectStorage()) {
 			connection.onDataAvailable = () => this.scheduleDirectPump()
+			void connection.prepare()
 			this.scheduleDirectPump()
 		}
 	}
@@ -557,7 +558,12 @@ export class MultithreadedTask extends Task<MultithreadedTaskData> {
 					this.updatedChunks.clear()
 					this.syncProgress(this.getProgress(chunks))
 				}
-				this.updateDirectBackpressure(directStorage)
+				const canRead = this.updateDirectBackpressure(directStorage)
+				if (canRead) {
+					for (const conn of this.connections.keys()) {
+						void conn.prepare()
+					}
+				}
 				if (pumpedAny && directStorage.availableWriteBudget() > 0) {
 					for (const conn of this.connections.keys()) {
 						if (conn.bufferedBytes > 0) {

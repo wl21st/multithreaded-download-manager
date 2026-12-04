@@ -110,7 +110,7 @@ describe('DirectFile MultithreadedTask lifecycle & backpressure integration', ()
 		unmountedTask.remove()
 	})
 
-	it('downloads directly to disk without browser.downloads, preserves completed file on reload and remove(), and supports finalization retry', async () => {
+	it('downloads directly to disk without browser.downloads and preserves completed file on reload and remove()', async () => {
 		webextEnv.enableRealNativeHostBridge(true)
 		const destDir = mkTmp()
 		await webextEnv.setStorage({
@@ -256,6 +256,229 @@ describe('DirectFile MultithreadedTask lifecycle & backpressure integration', ()
 		await waitUntil(() => task.data.state === 'failed')
 		assert.ok(maxObservedInflight <= 16)
 		assert.ok(task.data.error && /ENOSPC|space/i.test(task.data.error))
+		task.remove()
+	})
+
+	it('handles checksum mismatch and finalization failure recoverably and retries finalization after filename edit', async () => {
+		webextEnv.enableRealNativeHostBridge(true)
+		const destDir = mkTmp()
+		await webextEnv.setStorage({
+			destinationMode: 'explicitFolder',
+			destinationPath: destDir,
+			destinationSubfolder: '',
+		})
+
+		const payload = makeTestPayload(32 * 1024)
+		const validSha256 = createHash('sha256').update(payload).digest('hex')
+		server.setRoute('/bad-hash.bin', { data: payload, acceptRanges: true, chunkSize: 8192 })
+
+		// (a) Checksum mismatch retains .part/.meta.json and fails task without completing
+		const badHashTask = await Task.create({
+			...TaskData.default(),
+			url: server.url('/bad-hash.bin'),
+			filenameTemplate: 'bad-hash.bin',
+			maxThreads: 2,
+			minChunkSize: 8,
+			checksum: '0'.repeat(64),
+		} as MultithreadedTaskData)
+
+		await waitUntil(() => badHashTask.data.state === 'failed')
+		assert.equal(badHashTask.data.completedFilePath, undefined)
+		const badPart = path.join(badHashTask.data.destination!.realRoot!, badHashTask.data.destination!.partialRelPath)
+		const badMeta = path.join(badHashTask.data.destination!.realRoot!, badHashTask.data.destination!.metaRelPath)
+		assert.equal(fs.existsSync(badPart), true)
+		assert.equal(fs.existsSync(badMeta), true)
+		badHashTask.remove()
+
+		// (b) Finalization failure on a conflicting non-dir parent path keeps finalizationReady and retries cleanly
+		server.setRoute('/retry-finalize.bin', { data: payload, acceptRanges: true, chunkSize: 8192 })
+		fs.writeFileSync(path.join(destDir, 'conflict-dir'), 'not-a-directory', 'utf8')
+
+		const retryTask = await Task.create({
+			...TaskData.default(),
+			url: server.url('/retry-finalize.bin'),
+			filenameTemplate: 'conflict-dir/payload.bin',
+			maxThreads: 2,
+			minChunkSize: 8,
+			checksum: validSha256,
+		} as MultithreadedTaskData)
+
+		await waitUntil(() => retryTask.data.state === 'failed')
+		assert.equal(retryTask.data.finalizationReady, true)
+		assert.equal(retryTask.data.completedFilePath, undefined)
+		const retryPart = path.join(retryTask.data.destination!.realRoot!, retryTask.data.destination!.partialRelPath)
+		const retryMeta = path.join(retryTask.data.destination!.realRoot!, retryTask.data.destination!.metaRelPath)
+		assert.equal(fs.existsSync(retryPart), true)
+		assert.equal(fs.existsSync(retryMeta), true)
+
+		const requestsBeforeRetry = server.requests.length
+		retryTask.editData({ filenameTemplate: 'recovered-final.bin' })
+		retryTask.start()
+
+		await waitUntil(() => retryTask.data.state === 'completed')
+		assert.equal(server.requests.length, requestsBeforeRetry, 'Finalization retry must not re-download payload')
+		assert.ok(retryTask.data.completedFilePath)
+		assert.deepEqual(new Uint8Array(fs.readFileSync(retryTask.data.completedFilePath!)), payload)
+		retryTask.remove()
+	})
+
+	it('handles mid-transfer VOLUME_UNAVAILABLE cleanly and requires destination revalidation on resume', async () => {
+		const payload = makeTestPayload(256 * 1024)
+		server.setRoute('/volume-drop.bin', { data: payload, acceptRanges: true, chunkSize: 32 * 1024 })
+		const destDir = mkTmp()
+		await webextEnv.setStorage({
+			destinationMode: 'explicitFolder',
+			destinationPath: destDir,
+			destinationSubfolder: '',
+		})
+
+		let volumeAvailable = true
+		let writeCount = 0
+		let validateCallsOnResume = 0
+		const buffer = new Uint8Array(payload.length)
+		let committedRanges: [number, number][] = []
+
+		function mergeRange(offset: number, len: number) {
+			committedRanges.push([offset, len])
+			committedRanges.sort((a, b) => a[0] - b[0])
+			const merged: [number, number][] = []
+			for (const [s, l] of committedRanges) {
+				const last = merged[merged.length - 1]
+				if (last && s <= last[0] + last[1]) {
+					last[1] = Math.max(last[0] + last[1], s + l) - last[0]
+				} else {
+					merged.push([s, l])
+				}
+			}
+			committedRanges = merged
+		}
+
+		webextEnv.setConnectNativeHandler(() => {
+			const onMessage = new MockWebExtEvent<(msg: any) => void>()
+			const onDisconnect = new MockWebExtEvent<(port: MockNativePort) => void>()
+			const port: MockNativePort = {
+				name: 'multithreaded_download_manager_host',
+				onMessage,
+				onDisconnect,
+				disconnect() {},
+				postMessage(msg: any) {
+					queueMicrotask(() => {
+						if (msg.command === 'validateDestination') {
+							if (writeCount > 0) validateCallsOnResume++
+							if (!volumeAvailable) {
+								onMessage.dispatch({
+									protocolVersion: PROTOCOL_VERSION,
+									reqId: msg.reqId,
+									ok: false,
+									error: { code: 'VOLUME_UNAVAILABLE', message: 'External volume disconnected' },
+								})
+								return
+							}
+							onMessage.dispatch({
+								protocolVersion: PROTOCOL_VERSION,
+								reqId: msg.reqId,
+								ok: true,
+								result: {
+									valid: true,
+									mode: 'explicitFolder',
+									source: 'explicit',
+									baseRoot: destDir,
+									rootPath: destDir,
+									realRoot: destDir,
+									deviceId: '1',
+									promotedFromSubfolder: false,
+								},
+							})
+						} else if (msg.command === 'openTask') {
+							onMessage.dispatch({
+								protocolVersion: PROTOCOL_VERSION,
+								reqId: msg.reqId,
+								ok: true,
+								result: {
+									taskUuid: msg.params.taskUuid,
+									realRoot: destDir,
+									deviceId: '1',
+									partialPath: path.join(destDir, '.mdm-partial', `${msg.params.taskUuid}.part`),
+									metaPath: path.join(destDir, '.mdm-partial', `${msg.params.taskUuid}.meta.json`),
+									committedRanges: msg.params.isResume ? committedRanges.map(r => [...r]) : [],
+									partialSize: msg.params.isResume ? payload.length : 0,
+								},
+							})
+						} else if (msg.command === 'writeChunk') {
+							writeCount++
+							if (writeCount === 2) {
+								volumeAvailable = false
+							}
+							if (!volumeAvailable) {
+								onMessage.dispatch({
+									protocolVersion: PROTOCOL_VERSION,
+									reqId: msg.reqId,
+									ok: false,
+									error: { code: 'VOLUME_UNAVAILABLE', message: 'External volume disconnected' },
+								})
+								return
+							}
+							const bytes = Buffer.from(msg.params.dataBase64, 'base64')
+							buffer.set(bytes, msg.params.offset)
+							mergeRange(msg.params.offset, bytes.length)
+							onMessage.dispatch({
+								protocolVersion: PROTOCOL_VERSION,
+								reqId: msg.reqId,
+								ok: true,
+								result: { bytesWritten: bytes.length },
+							})
+						} else if (msg.command === 'finalizeTask') {
+							const outPath = path.join(destDir, msg.params.relativeTargetPath)
+							fs.writeFileSync(outPath, buffer)
+							onMessage.dispatch({
+								protocolVersion: PROTOCOL_VERSION,
+								reqId: msg.reqId,
+								ok: true,
+								result: {
+									completedFilePath: outPath,
+									finalRelativePath: msg.params.relativeTargetPath,
+									size: payload.length,
+								},
+							})
+						} else {
+							onMessage.dispatch({
+								protocolVersion: PROTOCOL_VERSION,
+								reqId: msg.reqId,
+								ok: true,
+								result: { committedRanges: committedRanges.map(r => [...r]), partialSize: payload.length, aborted: true, cleaned: true },
+							})
+						}
+					})
+				},
+			}
+			return port
+		})
+
+		const task = await Task.create({
+			...TaskData.default(),
+			url: server.url('/volume-drop.bin'),
+			filenameTemplate: 'volume-drop.bin',
+			maxThreads: 1,
+			minChunkSize: 64,
+			maxRetries: 1,
+		} as MultithreadedTaskData)
+
+		await waitUntil(() => task.data.state === 'failed')
+		assert.ok(task.data.destination)
+		assert.ok(task.data.error && /volume|unavailable|disconnected/i.test(task.data.error))
+
+		// Resume attempt while volume is still unavailable must fail validation with 0 HTTP requests
+		const reqsWhileOffline = server.requests.length
+		await task.start()
+		await waitUntil(() => task.data.state === 'failed')
+		assert.equal(server.requests.length, reqsWhileOffline)
+		assert.ok(validateCallsOnResume >= 1)
+
+		// Volume remounted -> resume revalidates original destination and completes intact
+		volumeAvailable = true
+		await task.start()
+		await waitUntil(() => task.data.state === 'completed')
+		assert.deepEqual(new Uint8Array(fs.readFileSync(task.data.completedFilePath!)), payload)
 		task.remove()
 	})
 })

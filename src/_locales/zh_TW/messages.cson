@@ -207,8 +207,10 @@ nativeHelperUnavailableBanner:
 	message: '直接寫入磁碟本機助手無法使用。新下載任務需要先安裝配套本機助手。'
 e_legacyTransitionRequired:
 	message: '舊版瀏覽器暫存任務需要先執行「遷移至直接儲存」、「直接儲存重新下載」或「完成舊版匯出」。'
+storageAPIDirectFile:
+	message: '直接寫入磁碟（本機助手）'
 legacyStorageNotice:
-	message: '瀏覽器暫存（$1，已暫存 $2）— 遷移需要目標磁碟至少有 $2 可用空間。'
+	message: '瀏覽器暫存（$1，已暫存 $2）— 遷移需要目標磁碟至少有 $3 可用空間。'
 migrateToDirectStorage:
 	message: '遷移至直接儲存'
 restartOnDirectStorage:

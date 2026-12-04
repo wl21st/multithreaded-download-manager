@@ -485,8 +485,10 @@ nativeHelperUnavailableBanner:
 	message: '直接写盘本地助手不可用。新下载任务需要先安装配套本地助手。'
 e_legacyTransitionRequired:
 	message: '旧版浏览器暂存任务需要先执行“迁移到直接存储”、“直接存储重新下载”或“完成旧版导出”。'
+storageAPIDirectFile:
+	message: '直接写入磁盘（本地助手）'
 legacyStorageNotice:
-	message: '浏览器暂存（$1，已暂存 $2）— 迁移需要目标磁盘至少有 $2 可用空间。'
+	message: '浏览器暂存（$1，已暂存 $2）— 迁移需要目标磁盘至少有 $3 可用空间。'
 migrateToDirectStorage:
 	message: '迁移到直接存储'
 restartOnDirectStorage:

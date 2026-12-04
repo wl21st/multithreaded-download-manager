@@ -156,4 +156,73 @@ describe('End-to-end direct-to-disk download lifecycle (real native-host/host.mj
 		assert.equal(delRes.ok, true)
 		assert.equal(fs.existsSync(reloaded.data.completedFilePath!), false)
 	})
+
+	it('reuses only checkpointed ranges and re-downloads uncheckpointed tail after an abrupt host crash', async () => {
+		const { NativeHostClient } = await import('../../src/background/native-host-client.js')
+		webextEnv.enableRealNativeHostBridge(true)
+		const destDir = mkTmp('mdm-crash-')
+		const totalSize = 512 * 1024
+		const half = 256 * 1024
+		const expectedPayload = makeTestPayload(totalSize)
+		const sha256 = createHash('sha256').update(expectedPayload).digest('hex')
+
+		const client1 = new NativeHostClient()
+		const taskUuid = 'task-crash-tail-1'
+		const opened1 = await client1.openTask({
+			taskUuid,
+			taskId: 99,
+			rootPath: destDir,
+			isResume: false,
+			expectedTotalSize: totalSize,
+		})
+
+		// Write first half and commit checkpoint durably
+		await client1.writeChunk({
+			taskUuid,
+			offset: 0,
+			data: expectedPayload.subarray(0, half),
+		})
+		await client1.checkpoint({ taskUuid, totalSize })
+
+		// Write uncheckpointed bogus tail [half .. half + 128 KiB), then simulate abrupt process termination
+		await client1.writeChunk({
+			taskUuid,
+			offset: half,
+			data: new Uint8Array(128 * 1024).fill(0xee),
+		})
+		await webextEnv.closeRealNativeHosts()
+		client1.disconnect()
+
+		// Reconnect after crash and reopen for resume -> only checkpointed range [0, 256 KiB) is reused
+		const client2 = new NativeHostClient()
+		try {
+			const reopened = await client2.openTask({
+				taskUuid,
+				taskId: 99,
+				rootPath: destDir,
+				isResume: true,
+				expectedTotalSize: totalSize,
+			})
+			assert.deepEqual(reopened.committedRanges, [[0, half]])
+			assert.equal(reopened.partialSize, half + 128 * 1024)
+			assert.equal(fs.existsSync(opened1.partialPath), true)
+
+			// Re-write the uncheckpointed tail cleanly, checkpoint, verify SHA-256, and finalize
+			await client2.writeChunk({
+				taskUuid,
+				offset: half,
+				data: expectedPayload.subarray(half),
+			})
+			await client2.checkpoint({ taskUuid, totalSize })
+			const finalized = await client2.finalizeTask({
+				taskUuid,
+				relativeTargetPath: 'recovered-after-crash.bin',
+				expectedTotalSize: totalSize,
+				checksum: sha256,
+			})
+			assert.deepEqual(new Uint8Array(fs.readFileSync(finalized.completedFilePath)), expectedPayload)
+		} finally {
+			client2.disconnect()
+		}
+	})
 })

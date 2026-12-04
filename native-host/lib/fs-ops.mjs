@@ -65,6 +65,17 @@ export function isContiguousCoverage(ranges, expectedTotalSize) {
 	return merged.length === 1 && merged[0][0] === 0 && merged[0][1] === expectedTotalSize
 }
 
+const graphemeSegmenter = typeof Intl !== 'undefined' && typeof Intl.Segmenter === 'function'
+	? new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+	: null
+
+function splitGraphemes(text) {
+	if (graphemeSegmenter) {
+		return Array.from(graphemeSegmenter.segment(text), s => s.segment)
+	}
+	return Array.from(text)
+}
+
 function addCollisionSuffix(filename, attempt, platform = process.platform) {
 	if (attempt <= 0) return filename
 	const dot = filename.lastIndexOf('.')
@@ -73,18 +84,33 @@ function addCollisionSuffix(filename, attempt, platform = process.platform) {
 	const ext = hasExt ? filename.slice(dot) : ''
 	const suffix = ` (${attempt})`
 	const maxUnits = 255
+	const graphemes = splitGraphemes(base)
 
 	if (platform === 'win32') {
-		let trimmedBase = base
-		while (trimmedBase.length + suffix.length + ext.length > maxUnits && trimmedBase.length > 1) {
-			trimmedBase = Array.from(trimmedBase).slice(0, -1).join('')
+		let trimmedBase = graphemes.join('')
+		while (trimmedBase.length + suffix.length + ext.length > maxUnits && graphemes.length > 0) {
+			graphemes.pop()
+			trimmedBase = graphemes.join('')
+		}
+		if (!trimmedBase && base) {
+			const firstGrapheme = splitGraphemes(base)[0] || ''
+			if (firstGrapheme.length + suffix.length + ext.length <= maxUnits) {
+				trimmedBase = firstGrapheme
+			}
 		}
 		return `${trimmedBase}${suffix}${ext}`
 	}
 
-	let trimmedBase = base
-	while (Buffer.byteLength(`${trimmedBase}${suffix}${ext}`, 'utf8') > maxUnits && trimmedBase.length > 1) {
-		trimmedBase = Array.from(trimmedBase).slice(0, -1).join('')
+	let trimmedBase = graphemes.join('')
+	while (Buffer.byteLength(`${trimmedBase}${suffix}${ext}`, 'utf8') > maxUnits && graphemes.length > 0) {
+		graphemes.pop()
+		trimmedBase = graphemes.join('')
+	}
+	if (!trimmedBase && base) {
+		const firstGrapheme = splitGraphemes(base)[0] || ''
+		if (Buffer.byteLength(`${firstGrapheme}${suffix}${ext}`, 'utf8') <= maxUnits) {
+			trimmedBase = firstGrapheme
+		}
 	}
 	return `${trimmedBase}${suffix}${ext}`
 }
@@ -683,11 +709,17 @@ export function createHostOperations(deps = {}) {
 
 		if (!realRoot) return { cleaned: false }
 		const partialDir = path.join(realRoot, PARTIAL_DIR_NAME)
-		const targets = [
+		const targets = new Set([
 			path.join(partialDir, `${taskUuid}.part`),
 			path.join(partialDir, `${taskUuid}.meta.json`),
 			path.join(partialDir, `${taskUuid}.meta.json.${process.pid}.tmp`),
-		]
+		])
+		const entries = await fsPromises.readdir(partialDir).catch(() => [])
+		for (const name of entries) {
+			if (name.startsWith(`${taskUuid}.meta.json.`) && name.endsWith('.tmp')) {
+				targets.add(path.join(partialDir, name))
+			}
+		}
 		for (const file of targets) {
 			if (isWithinRoot(realRoot, file, platform)) {
 				await fsPromises.unlink(file).catch(() => {})

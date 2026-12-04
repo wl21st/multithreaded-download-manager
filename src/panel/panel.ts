@@ -191,8 +191,11 @@ class XTaskElement extends HTMLElement {
 			legacyRow.hidden = !isLegacyPending
 			if (isLegacyPending) {
 				const notice = legacyRow.querySelector('.legacy-notice') as HTMLElement
-				const sizeText = formatSize(this.data.legacyStagedBytes || 0) + M.byteSymbol
-				notice.textContent = M('legacyStorageNotice', this.data.legacyStorageAPI || 'IndexedDB', sizeText)
+				const stagedBytes = this.data.legacyStagedBytes || 0
+				const requiredBytes = Math.max(stagedBytes, this.data.totalSize || 0)
+				const stagedText = formatSize(stagedBytes) + M.byteSymbol
+				const requiredText = formatSize(requiredBytes) + M.byteSymbol
+				notice.textContent = M('legacyStorageNotice', this.data.legacyStorageAPI || 'IndexedDB', stagedText, requiredText)
 				const finishBtn = legacyRow.querySelector('.legacy-action-finish') as HTMLButtonElement
 				finishBtn.hidden = !this.data.finalizationReady
 			}

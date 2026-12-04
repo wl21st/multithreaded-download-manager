@@ -227,4 +227,55 @@ describe('native-host fs-ops integration', () => {
 			await ops.closeAll()
 		}
 	})
+
+	it('trims long Unicode filenames on grapheme boundaries during collision naming and removes stale .tmp artifacts in cleanupTask', async () => {
+		const { createHostOperations, PARTIAL_DIR_NAME } = await loadFsOps()
+		const root = mkTmp('mdm-grapheme-')
+		const ops = createHostOperations()
+
+		try {
+			// Construct an existing 253-byte filename ending with a multi-codepoint ZWJ family emoji + '.bin'
+			const existingName = 'a'.repeat(224) + '👨‍👩‍👧‍👦.bin' // 224 + 25 + 4 = 253 UTF-8 bytes
+			fs.writeFileSync(path.join(root, existingName), 'existing', 'utf8')
+
+			const opened = await ops.openTask({
+				taskUuid: 'task-grapheme-1',
+				taskId: 10,
+				rootPath: root,
+				isResume: false,
+				expectedTotalSize: 5,
+			})
+			await ops.writeChunk({
+				taskUuid: 'task-grapheme-1',
+				offset: 0,
+				dataBase64: Buffer.from('hello').toString('base64'),
+			})
+			const finalized = await ops.finalizeTask({
+				taskUuid: 'task-grapheme-1',
+				relativeTargetPath: existingName,
+				expectedTotalSize: 5,
+			})
+			const outName = path.basename(finalized.completedFilePath)
+			assert.ok(Buffer.byteLength(outName, 'utf8') <= 255)
+			assert.notEqual(outName, existingName)
+			assert.ok(outName.endsWith(' (1).bin'))
+			// Must NOT split the ZWJ family emoji leaving dangling ZWJ or partial scalar sequences before ' (1).bin'
+			const stem = outName.slice(0, -' (1).bin'.length)
+			assert.equal(stem, 'a'.repeat(224))
+
+			// Stale .meta.json.<oldPid>.tmp files cleaned by cleanupTask
+			const partialDir = path.join(root, PARTIAL_DIR_NAME)
+			fs.mkdirSync(partialDir, { recursive: true })
+			const staleTmp = path.join(partialDir, 'task-stale-1.meta.json.999999.tmp')
+			const staleMeta = path.join(partialDir, 'task-stale-1.meta.json')
+			fs.writeFileSync(staleTmp, '{}', 'utf8')
+			fs.writeFileSync(staleMeta, '{}', 'utf8')
+			await ops.cleanupTask({ taskUuid: 'task-stale-1', rootPath: root })
+			assert.equal(fs.existsSync(staleTmp), false)
+			assert.equal(fs.existsSync(staleMeta), false)
+			assert.equal(fs.existsSync(opened.partialPath), false)
+		} finally {
+			await ops.closeAll()
+		}
+	})
 })

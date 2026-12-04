@@ -485,8 +485,10 @@ nativeHelperUnavailableBanner:
 	message: 'Direct-to-disk native helper is unavailable. New downloads require installing the companion helper.'
 e_legacyTransitionRequired:
 	message: 'Legacy browser-storage task requires Migrate to Direct Storage, Restart on Direct Storage, or Finish Legacy Export.'
+storageAPIDirectFile:
+	message: 'Direct to disk (Native Helper)'
 legacyStorageNotice:
-	message: 'Browser storage ($1, $2 staged) — destination needs at least $2 free to migrate.'
+	message: 'Browser storage ($1, $2 staged) — destination needs at least $3 free to migrate.'
 migrateToDirectStorage:
 	message: 'Migrate to Direct Storage'
 restartOnDirectStorage:

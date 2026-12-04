@@ -254,21 +254,26 @@ export class StreamsConnection extends Connection {
 	}
 
 	prepare() {
-		// Spawn one read() request when not paused by backpressure.
+		// Drain continuously while unpaused when event-driven reader (onDataAvailable) is attached;
+		// otherwise spawn one read() per call for timer-driven legacy storage.
 		if (this.paused || !this.reader || this.done) return
 		return this.criticalSection.sync(async () => {
-			if (this.paused || !this.reader || this.done) return
-			try {
-				const { value } = await this.reader.read()
-				if (value)
-					this.enqueuePendingData(value)
-				else {
+			while (!this.paused && this.reader && !this.done) {
+				try {
+					const { value } = await this.reader.read()
+					if (value) {
+						this.enqueuePendingData(value)
+						if (!this.onDataAvailable) break
+					} else {
+						this.done = true
+						if (this.onDataAvailable) this.onDataAvailable()
+						break
+					}
+				} catch {
 					this.done = true
 					if (this.onDataAvailable) this.onDataAvailable()
+					break
 				}
-			} catch {
-				this.done = true
-				if (this.onDataAvailable) this.onDataAvailable()
 			}
 		})
 	}

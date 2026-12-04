@@ -192,7 +192,7 @@ describe('src/_locales/* parity', () => {
 		'destinationValidating', 'helperStatus', 'helperStatusAvailable', 'helperStatusUnavailable',
 		'helperTestRefresh', 'nativeHelperUnavailableBanner', 'e_legacyTransitionRequired',
 		'legacyStorageNotice', 'migrateToDirectStorage', 'restartOnDirectStorage',
-		'finishLegacyExport', 'confirmRestartLegacyDirect', 'destinationDisplay',
+		'finishLegacyExport', 'confirmRestartLegacyDirect', 'destinationDisplay', 'storageAPIDirectFile',
 	]
 	const baselineKeys = enKeys.filter(k =>
 		!recoveryKeys.includes(k) && !aboutKeys.includes(k) && !directStorageKeys.includes(k)

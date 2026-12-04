@@ -1,13 +1,13 @@
-# Spec Delta
+# download-destination Specification
 
 ## Purpose
 
 Let users choose a global destination whose filesystem holds downloaded payload bytes from the first write through completion, including external drives with limited space elsewhere.
 
-## ADDED Requirements
+## Requirements
 
 ### Requirement: Global destination configuration
-The system SHALL offer a global explicit absolute destination folder and a system Downloads-folder mode, plus an optional target subfolder setting that accepts either a relative path (resolved under the base folder) or an absolute path. If the optional subfolder value is absolute or contains `..` segments, the system MUST resolve it into a canonical absolute path, display that resolved absolute path to the user, and validate that the resolved directory exists and is writable. It MUST identify which folder mode is in use and MUST NOT claim that the operating system's Downloads folder necessarily equals Firefox's configured download folder.
+The system SHALL offer an explicit absolute destination folder and an OS Downloads-folder mode, plus an optional subfolder accepting a relative or absolute path. When the subfolder is absolute or contains `..`, the system MUST resolve it to a canonical absolute path, display that path, and validate it exists and is writable. It MUST show the active mode and MUST NOT equate the OS Downloads folder with Firefox's download folder.
 
 #### Scenario: Explicit external destination
 - **WHEN** the user configures an absolute folder on a mounted external volume
