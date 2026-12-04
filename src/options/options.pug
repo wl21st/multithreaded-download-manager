@@ -193,9 +193,16 @@ append body
 				div
 					button#open-filename-search.dialog-button(type='button' 
 							data-i18n='configureFilenameSearch')
-				label.input-label
-					input(type='checkbox' data-key='addContextMenuToLink')
-					span(data-i18n='addContextMenuToLink')
+				span.input-label
+					label.contents-label
+						input(type='checkbox' data-key='addContextMenuToLink')
+						span(data-i18n='addContextMenuToLink')
+					span
+					select(data-key='addContextMenuToLinkType')
+						option(value='downloadDirectly' data-i18n='contextMenuDownloadNow')
+						option(value='addPaused' data-i18n='addPaused')
+						option(value='askForOptions' data-i18n='contextMenuDownloadOptions')
+						option(value='submenu' data-i18n='contextMenuSubmenu')
 				p.setting-note(data-i18n='addContextMenuToLinkDesc')
 				hr
 				label.input-label

@@ -104,6 +104,7 @@ setupWebpageContextMenu({
 	createTask: data => Task.create(data),
 	getURL: path => browser.runtime.getURL(path),
 	listenVisibility: fn => localSettings.listen('addContextMenuToLink', fn),
+	listenMenuType: fn => localSettings.listen('addContextMenuToLinkType', fn),
 	menus: browser.menus,
 })
 

@@ -17,6 +17,21 @@ export type LogLevel = (typeof logLevels)[number]
 export type StorageAPIOption = 'DirectFile' | 'MutableFile' | 'SegmentedFile'
 export type DestinationMode = 'systemDownloads' | 'explicitFolder'
 
+export const WEBPAGE_CONTEXT_MENU_TYPES = [
+	'downloadDirectly',
+	'addPaused',
+	'askForOptions',
+	'submenu',
+] as const
+export type WebpageContextMenuType = (typeof WEBPAGE_CONTEXT_MENU_TYPES)[number]
+
+export function normalizeWebpageContextMenuType(value: unknown): WebpageContextMenuType {
+	return typeof value === 'string' &&
+		(WEBPAGE_CONTEXT_MENU_TYPES as readonly string[]).includes(value)
+		? (value as WebpageContextMenuType)
+		: 'downloadDirectly'
+}
+
 export class Settings extends mergeInitData(Object, { ...new NetworkOptions() }) {
 	version = 0
 
@@ -57,7 +72,7 @@ export class Settings extends mergeInitData(Object, { ...new NetworkOptions() })
 	shortenTabTitle = ''
 	filenameSearchItems = ''
 	addContextMenuToLink = true
-	addContextMenuToLinkType = 'downloadDirectly' as 'downloadDirectly' | 'askForOptions'
+	addContextMenuToLinkType = 'downloadDirectly' as WebpageContextMenuType
 	showOptionsInDedicatedTab = false
 
 	rememberLastNetworkOptions = false
