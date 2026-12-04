@@ -3,6 +3,10 @@ import { backgroundRemote, closeWindow, movePlatformSubmitButton } from "../comm
 import {
 	remoteSettings, NetworkOptions, NETWORK_OPTIONS_KEYS, Settings
 } from "../common/settings.js";
+import {
+	FILENAME_TEMPLATE_PRESETS,
+	hasFilenameTemplateToken,
+} from "../common/filename-template.js";
 import { M } from "../util/webext/i18n.js";
 
 export type TaskFormSubmissionMode = 'download' | 'paused'
@@ -92,7 +96,7 @@ export class TaskFormElement extends HTMLFormElement {
 
 			let ft = (formObj.filenameTemplate || '').trim()
 			if (!ft) ft = this.getDefaultFilenameTemplate()
-			if (dataList.length > 1 && ft && !ft.match(/\*[\w.]+\*/) &&
+			if (dataList.length > 1 && ft && !hasFilenameTemplateToken(ft) &&
 				!(ft.endsWith('/') || ft.endsWith('\\')))
 				ft += '/'
 			formObj.filenameTemplate = ft
@@ -126,6 +130,51 @@ export class TaskFormElement extends HTMLFormElement {
 			'[data-key="checksum"]') as HTMLInputElement
 		checksumInput.addEventListener('change', () => {
 			checksumInput.value = checksumInput.value.replace(/\s/g, '')
+		})
+
+		this.initFilenameTemplateTools()
+	}
+
+	private initFilenameTemplateTools() {
+		const filenameInput = this.querySelector('[data-key="filenameTemplate"]') as HTMLInputElement | null
+		const presetSelect = this.querySelector('.filename-preset-select') as HTMLSelectElement | null
+		const placeholderSelect = this.querySelector('.filename-placeholder-select') as HTMLSelectElement | null
+		if (!filenameInput || !presetSelect || !placeholderSelect) return
+
+		const isLocked = () =>
+			this.classList.contains('readonly') || filenameInput.readOnly || filenameInput.disabled
+
+		const syncPresetSelect = () => {
+			const matched = FILENAME_TEMPLATE_PRESETS.find(p => p.template === filenameInput.value)
+			presetSelect.value = matched ? matched.id : ''
+		}
+
+		presetSelect.addEventListener('change', () => {
+			if (isLocked()) {
+				syncPresetSelect()
+				return
+			}
+			const preset = FILENAME_TEMPLATE_PRESETS.find(p => p.id === presetSelect.value)
+			if (!preset) return
+			filenameInput.value = preset.template
+			filenameInput.dispatchEvent(new Event('input', { bubbles: true }))
+		})
+
+		filenameInput.addEventListener('input', syncPresetSelect)
+
+		placeholderSelect.addEventListener('change', () => {
+			const token = placeholderSelect.value
+			placeholderSelect.value = ''
+			if (!token || isLocked()) return
+			const start = filenameInput.selectionStart ?? filenameInput.value.length
+			const end = filenameInput.selectionEnd ?? filenameInput.value.length
+			filenameInput.value =
+				filenameInput.value.slice(0, start) + token + filenameInput.value.slice(end)
+			const cursor = start + token.length
+			filenameInput.setSelectionRange?.(cursor, cursor)
+			filenameInput.focus?.()
+			syncPresetSelect()
+			filenameInput.dispatchEvent(new Event('input', { bubbles: true }))
 		})
 	}
 
@@ -175,6 +224,9 @@ export class TaskFormElement extends HTMLFormElement {
 			const key = input.dataset.key! as keyof TaskData
 			if (data[key] === undefined) continue
 			input.value = data[key] + ''
+			if (key === 'filenameTemplate') {
+				input.dispatchEvent(new Event('input', { bubbles: true }))
+			}
 		}
 	}
 

@@ -146,7 +146,7 @@ class FakeNode {
 		this.listeners.set(type, arr)
 	}
 	dispatchEvent(event: any): boolean {
-		if (!event.target) event.target = this
+		if (!event.target) { try { event.target = this } catch { } }
 		let cur: FakeNode | null = this
 		while (cur) {
 			for (const fn of [...(cur.listeners.get(event.type) || [])]) {
@@ -310,6 +310,16 @@ function buildTaskFormDom(): FakeHTMLFormElement {
 	createInput('referrer')
 	createInput('filenameTemplate')
 	createInput('checksum')
+
+	const templateTools = makeElement('div')
+	templateTools.classList.add('filename-template-tools')
+	const presetSelect = makeElement('select')
+	presetSelect.classList.add('filename-preset-select')
+	const placeholderSelect = makeElement('select')
+	placeholderSelect.classList.add('filename-placeholder-select')
+	templateTools.appendChild(presetSelect)
+	templateTools.appendChild(placeholderSelect)
+	form.appendChild(templateTools)
 
 	const net = makeElement('details')
 	net.classList.add('network-options')
@@ -900,6 +910,62 @@ describe('src/dialog/create.ts & src/dialog/task-form.ts', () => {
 		assert.equal(createdPayloads.length, 1)
 		assert.equal(createdPayloads[0].url, 'https://cdn.example/two.zip')
 		assert.equal(createdPayloads[0].referrer, 'https://source.example/list')
+		assert.equal(createdPayloads[0].tabTitle, 'Page')
 		assert.equal(createdPayloads[0].state, 'paused')
+	})
+
+	it('applies per-task presets, inserts %title placeholders, preserves %title in batch mode, and locks in readonly mode', async () => {
+		await webextEnv.setStorage({ filenameTemplate: '*name*' })
+		const dom = buildTaskFormDom()
+		const form = dom as any as InstanceType<typeof TaskFormElement>
+		form.init()
+
+		const filenameInput = dom.querySelector('[data-key="filenameTemplate"]') as any
+		const presetSelect = dom.querySelector('.filename-preset-select') as any
+		const placeholderSelect = dom.querySelector('.filename-placeholder-select') as any
+
+		// Applying a preset populates the per-task input without mutating global S.filenameTemplate
+		presetSelect.value = 'titleFolder'
+		presetSelect.dispatchEvent(new FakeEvent('change', { bubbles: true }))
+		assert.equal(filenameInput.value, '%title/*name*')
+		assert.equal(webextEnv.getStorage().filenameTemplate, '*name*')
+
+		// Inserting a placeholder inserts into the per-task input and resets the picker
+		filenameInput.value = ' - *name*'
+		filenameInput.selectionStart = 0
+		filenameInput.selectionEnd = 0
+		placeholderSelect.value = '%title'
+		placeholderSelect.dispatchEvent(new FakeEvent('change', { bubbles: true }))
+		assert.equal(filenameInput.value, '%title - *name*')
+		assert.equal(placeholderSelect.value, '')
+		assert.equal(webextEnv.getStorage().filenameTemplate, '*name*')
+
+		// Batch submission recognizes %title as a template token (does not append '/')
+		const submittedPayloads: any[] = []
+		webextEnv.browser.runtime.sendMessage = async (msg: any) => {
+			if (msg?.remoteProxyId === 'BackgroundRemote' && msg?.name === 'createTasks') {
+				submittedPayloads.push(...msg.args[0])
+				return msg.args[0].map((_: any, i: number) => ({ outcome: 'created', taskId: i + 1 }))
+			}
+			return origSendMessage(msg)
+		}
+		form.getDataList = () => [
+			{ url: 'https://example.com/1.zip', tabTitle: 'Batch' },
+			{ url: 'https://example.com/2.zip', tabTitle: 'Batch' },
+		]
+		dom.dispatchEvent(new FakeEvent('submit', { bubbles: true }))
+		await new Promise(r => setTimeout(r, 10))
+		assert.equal(submittedPayloads.length, 2)
+		assert.equal(submittedPayloads[0].filenameTemplate, '%title - *name*')
+		assert.equal(submittedPayloads[1].filenameTemplate, '%title - *name*')
+
+		// Readonly mode locks preset and placeholder insertion
+		form.classList.add('readonly')
+		filenameInput.readOnly = true
+		presetSelect.value = 'hostFolder'
+		presetSelect.dispatchEvent(new FakeEvent('change', { bubbles: true }))
+		placeholderSelect.value = '%title'
+		placeholderSelect.dispatchEvent(new FakeEvent('change', { bubbles: true }))
+		assert.equal(filenameInput.value, '%title - *name*')
 	})
 })
