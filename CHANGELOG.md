@@ -13,6 +13,11 @@ Format conventions for build-time parsing (`scripts/release-meta.cjs`):
 
 ## [Unreleased]
 
+## [3.4.2] - 2026-12-04
+
+### Added
+- Added a plan to skip URLs already in the download manager, notify users when entries are skipped, and use `_001`, `_002`, and subsequent suffixes when completed downloads have the same filename.
+
 ## [3.4.0] - 2026-12-04
 
 ### Added
