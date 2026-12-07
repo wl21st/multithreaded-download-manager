@@ -1,6 +1,7 @@
 import { TaskData } from "./task-data.js";
 import { ExtendableError } from "../util/error.js";
 import { DEFAULT_FILENAME_TEMPLATE, FilenameMissingTitleMode } from "./settings.js";
+import { FilenameOS, sanitizeFilenamePath } from "../background/filename.js";
 
 class FilenameTemplateError extends ExtendableError { }
 
@@ -170,4 +171,247 @@ export function resolveFilenameTemplateString(
 	options: FilenameTemplateResolveOptions = {},
 ) {
 	return new FilenameTemplateResolver().resolve(data, options)
+}
+
+export interface FilenameSuggestionCandidate {
+	template: string
+	resolved: string
+	presetId?: FilenameTemplatePreset['id']
+	score: number
+}
+
+export interface BuildFilenameSuggestionsOptions {
+	url?: string
+	tabTitle?: string
+	substituteFilename?: string
+	prefilledFilename?: string
+	rememberedPresetId?: FilenameTemplatePreset['id'] | string
+	creationDate?: Date
+	missingTitleMode?: FilenameMissingTitleMode
+	os?: FilenameOS
+	limit?: number
+}
+
+const GENERIC_FILENAME_STEMS = new Set([
+	'download', 'downloads', 'file', 'files', 'attachment', 'document', 'doc',
+	'export', 'output', 'index', 'default', 'untitled', 'blob', 'data',
+	'temp', 'tmp', 'get', 'fetch', 'archive', 'media', 'video', 'audio',
+	'image', 'img', 'content', 'asset', 'view', 'open', 'raw', 'bin',
+])
+
+const BOILERPLATE_TITLE_WORDS = new Set([
+	'about', 'blank', 'untitled', 'loading', 'downloading', 'redirect',
+	'redirecting', 'index', 'of', 'home', 'page', 'error', '404', 'welcome',
+	'portal',
+])
+
+const HOST_NOISE_WORDS = new Set([
+	'www', 'cdn', 'dl', 'files', 'static', 'assets', 'api',
+	'com', 'org', 'net', 'io', 'co', 'edu', 'gov',
+])
+
+const UUID_TOKEN_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const OPAQUE_HEX_RE = /^(?:0x)?[0-9a-f]{10,}$/i
+const DIGITS_ONLY_RE = /^[\d\s._-]+$/
+const NON_ASCII_WORD_RE = /[^\x00-\x7F\u2000-\u206F\u3000-\u303F\uFF00-\uFFEF]/
+
+function scoreTextSegment(
+	text: string,
+	seenWords: Set<string>,
+	opts: { isFileStem?: boolean; isHost?: boolean; isDate?: boolean } = {},
+): number {
+	const trimmed = text.trim()
+	if (!trimmed) return 0
+	if (opts.isFileStem) {
+		if (UUID_TOKEN_RE.test(trimmed) || OPAQUE_HEX_RE.test(trimmed) || DIGITS_ONLY_RE.test(trimmed)) {
+			return -8
+		}
+		if (GENERIC_FILENAME_STEMS.has(trimmed.toLowerCase())) {
+			return -6
+		}
+	}
+
+	let score = 0
+	let readableWordsHere = 0
+	const tokens = trimmed.split(/[\s._\-/\\,;:()[\]{}]+/).filter(Boolean)
+	for (const tok of tokens) {
+		const lower = tok.toLowerCase()
+		if (UUID_TOKEN_RE.test(tok) || OPAQUE_HEX_RE.test(tok)) {
+			score -= 4
+			continue
+		}
+		if (DIGITS_ONLY_RE.test(tok)) {
+			if (tok.length >= 6) score -= 2
+			else if (!opts.isDate && (readableWordsHere > 0 || seenWords.size > 0)) score += 0.5
+			continue
+		}
+		if (opts.isFileStem && GENERIC_FILENAME_STEMS.has(lower)) {
+			score -= 3
+			continue
+		}
+		if (BOILERPLATE_TITLE_WORDS.has(lower)) {
+			score -= 2
+			continue
+		}
+		if (opts.isHost && HOST_NOISE_WORDS.has(lower)) {
+			continue
+		}
+		if (seenWords.has(lower)) continue
+
+		if (NON_ASCII_WORD_RE.test(tok)) {
+			seenWords.add(lower)
+			if (seenWords.size <= 8) {
+				score += opts.isHost ? 2 : 4.5
+				readableWordsHere++
+			}
+			continue
+		}
+
+		const asciiLetters = tok.replace(/[^a-zA-Z]/g, '')
+		if (asciiLetters.length >= 2) {
+			seenWords.add(lower)
+			if (seenWords.size <= 8) {
+				if (opts.isHost) {
+					score += 2
+				} else if (asciiLetters.length >= 4 && !/[aeiouy]/i.test(asciiLetters)) {
+					score += 1
+				} else {
+					score += 4
+					readableWordsHere++
+				}
+			}
+		} else if (!opts.isDate && seenWords.size > 0) {
+			score += 0.5
+		}
+	}
+	if (opts.isDate && readableWordsHere === 0) {
+		score += 0.5
+	}
+	return score
+}
+
+export function scoreFilenameHumanEntropy(
+	resolvedPath: string,
+	options: {
+		presetId?: FilenameTemplatePreset['id']
+		isRemembered?: boolean
+	} = {},
+): number {
+	const segments = resolvedPath.split('/').filter(Boolean)
+	if (!segments.length) return -100
+
+	const fileSeg = segments[segments.length - 1]
+	const folderSegs = segments.slice(0, -1)
+	const fileStem = fileSeg.replace(/\.[^./\\\s-]{1,16}$/, '') || fileSeg
+
+	const seenWords = new Set<string>()
+	const isDatePreset = options.presetId === 'datePrefix' || options.presetId === 'dateFolder'
+	let score = scoreTextSegment(fileStem, seenWords, {
+		isFileStem: true,
+		isDate: isDatePreset && folderSegs.length === 0,
+	})
+
+	for (let i = 0; i < folderSegs.length; i++) {
+		score += scoreTextSegment(folderSegs[i], seenWords, {
+			isHost: options.presetId === 'hostFolder' && i === 0,
+			isDate: options.presetId === 'dateFolder' && i === 0,
+		})
+	}
+
+	if (folderSegs.length > 0) {
+		score -= 1.5 * folderSegs.length
+	} else if (options.presetId === 'titlePrefix' || options.presetId === 'datePrefix') {
+		score -= 0.5
+	} else if (score >= 6) {
+		// Clean, already-descriptive standalone filenames avoid needless wrapping.
+		score += 3
+	}
+
+	if (options.isRemembered) {
+		score += 1
+	}
+	return score
+}
+
+export function buildFilenameTemplateSuggestions(
+	options: BuildFilenameSuggestionsOptions,
+): FilenameSuggestionCandidate[] {
+	const url = (options.url || '').trim()
+	const substituteFilename = (options.substituteFilename || '').trim() || undefined
+	const prefilledFilename = (options.prefilledFilename || '').trim() || undefined
+	const tabTitle = (options.tabTitle || '').trim() || undefined
+	const missingTitleMode = options.missingTitleMode || 'strip'
+	const os = options.os || 'win'
+	const limit = Math.max(1, options.limit ?? 5)
+
+	if (!url && !substituteFilename && !prefilledFilename) return []
+
+	const baseData: TaskData = {
+		...TaskData.default(),
+		url: url || 'https://example.invalid/download',
+		creationDate: options.creationDate || new Date(),
+		...(tabTitle ? { tabTitle } : {}),
+		...(substituteFilename ? { substituteFilename } : {}),
+	}
+
+	const rawCandidates: Array<{ template: string; presetId?: FilenameTemplatePreset['id']; priority: number }> = []
+	for (const preset of FILENAME_TEMPLATE_PRESETS) {
+		const isRemembered = options.rememberedPresetId === preset.id
+		rawCandidates.push({
+			template: preset.template,
+			presetId: preset.id,
+			priority: isRemembered ? 4 : preset.id === 'default' ? 3 : 2,
+		})
+	}
+	if (prefilledFilename) {
+		rawCandidates.push({
+			template: prefilledFilename,
+			priority: 1,
+		})
+	}
+
+	const deduped = new Map<string, FilenameSuggestionCandidate & { priority: number }>()
+	for (const item of rawCandidates) {
+		if (!url && item.template !== prefilledFilename && !substituteFilename) continue
+		const rawResolved = resolveFilenameTemplateString(
+			{ ...baseData, filenameTemplate: item.template },
+			{ defaultTemplate: DEFAULT_FILENAME_TEMPLATE, missingTitleMode },
+		)
+		if (!rawResolved || rawResolved === '_URL_' || rawResolved === '_ERROR_') continue
+
+		let sanitized: string
+		try {
+			sanitized = sanitizeFilenamePath(rawResolved, os)
+		} catch {
+			continue
+		}
+		if (!sanitized) continue
+
+		const isRemembered = Boolean(item.presetId && options.rememberedPresetId === item.presetId)
+		const score = scoreFilenameHumanEntropy(sanitized, {
+			presetId: item.presetId,
+			isRemembered,
+		})
+
+		const existing = deduped.get(sanitized)
+		if (!existing || score > existing.score || (score === existing.score && item.priority > existing.priority)) {
+			deduped.set(sanitized, {
+				template: item.template,
+				resolved: sanitized,
+				...(item.presetId ? { presetId: item.presetId } : {}),
+				score,
+				priority: item.priority,
+			})
+		}
+	}
+
+	return [...deduped.values()]
+		.sort((a, b) => b.score - a.score || b.priority - a.priority)
+		.slice(0, limit)
+		.map(({ template, resolved, presetId, score }) => ({
+			template,
+			resolved,
+			...(presetId ? { presetId } : {}),
+			score,
+		}))
 }

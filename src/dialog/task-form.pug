@@ -13,6 +13,9 @@ form.task-form(is='task-form')
 			a.filename-template-help(href=`${repoRoot}wiki/Filename-template`
 					target='_blank' rel="noopener noreferrer" data-i18n-title='help')
 				svg.icon: use(href='../icons/photon-icons.svg#help')
+		label.input-label.filename-suggestions-label(hidden)
+			span(data-i18n='filenameSuggestions')
+			select.filename-suggestion-select
 		.filename-template-tools
 			select.filename-preset-select
 				option(value='' data-i18n='filenameTaskPresetPlaceholder')

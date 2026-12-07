@@ -174,6 +174,9 @@ export function monitorDownloadListener({
 		for (const [key, value] of Object.entries(paramData)) params.set(key, value)
 		if (submittedUrl !== url) params.set('submittedUrl', submittedUrl)
 		if (tabTitle) params.set('tabTitle', tabTitle)
+		if (completeData.substituteFilename) {
+			params.set('substituteFilename', completeData.substituteFilename)
+		}
 		params.set('filenameTemplate', resolveFilenameTemplate(resolvedCompleteData))
 		if (contentLength !== undefined) params.set('totalSize', contentLength + '')
 		if (!acceptRanges) params.set('noRange', '1')
