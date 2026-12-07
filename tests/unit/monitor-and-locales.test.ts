@@ -294,6 +294,35 @@ describe('src/background/monitor.ts', () => {
 				await new Promise(r => setTimeout(r, 0))
 				onDisconnectCb?.()
 				assert.deepEqual(await blockingPromise, { cancel: true })
+
+				// askForOptions forwards Content-Disposition substituteFilename alongside filenameTemplate
+				webextEnv.resetRecorded()
+				const cdPromise = monitorDownloadListener(makeDetails({
+					requestId: 'req-cd-prompt',
+					tabId: 11,
+					url: 'https://docs.example/download?id=99',
+					responseHeaders: [
+						{ name: 'Content-Type', value: 'application/octet-stream' },
+						{ name: 'Content-Length', value: '2097152' },
+						{ name: 'Accept-Ranges', value: 'bytes' },
+						{ name: 'Content-Disposition', value: 'attachment; filename="server-report.pdf"' },
+					],
+				}))
+				await new Promise(r => setTimeout(r, 10))
+				assert.equal(recorded.windowsCreateCalls.length, 1)
+				const cdPopupUrl = new URL(recorded.windowsCreateCalls[0].url)
+				assert.equal(cdPopupUrl.searchParams.get('tabTitle'), 'Docs Index')
+				assert.equal(cdPopupUrl.searchParams.get('substituteFilename'), 'server-report.pdf')
+				assert.equal(cdPopupUrl.searchParams.get('filenameTemplate'), 'Docs Index - server-report.pdf')
+				let cdDisconnectCb: (() => void) | undefined
+				webextEnv.events.runtimeOnConnect.dispatch({
+					name: cdPopupUrl.searchParams.get('portName')!,
+					onDisconnect: { addListener: (fn: () => void) => { cdDisconnectCb = fn } },
+					onMessage: { addListener: () => { } },
+				})
+				await new Promise(r => setTimeout(r, 0))
+				cdDisconnectCb?.()
+				assert.deepEqual(await cdPromise, { cancel: true })
 			} finally {
 				webextEnv.browser.tabs.get = origTabsGet
 				Task.createAdmittedBatch = origCreate
@@ -360,6 +389,8 @@ describe('src/_locales/* parity', () => {
 		'filenamePresetCustom',
 		'filenameTaskPresetPlaceholder',
 		'filenameInsertPlaceholder',
+		'filenameSuggestions',
+		'filenameSuggestionCustom',
 	]
 	const baselineKeys = enKeys.filter(k =>
 		!recoveryKeys.includes(k) && !aboutKeys.includes(k) &&

@@ -5,6 +5,8 @@ import {
 } from "../common/settings.js";
 import {
 	FILENAME_TEMPLATE_PRESETS,
+	FilenameSuggestionCandidate,
+	FilenameTemplatePreset,
 	hasFilenameTemplateToken,
 } from "../common/filename-template.js";
 import { M } from "../util/webext/i18n.js";
@@ -17,6 +19,10 @@ export class TaskFormElement extends HTMLFormElement {
 	private submissionMode: TaskFormSubmissionMode = 'download'
 	private showAddPausedSetting = false
 	private addPausedButton?: HTMLButtonElement
+	private presetMemoryKey?: string
+	private suppressPresetMemoryUpdate = false
+	private syncFilenameControls?: () => void
+	private suggestionSelectInitialized = false
 
 	init() {
 		const networkOptions = this.querySelector(
@@ -139,6 +145,7 @@ export class TaskFormElement extends HTMLFormElement {
 		const filenameInput = this.querySelector('[data-key="filenameTemplate"]') as HTMLInputElement | null
 		const presetSelect = this.querySelector('.filename-preset-select') as HTMLSelectElement | null
 		const placeholderSelect = this.querySelector('.filename-placeholder-select') as HTMLSelectElement | null
+		const suggestionSelect = this.querySelector('.filename-suggestion-select') as HTMLSelectElement | null
 		if (!filenameInput || !presetSelect || !placeholderSelect) return
 
 		const isLocked = () =>
@@ -149,18 +156,50 @@ export class TaskFormElement extends HTMLFormElement {
 			presetSelect.value = matched ? matched.id : ''
 		}
 
+		const syncSuggestionSelect = () => {
+			if (!suggestionSelect) return
+			const options = Array.from((suggestionSelect as unknown as { children?: HTMLOptionElement[] }).children || [])
+			const matched = options.find(opt => opt.value && opt.value === filenameInput.value)
+			suggestionSelect.value = matched ? matched.value : ''
+		}
+
+		this.syncFilenameControls = () => {
+			syncPresetSelect()
+			syncSuggestionSelect()
+		}
+
+		const dispatchInputPreservingMemory = () => {
+			this.suppressPresetMemoryUpdate = true
+			try {
+				filenameInput.dispatchEvent(new Event('input', { bubbles: true }))
+			} finally {
+				this.suppressPresetMemoryUpdate = false
+			}
+		}
+
 		presetSelect.addEventListener('change', () => {
 			if (isLocked()) {
 				syncPresetSelect()
 				return
 			}
+			if (!presetSelect.value) {
+				this.saveRememberedFilenamePreset(undefined)
+				return
+			}
 			const preset = FILENAME_TEMPLATE_PRESETS.find(p => p.id === presetSelect.value)
 			if (!preset) return
 			filenameInput.value = preset.template
-			filenameInput.dispatchEvent(new Event('input', { bubbles: true }))
+			this.saveRememberedFilenamePreset(preset.id)
+			dispatchInputPreservingMemory()
 		})
 
-		filenameInput.addEventListener('input', syncPresetSelect)
+		filenameInput.addEventListener('input', () => {
+			syncPresetSelect()
+			syncSuggestionSelect()
+			if (!this.suppressPresetMemoryUpdate && this.presetMemoryKey && !presetSelect.value) {
+				this.saveRememberedFilenamePreset(undefined)
+			}
+		})
 
 		placeholderSelect.addEventListener('change', () => {
 			const token = placeholderSelect.value
@@ -174,8 +213,95 @@ export class TaskFormElement extends HTMLFormElement {
 			filenameInput.setSelectionRange?.(cursor, cursor)
 			filenameInput.focus?.()
 			syncPresetSelect()
+			syncSuggestionSelect()
 			filenameInput.dispatchEvent(new Event('input', { bubbles: true }))
 		})
+
+		if (suggestionSelect && !this.suggestionSelectInitialized) {
+			this.suggestionSelectInitialized = true
+			suggestionSelect.addEventListener('change', () => {
+				if (isLocked()) {
+					syncSuggestionSelect()
+					return
+				}
+				const selectedTemplate = suggestionSelect.value
+				if (!selectedTemplate) return
+				filenameInput.value = selectedTemplate
+				const matchedPreset = FILENAME_TEMPLATE_PRESETS.find(p => p.template === selectedTemplate)
+				this.saveRememberedFilenamePreset(matchedPreset?.id)
+				dispatchInputPreservingMemory()
+			})
+		}
+	}
+
+	enableFilenamePresetMemory(key = `filenamePreset.${location.pathname}`) {
+		this.presetMemoryKey = key
+	}
+
+	getRememberedFilenamePreset(): FilenameTemplatePreset['id'] | undefined {
+		if (!this.presetMemoryKey) return undefined
+		try {
+			const stored = localStorage.getItem(this.presetMemoryKey)
+			if (!stored) return undefined
+			return FILENAME_TEMPLATE_PRESETS.find(p => p.id === stored)?.id
+		} catch {
+			return undefined
+		}
+	}
+
+	private saveRememberedFilenamePreset(presetId?: FilenameTemplatePreset['id']) {
+		if (!this.presetMemoryKey) return
+		try {
+			if (presetId) localStorage.setItem(this.presetMemoryKey, presetId)
+			else localStorage.removeItem(this.presetMemoryKey)
+		} catch { }
+	}
+
+	setFilenameTemplate(template: string) {
+		const input = this.querySelector<HTMLInputElement>('[data-key="filenameTemplate"]')
+		if (!input) return
+		input.value = template
+		this.syncFilenameControls?.()
+	}
+
+	setFilenameSuggestions(
+		candidates: FilenameSuggestionCandidate[],
+		options: { defaultToTop?: boolean } = {},
+	) {
+		const filenameInput = this.querySelector('[data-key="filenameTemplate"]') as HTMLInputElement | null
+		const suggestionSelect = this.querySelector('.filename-suggestion-select') as HTMLSelectElement | null
+		const label = this.querySelector('.filename-suggestions-label') as HTMLElement | null
+		if (!filenameInput || !suggestionSelect) return
+
+		suggestionSelect.textContent = ''
+		if (!candidates.length) {
+			if (label) label.hidden = true
+			this.syncFilenameControls?.()
+			return
+		}
+		if (label) {
+			label.hidden = false
+			label.removeAttribute('hidden')
+		}
+
+		const customOpt = document.createElement('option')
+		customOpt.value = ''
+		customOpt.textContent = M.filenameSuggestionCustom || 'Custom / manual'
+		suggestionSelect.appendChild(customOpt)
+
+		for (const candidate of candidates) {
+			const opt = document.createElement('option')
+			opt.value = candidate.template
+			opt.textContent = candidate.resolved
+			if (candidate.presetId) opt.dataset.presetId = candidate.presetId
+			suggestionSelect.appendChild(opt)
+		}
+
+		if (options.defaultToTop) {
+			this.setFilenameTemplate(candidates[0].template)
+		} else {
+			this.syncFilenameControls?.()
+		}
 	}
 
 	private updateAddPausedButtonVisibility() {
@@ -224,10 +350,8 @@ export class TaskFormElement extends HTMLFormElement {
 			const key = input.dataset.key! as keyof TaskData
 			if (data[key] === undefined) continue
 			input.value = data[key] + ''
-			if (key === 'filenameTemplate') {
-				input.dispatchEvent(new Event('input', { bubbles: true }))
-			}
 		}
+		this.syncFilenameControls?.()
 	}
 
 	getDataList = (): TaskFormItem[] => [{}]

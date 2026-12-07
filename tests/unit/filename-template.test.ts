@@ -10,8 +10,10 @@ import {
 } from '../../src/background/filename-template.js'
 import {
 	FILENAME_TEMPLATE_PRESETS,
+	buildFilenameTemplateSuggestions,
 	hasFilenameTemplateToken,
 	matchFilenameTemplatePreset,
+	scoreFilenameHumanEntropy,
 } from '../../src/common/filename-template.js'
 
 const TEMPLATE_MOD_PATH = '../../src/background/filename-template.js'
@@ -342,5 +344,81 @@ describe('%title placeholder, presets, and missing-title handling', () => {
 		assert.equal(hasFilenameTemplateToken('%title - *name*'), true)
 		assert.equal(hasFilenameTemplateToken('*name*'), true)
 		assert.equal(hasFilenameTemplateToken('plain-folder'), false)
+	})
+})
+
+describe('Top 5 human-entropy filename suggestions', () => {
+	const fixedDate = new Date(2026, 11, 7, 10, 20, 30)
+
+	it('ranks descriptive %title candidates above generic, numeric, and hash filenames', () => {
+		for (const url of [
+			'https://cdn.example.com/download?id=99',
+			'https://cdn.example.com/files/12345678.pdf',
+			'https://cdn.example.com/files/a9f4c2e8b1d07394.bin',
+		]) {
+			const suggestions = buildFilenameTemplateSuggestions({
+				url,
+				tabTitle: 'Release Notes',
+				creationDate: fixedDate,
+				os: 'win',
+			})
+			assert.ok(suggestions.length > 0 && suggestions.length <= 5)
+			assert.equal(suggestions[0].presetId, 'titlePrefix')
+			assert.ok(suggestions[0].resolved.startsWith('Release Notes - '))
+		}
+	})
+
+	it('prefers clean descriptive filenames over boilerplate tab titles and duplicates', () => {
+		const boilerplate = buildFilenameTemplateSuggestions({
+			url: 'https://releases.ubuntu.com/24.04/ubuntu-24.04.1-desktop-amd64.iso',
+			tabTitle: 'Index of /24.04',
+			creationDate: fixedDate,
+			os: 'win',
+		})
+		assert.equal(boilerplate[0].presetId, 'default')
+		assert.equal(boilerplate[0].resolved, 'ubuntu-24.04.1-desktop-amd64.iso')
+
+		const duplicateTitle = buildFilenameTemplateSuggestions({
+			url: 'https://cdn.example.com/Quarterly-Report-2026.pdf',
+			tabTitle: 'Quarterly Report 2026',
+			creationDate: fixedDate,
+			os: 'win',
+		})
+		assert.equal(duplicateTitle[0].presetId, 'default')
+		assert.equal(duplicateTitle[0].resolved, 'Quarterly-Report-2026.pdf')
+	})
+
+	it('penalizes UUIDs without counting their fragments as words in prefixed names', () => {
+		const id = '550e8400-e29b-41d4-a716-446655440000'
+		assert.equal(scoreFilenameHumanEntropy(`${id}.pdf`), -8)
+		assert.equal(scoreFilenameHumanEntropy(`Budget - ${id}.pdf`, { presetId: 'titlePrefix' }),
+			scoreFilenameHumanEntropy('Budget.pdf', { presetId: 'titlePrefix' }) - 4)
+		assert.ok(scoreFilenameHumanEntropy(`2026-12-07_${id}.pdf`, { presetId: 'datePrefix' }) < 0)
+	})
+
+	it('uses substituteFilename, deduplicates collapsed outputs, caps at 5, and respects remembered tie-breaker', () => {
+		const noTitle = buildFilenameTemplateSuggestions({
+			url: 'https://cdn.example.com/download?id=1',
+			substituteFilename: 'Annual_Budget_Summary.xlsx',
+			creationDate: fixedDate,
+			os: 'win',
+		})
+		assert.equal(noTitle[0].presetId, 'default')
+		assert.equal(noTitle[0].resolved, 'Annual_Budget_Summary.xlsx')
+		assert.equal(new Set(noTitle.map(s => s.resolved)).size, noTitle.length)
+
+		const tiedWithRemembered = buildFilenameTemplateSuggestions({
+			url: 'https://cdn.example.com/download.zip',
+			tabTitle: 'Project Archive',
+			rememberedPresetId: 'titleFolder',
+			creationDate: fixedDate,
+			os: 'win',
+		})
+		assert.equal(tiedWithRemembered[0].presetId, 'titleFolder')
+		assert.equal(tiedWithRemembered[0].resolved, 'Project Archive/download.zip')
+
+		assert.ok(
+			scoreFilenameHumanEntropy('中文文档.pdf') > scoreFilenameHumanEntropy('a9f4c2e8b1d07394.pdf')
+		)
 	})
 })

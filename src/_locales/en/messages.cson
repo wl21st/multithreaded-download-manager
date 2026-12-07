@@ -578,3 +578,7 @@ filenameTaskPresetPlaceholder:
 	message: 'Apply preset…'
 filenameInsertPlaceholder:
 	message: 'Insert placeholder…'
+filenameSuggestions:
+	message: 'Suggested name:'
+filenameSuggestionCustom:
+	message: 'Custom / manual'

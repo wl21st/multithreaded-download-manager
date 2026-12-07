@@ -32,14 +32,35 @@ class FakeClassList {
 class FakeEvent {
 	type: string
 	bubbles: boolean
+	key: string
+	isComposing: boolean
+	ctrlKey: boolean
+	metaKey: boolean
+	altKey: boolean
+	shiftKey: boolean
 	defaultPrevented = false
 	propagationStopped = false
 	target: any = null
 	detail: any
-	constructor(type: string, init: { bubbles?: boolean; detail?: any } = {}) {
+	constructor(type: string, init: {
+		bubbles?: boolean
+		detail?: any
+		key?: string
+		isComposing?: boolean
+		ctrlKey?: boolean
+		metaKey?: boolean
+		altKey?: boolean
+		shiftKey?: boolean
+	} = {}) {
 		this.type = type
 		this.bubbles = Boolean(init.bubbles)
 		this.detail = init.detail
+		this.key = init.key ?? ''
+		this.isComposing = Boolean(init.isComposing)
+		this.ctrlKey = Boolean(init.ctrlKey)
+		this.metaKey = Boolean(init.metaKey)
+		this.altKey = Boolean(init.altKey)
+		this.shiftKey = Boolean(init.shiftKey)
 	}
 	preventDefault() { this.defaultPrevented = true }
 	stopPropagation() { this.propagationStopped = true }
@@ -148,15 +169,28 @@ class FakeNode {
 	dispatchEvent(event: any): boolean {
 		if (!event.target) { try { event.target = this } catch { } }
 		let cur: FakeNode | null = this
+		let reachedRoot = false
 		while (cur) {
 			for (const fn of [...(cur.listeners.get(event.type) || [])]) {
 				fn(event)
 			}
+			if (cur === activeDocument) reachedRoot = true
 			if (!event.bubbles || event.propagationStopped) break
 			cur = cur.parentElement
 		}
+		if (reachedRoot && event.bubbles && !event.propagationStopped) {
+			for (const fn of [...(docListeners.get(event.type) || [])]) {
+				fn(event)
+			}
+		}
 		return !event.defaultPrevented
 	}
+	focus() {
+		if ((globalThis as any).document) {
+			;(globalThis as any).document.activeElement = this
+		}
+	}
+	checkValidity() { return true }
 	setCustomValidity(message: string) { this.validationMessage = message }
 	reportValidity() {
 		if (this.validationMessage) this.reportedValidities.push(this.validationMessage)
@@ -235,10 +269,15 @@ class FakeNode {
 	querySelector(selector: string): FakeNode | null {
 		return this.querySelectorAll(selector)[0] ?? null
 	}
+	getElementsByClassName(className: string): FakeNode[] {
+		const classes = className.trim().split(/\s+/).filter(Boolean)
+		return this.querySelectorAll(classes.map(c => `.${c}`).join(''))
+	}
 	closest(selector: string): FakeNode | null {
+		const parts = selector.split(',').map(s => s.trim()).filter(Boolean)
 		let cur: FakeNode | null = this
 		while (cur) {
-			if (cur.matchesSingle(selector)) return cur
+			if (parts.some(p => cur!.matchesSelector(p))) return cur
 			cur = cur.parentElement
 		}
 		return null
@@ -272,6 +311,7 @@ class FakeHTMLTableRowElement extends FakeHTMLElement {
 
 const registry = new Map<string, { ctor: any; options?: { extends?: string } }>()
 let activeDocument: any
+const docListeners = new Map<string, ((e: any) => void)[]>()
 
 function makeElement(tagName: string, isAttr?: string): FakeNode {
 	const lower = tagName.toLowerCase()
@@ -311,6 +351,15 @@ function buildTaskFormDom(): FakeHTMLFormElement {
 	createInput('filenameTemplate')
 	createInput('checksum')
 
+	const suggestionsLabel = makeElement('label')
+	suggestionsLabel.classList.add('input-label')
+	suggestionsLabel.classList.add('filename-suggestions-label')
+	suggestionsLabel.hidden = true
+	const suggestionSelect = makeElement('select')
+	suggestionSelect.classList.add('filename-suggestion-select')
+	suggestionsLabel.appendChild(suggestionSelect)
+	form.appendChild(suggestionsLabel)
+
 	const templateTools = makeElement('div')
 	templateTools.classList.add('filename-template-tools')
 	const presetSelect = makeElement('select')
@@ -342,14 +391,49 @@ function buildTaskFormDom(): FakeHTMLFormElement {
 	failures.appendChild(retryButton)
 	form.appendChild(failures)
 
+	const fileSizeLabel = makeElement('label')
+	fileSizeLabel.classList.add('file-size-label')
+	fileSizeLabel.hidden = true
 	const fileSize = makeElement('span')
 	fileSize.classList.add('file-size-span')
-	form.appendChild(fileSize)
+	const fileSizeValue = makeElement('span')
+	fileSizeValue.classList.add('file-size-value')
+	fileSize.appendChild(fileSizeValue)
+	fileSizeLabel.appendChild(fileSize)
+	form.appendChild(fileSizeLabel)
+
+	const destLabel = makeElement('label')
+	destLabel.classList.add('destination-label')
+	destLabel.hidden = true
+	const destValue = makeElement('span')
+	destValue.classList.add('destination-value')
+	destLabel.appendChild(destValue)
+	form.appendChild(destLabel)
+
+	const origLabel = makeElement('label')
+	origLabel.classList.add('original-filename-label')
+	origLabel.hidden = true
+	const origValue = makeElement('span')
+	origValue.classList.add('original-filename')
+	origLabel.appendChild(origValue)
+	form.appendChild(origLabel)
+
+	const saveRecovery = makeElement('p')
+	saveRecovery.classList.add('save-recovery')
+	saveRecovery.hidden = true
+	form.appendChild(saveRecovery)
 
 	const copyBtn = makeElement('button')
 	copyBtn.classList.add('copy-address')
 	copyBtn.type = 'button'
 	form.appendChild(copyBtn)
+
+	for (const type of ['default', 'open', 'save']) {
+		const btn = makeElement('button')
+		btn.classList.add(`continue-${type}`)
+		btn.type = 'button'
+		form.appendChild(btn)
+	}
 
 	const cancelBtn = makeElement('button')
 	cancelBtn.classList.add('cancel')
@@ -504,6 +588,7 @@ describe('src/dialog/create.ts & src/dialog/task-form.ts', () => {
 	let TaskFormElement!: typeof import('../../src/dialog/task-form.js').TaskFormElement
 	let parseCreateDialogParams!: typeof import('../../src/dialog/create.js').parseCreateDialogParams
 	let initCreateDialog!: typeof import('../../src/dialog/create.js').initCreateDialog
+	let initEditDialog!: typeof import('../../src/dialog/edit.js').initEditDialog
 
 	before(async () => {
 		const g = globalThis as any
@@ -542,15 +627,32 @@ describe('src/dialog/create.ts & src/dialog/task-form.ts', () => {
 		}
 		activeDocument = buildCreateDocumentDom().root
 		g.document = {
+			get body() { return activeDocument },
+			activeElement: null,
 			getElementById: (id: string) => activeDocument.querySelector(`#${id}`),
 			querySelector: (sel: string) => activeDocument.querySelector(sel),
 			querySelectorAll: (sel: string) => activeDocument.querySelectorAll(sel),
 			createElement: (tag: string) => makeElement(tag),
 			importNode: (node: FakeNode) => node.cloneDeep(),
-			addEventListener: () => { },
+			addEventListener: (type: string, fn: (e: any) => void) => {
+				const arr = docListeners.get(type) || []
+				arr.push(fn)
+				docListeners.set(type, arr)
+			},
+			removeEventListener: (type: string, fn: (e: any) => void) => {
+				const arr = docListeners.get(type)
+				if (!arr) return
+				const idx = arr.indexOf(fn)
+				if (idx !== -1) arr.splice(idx, 1)
+			},
+			dispatchEvent: (event: any) => {
+				if (!event.target) event.target = activeDocument
+				for (const fn of [...(docListeners.get(event.type) || [])]) fn(event)
+				return !event.defaultPrevented
+			},
 		}
 
-		// Prevent auto-init when importing create.ts by clearing activeDocument temporarily
+		// Prevent auto-init when importing create.ts / edit.ts by clearing activeDocument temporarily
 		const savedActive = activeDocument
 		activeDocument = new FakeNode()
 		const tfMod = await import('../../src/dialog/task-form.js')
@@ -558,6 +660,8 @@ describe('src/dialog/create.ts & src/dialog/task-form.ts', () => {
 		const createMod = await import('../../src/dialog/create.js')
 		parseCreateDialogParams = createMod.parseCreateDialogParams
 		initCreateDialog = createMod.initCreateDialog
+		const editMod = await import('../../src/dialog/edit.js')
+		initEditDialog = editMod.initEditDialog
 		activeDocument = savedActive
 	})
 
@@ -580,6 +684,8 @@ describe('src/dialog/create.ts & src/dialog/task-form.ts', () => {
 	})
 
 	afterEach(async () => {
+		docListeners.clear()
+		;(globalThis as any).document.activeElement = null
 		webextEnv.browser.tabs.query = origTabsQuery
 		webextEnv.browser.tabs.get = origTabsGet
 		webextEnv.browser.tabs.executeScript = origTabsExecuteScript
@@ -967,5 +1073,236 @@ describe('src/dialog/create.ts & src/dialog/task-form.ts', () => {
 		placeholderSelect.value = '%title'
 		placeholderSelect.dispatchEvent(new FakeEvent('change', { bubbles: true }))
 		assert.equal(filenameInput.value, '%title - *name*')
+	})
+})
+
+describe('src/dialog/edit.ts Enter submission and focus behavior', () => {
+	let origDocument: any
+	let origHTMLElement: any
+	let origHTMLFormElement: any
+	let origHTMLTableRowElement: any
+	let origCustomElements: any
+	let origCustomEvent: any
+	let origCSS: any
+	let origLocation: any
+	let origSendMessage: any
+	let origConnect: any
+	let initEditDialog!: typeof import('../../src/dialog/edit.js').initEditDialog
+
+	before(async () => {
+		const g = globalThis as any
+		origDocument = g.document
+		origHTMLElement = g.HTMLElement
+		origHTMLFormElement = g.HTMLFormElement
+		origHTMLTableRowElement = g.HTMLTableRowElement
+		origCustomElements = g.customElements
+		origCustomEvent = g.CustomEvent
+		origCSS = g.CSS
+		origLocation = g.location
+		origSendMessage = webextEnv.browser.runtime.sendMessage
+		origConnect = (webextEnv.browser.runtime as any).connect
+
+		g.HTMLElement = FakeHTMLElement
+		g.HTMLFormElement = FakeHTMLFormElement
+		g.HTMLTableRowElement = FakeHTMLTableRowElement
+		g.CustomEvent = FakeEvent
+		g.CSS = { escape: (s: string) => s }
+		g.customElements = {
+			define(name: string, ctor: any, options?: { extends?: string }) {
+				registry.set(name, { ctor, options })
+			},
+		}
+		activeDocument = new FakeNode()
+		g.document = {
+			get body() { return activeDocument },
+			activeElement: null,
+			getElementById: (id: string) => activeDocument.querySelector(`#${id}`),
+			querySelector: (sel: string) => activeDocument.querySelector(sel),
+			querySelectorAll: (sel: string) => activeDocument.querySelectorAll(sel),
+			createElement: (tag: string) => makeElement(tag),
+			importNode: (node: FakeNode) => node.cloneDeep(),
+			addEventListener: (type: string, fn: (e: any) => void) => {
+				const arr = docListeners.get(type) || []
+				arr.push(fn)
+				docListeners.set(type, arr)
+			},
+			removeEventListener: (type: string, fn: (e: any) => void) => {
+				const arr = docListeners.get(type)
+				if (!arr) return
+				const idx = arr.indexOf(fn)
+				if (idx !== -1) arr.splice(idx, 1)
+			},
+			dispatchEvent: (event: any) => {
+				if (!event.target) event.target = activeDocument
+				for (const fn of [...(docListeners.get(event.type) || [])]) fn(event)
+				return !event.defaultPrevented
+			},
+		}
+
+		await import('../../src/dialog/task-form.js')
+		const editMod = await import('../../src/dialog/edit.js')
+		initEditDialog = editMod.initEditDialog
+	})
+
+	after(() => {
+		const g = globalThis as any
+		g.document = origDocument
+		g.HTMLElement = origHTMLElement
+		g.HTMLFormElement = origHTMLFormElement
+		g.HTMLTableRowElement = origHTMLTableRowElement
+		g.customElements = origCustomElements
+		g.CustomEvent = origCustomEvent
+		g.CSS = origCSS
+		g.location = origLocation
+		webextEnv.browser.runtime.sendMessage = origSendMessage
+	})
+
+	afterEach(() => {
+		docListeners.clear()
+		;(globalThis as any).document.activeElement = null
+		;(globalThis as any).location = origLocation
+		;(globalThis as any).localStorage.removeItem('filenamePreset./dialog/edit.html')
+		webextEnv.browser.runtime.sendMessage = origSendMessage
+		;(webextEnv.browser.runtime as any).connect = origConnect
+	})
+
+	it('focuses submit button on open and submits via Enter from body or select, while sparing Cancel and readonly', async () => {
+		const root = makeElement('body')
+		const form = buildTaskFormDom()
+		root.appendChild(form)
+		activeDocument = root
+		;(globalThis as any).location = new URL('moz-extension://id/dialog/edit.html')
+
+		const createdPayloads: any[] = []
+		webextEnv.browser.runtime.sendMessage = async (msg: any) => {
+			if (msg?.remoteProxyId === 'BackgroundRemote' && msg?.name === 'createTasks') {
+				createdPayloads.push(...msg.args[0])
+				return msg.args[0].map((_: any, i: number) => ({ outcome: 'created', taskId: i + 1 }))
+			}
+			return origSendMessage(msg)
+		}
+
+		const { cleanup } = await initEditDialog('moz-extension://id/dialog/edit.html?url=https%3A%2F%2Fexample.com%2Fapp.zip')
+		try {
+			const submitBtn = form.querySelector('.submit')!
+			const cancelBtn = form.querySelector('.cancel')!
+			const presetSelect = form.querySelector('.filename-preset-select')!
+			assert.equal((globalThis as any).document.activeElement, submitBtn)
+
+			// Enter on body triggers submit
+			;(globalThis as any).document.dispatchEvent(new FakeEvent('keydown', { key: 'Enter', bubbles: true }))
+			await new Promise(r => setTimeout(r, 10))
+			assert.equal(createdPayloads.length, 1)
+
+			// Enter on preset <select> triggers submit
+			presetSelect.dispatchEvent(new FakeEvent('keydown', { key: 'Enter', bubbles: true }))
+			await new Promise(r => setTimeout(r, 10))
+			assert.equal(createdPayloads.length, 2)
+
+			// Enter during IME composition or on Cancel button does NOT trigger submit
+			presetSelect.dispatchEvent(new FakeEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true }))
+			cancelBtn.dispatchEvent(new FakeEvent('keydown', { key: 'Enter', bubbles: true }))
+			await new Promise(r => setTimeout(r, 10))
+			assert.equal(createdPayloads.length, 2)
+
+			// Readonly mode does NOT submit on Enter
+			form.classList.add('readonly')
+			;(globalThis as any).document.dispatchEvent(new FakeEvent('keydown', { key: 'Enter', bubbles: true }))
+			await new Promise(r => setTimeout(r, 10))
+			assert.equal(createdPayloads.length, 2)
+		} finally {
+			cleanup()
+		}
+	})
+
+	it('defaults to highest-scoring Top 5 suggestion on open, supports human override, preserves ?id= tasks, and keeps preset memory', async () => {
+		await webextEnv.setStorage({ filenameTemplate: '*name*', filenameMissingTitleMode: 'strip' })
+		const ls = (globalThis as any).localStorage
+		ls.setItem('filenamePreset./dialog/edit.html', 'hostFolder')
+
+		// 1) Monitor prompt with low-entropy filename + descriptive tabTitle:
+		//    Top 5 suggestion (%title - *name*) wins even though hostFolder was remembered,
+		//    and Monitor's prefilled name remains visible in .original-filename-label.
+		const root1 = makeElement('body')
+		const form1 = buildTaskFormDom()
+		root1.appendChild(form1)
+		activeDocument = root1
+		;(globalThis as any).location = new URL('moz-extension://id/dialog/edit.html')
+		;(webextEnv.browser.runtime as any).connect = () => ({ postMessage: () => { } })
+
+		const { cleanup: cleanup1 } = await initEditDialog(
+			'moz-extension://id/dialog/edit.html?portName=m1&url=https%3A%2F%2Fcdn.example.com%2Fdownload%3Fid%3D99&tabTitle=Release%20Notes&substituteFilename=download.zip&filenameTemplate=download.zip'
+		)
+		try {
+			const filenameInput = form1.querySelector('[data-key="filenameTemplate"]')!
+			const suggestionSelect = form1.querySelector('.filename-suggestion-select')!
+			const presetSelect = form1.querySelector('.filename-preset-select')!
+			const origLabel = form1.querySelector('.original-filename-label')!
+			const origVal = form1.querySelector('.original-filename')!
+
+			assert.equal(filenameInput.value, '%title - *name*')
+			assert.equal(presetSelect.value, 'titlePrefix')
+			assert.equal(suggestionSelect.value, '%title - *name*')
+			assert.equal(origLabel.hidden, false)
+			assert.equal(origVal.textContent, 'download.zip')
+			// Global setting was not mutated and remembered preset was not wiped by auto-default
+			assert.equal(webextEnv.getStorage().filenameTemplate, '*name*')
+			assert.equal(ls.getItem('filenamePreset./dialog/edit.html'), 'hostFolder')
+
+			// Human override via suggestion combo updates input and preset selector
+			suggestionSelect.value = '%title/*name*'
+			suggestionSelect.dispatchEvent(new FakeEvent('change', { bubbles: true }))
+			assert.equal(filenameInput.value, '%title/*name*')
+			assert.equal(presetSelect.value, 'titleFolder')
+			assert.equal(ls.getItem('filenamePreset./dialog/edit.html'), 'titleFolder')
+
+			// Selecting neutral "Apply preset..." clears remembered preset
+			presetSelect.value = ''
+			presetSelect.dispatchEvent(new FakeEvent('change', { bubbles: true }))
+			assert.equal(ls.getItem('filenamePreset./dialog/edit.html'), null)
+
+			// Re-selecting a preset remembers it; typing custom value clears memory
+			presetSelect.value = 'dateFolder'
+			presetSelect.dispatchEvent(new FakeEvent('change', { bubbles: true }))
+			assert.equal(ls.getItem('filenamePreset./dialog/edit.html'), 'dateFolder')
+			filenameInput.value = 'custom-name.zip'
+			filenameInput.dispatchEvent(new FakeEvent('input', { bubbles: true }))
+			assert.equal(presetSelect.value, '')
+			assert.equal(suggestionSelect.value, '')
+			assert.equal(ls.getItem('filenamePreset./dialog/edit.html'), null)
+		} finally {
+			cleanup1()
+		}
+
+		// 2) Existing task (?id=7) preserves its stored filenameTemplate
+		const root2 = makeElement('body')
+		const form2 = buildTaskFormDom()
+		root2.appendChild(form2)
+		activeDocument = root2
+		webextEnv.browser.runtime.sendMessage = async (msg: any) => {
+			if (msg?.remoteProxyId === 'BackgroundRemote' && msg?.name === 'getTaskData') {
+				return {
+					id: 7,
+					type: 'MultithreadedTask',
+					state: 'paused',
+					url: 'https://cdn.example.com/download.zip',
+					tabTitle: 'Release Notes',
+					filenameTemplate: 'kept-custom.zip',
+					creationDate: new Date(2026, 11, 7),
+					inum: 1,
+					maxThreads: 4,
+					minChunkSize: 1024,
+					maxRetries: 5,
+				}
+			}
+			return origSendMessage(msg)
+		}
+		const { cleanup: cleanup2 } = await initEditDialog('moz-extension://id/dialog/edit.html?id=7')
+		try {
+			const filenameInput2 = form2.querySelector('[data-key="filenameTemplate"]')!
+			assert.equal(filenameInput2.value, 'kept-custom.zip')
+		} finally {
+			cleanup2()
+		}
 	})
 })

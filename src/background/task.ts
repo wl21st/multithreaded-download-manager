@@ -200,7 +200,7 @@ export abstract class Task<Data extends TaskData = TaskData> {
 	editData(data: Partial<Data>) {
 		if (!TaskData.isEditable(this.data)) return
 		if (data.url !== undefined && data.url !== this.data.url)
-			data = { ...data, submittedUrl: data.url }
+			data = { substituteFilename: undefined, filenameMetadata: undefined, ...data, submittedUrl: data.url }
 		// Retained payload metadata is immutable until explicit Reset.
 		if (this.data.finalizationReady)
 			data = { filenameTemplate: data.filenameTemplate ?? this.data.filenameTemplate } as Partial<Data>

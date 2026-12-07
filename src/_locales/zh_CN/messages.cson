@@ -578,3 +578,7 @@ filenameTaskPresetPlaceholder:
 	message: '应用预设…'
 filenameInsertPlaceholder:
 	message: '插入占位符…'
+filenameSuggestions:
+	message: '建议名称：'
+filenameSuggestionCustom:
+	message: '自定义 / 手动输入'
