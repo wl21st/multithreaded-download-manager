@@ -1345,6 +1345,7 @@ describe('src/dialog/edit.ts Enter submission and focus behavior', () => {
 			const initPromise = initEditDialog('moz-extension://id/dialog/edit.html?url=https%3A%2F%2Fexample.com%2Ffast.zip')
 			// While init is pending, form is hidden via .initializing, submit is disabled, and early Enter is ignored
 			assert.equal(form.classList.contains('initializing'), true)
+			assert.equal(form.hidden, true)
 			assert.equal(submitBtn.disabled, true)
 			assert.equal(maxThreadsInput.value, '')
 
@@ -1377,6 +1378,7 @@ describe('src/dialog/edit.ts Enter submission and focus behavior', () => {
 				assert.equal(storageGets, 0)
 				assert.equal(platformInfoCalls, 0)
 				assert.equal(form.classList.contains('initializing'), false)
+				assert.equal(form.hidden, false)
 				assert.equal(submitBtn.disabled, false)
 				assert.equal(maxThreadsInput.value, '4')
 				assert.equal((globalThis as any).document.activeElement, submitBtn)
@@ -1391,6 +1393,45 @@ describe('src/dialog/edit.ts Enter submission and focus behavior', () => {
 		} finally {
 			webextEnv.browser.storage.local.get = origStorageGet
 			webextEnv.browser.runtime.getPlatformInfo = origGetPlatformInfo
+		}
+	})
+
+	it('keeps the Edit form unready when both task initialization requests fail', async () => {
+		const form = buildTaskFormDom()
+		const root = makeElement('body')
+		const failure = makeElement('div')
+		failure.id = 'edit-init-failure'
+		failure.hidden = true
+		const dismiss = makeElement('button')
+		dismiss.type = 'button'
+		failure.appendChild(dismiss)
+		root.appendChild(form)
+		root.appendChild(failure)
+		activeDocument = root
+		;(globalThis as any).location = new URL('moz-extension://id/dialog/edit.html')
+
+		const initializeCalls: string[] = []
+		webextEnv.resetRecorded()
+		webextEnv.browser.runtime.sendMessage = async msg => {
+			if (msg.name === 'getEditDialogInitData' || msg.name === 'getTaskData') {
+				initializeCalls.push(msg.name)
+				throw new Error('Task data unavailable')
+			}
+			return origSendMessage(msg)
+		}
+
+		const { cleanup } = await initEditDialog('moz-extension://id/dialog/edit.html?id=7')
+		try {
+			assert.deepEqual(initializeCalls, ['getEditDialogInitData', 'getTaskData'])
+			assert.equal(form.hidden, true)
+			assert.equal(form.querySelector('.submit')!.disabled, true)
+			assert.equal(failure.hidden, false)
+			assert.equal((globalThis as any).document.activeElement, dismiss)
+			dismiss.click()
+			await new Promise(resolve => setTimeout(resolve, 0))
+			assert.equal(recorded.windowsRemoveCalls.length, 1)
+		} finally {
+			cleanup()
 		}
 	})
 })

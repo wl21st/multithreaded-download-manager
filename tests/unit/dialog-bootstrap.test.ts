@@ -5,6 +5,8 @@ import * as path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { webextEnv } from '../helpers/webext-env.js'
 import { SimpleStorage } from '../../src/util/storage.js'
+import { registerRemoteHandler } from '../../src/util/webext/remote.js'
+import { backgroundRemote } from '../../src/common/common.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const repoRoot = fs.existsSync(path.resolve(__dirname, '../../src/_locales/en/messages.cson'))
@@ -36,8 +38,11 @@ class MockEl {
 		return this.attributes.get(name) ?? null
 	}
 	appendChild(child: MockEl) {
+		return this.insertBefore(child, null)
+	}
+	insertBefore(child: MockEl, next: MockEl | null) {
 		child.parent = this
-		this.children.push(child)
+		this.children.splice(next ? this.children.indexOf(next) : this.children.length, 0, child)
 		return child
 	}
 	remove() {
@@ -66,8 +71,9 @@ describe('dialog bootstrap performance (Settings customCSS, theme-preload, openP
 	let origWindowsCreate: any
 	let origWindowsGetLastFocused: any
 
-	let migrateCustomCSSFromLegacyIDB!: typeof import('../../src/common/get-custom-css.js').migrateCustomCSSFromLegacyIDB
-	let CUSTOM_CSS_CACHE_KEY!: typeof import('../../src/common/get-custom-css.js').CUSTOM_CSS_CACHE_KEY
+	let CUSTOM_CSS_CACHE_KEY!: typeof import('../../src/background/custom-css.js').CUSTOM_CSS_CACHE_KEY
+	let getCustomCSS!: typeof import('../../src/background/custom-css.js').getCustomCSS
+	let customCSSHandler: ReturnType<typeof registerRemoteHandler>
 	let applyBaseAppearance!: typeof import('../../src/common/base.js').applyBaseAppearance
 	let THEME_CACHE_KEY!: typeof import('../../src/common/base.js').THEME_CACHE_KEY
 	let initCustomCSSPage!: typeof import('../../src/options/custom-css.js').initCustomCSSPage
@@ -84,9 +90,10 @@ describe('dialog bootstrap performance (Settings customCSS, theme-preload, openP
 		origWindowsGetLastFocused = webextEnv.browser.windows.getLastFocused
 
 		g.location = new URL('moz-extension://test-extension-id/background/background.html')
-		const getCssMod = await import('../../src/common/get-custom-css.js')
-		migrateCustomCSSFromLegacyIDB = getCssMod.migrateCustomCSSFromLegacyIDB
+		const getCssMod = await import('../../src/background/custom-css.js')
 		CUSTOM_CSS_CACHE_KEY = getCssMod.CUSTOM_CSS_CACHE_KEY
+		getCustomCSS = getCssMod.getCustomCSS
+		customCSSHandler = registerRemoteHandler({ getCustomCSS, setCustomCSS: getCssMod.setCustomCSS }, 'BackgroundRemote')
 		const baseMod = await import('../../src/common/base.js')
 		applyBaseAppearance = baseMod.applyBaseAppearance
 		THEME_CACHE_KEY = baseMod.THEME_CACHE_KEY
@@ -102,6 +109,7 @@ describe('dialog bootstrap performance (Settings customCSS, theme-preload, openP
 	})
 
 	after(() => {
+		customCSSHandler.destroy()
 		const g = globalThis as any
 		g.document = origDocument
 		g.location = origLocation
@@ -121,31 +129,46 @@ describe('dialog bootstrap performance (Settings customCSS, theme-preload, openP
 		localStorage.clear()
 	})
 
-	it('migrates legacy customCSS from etc IndexedDB once and skips IndexedDB on subsequent loads', async () => {
+	it('serializes startup migration, page reads, and a clear without restoring legacy CSS', async () => {
+		const legacyCSS = 'body { border: 2px solid red; }'
 		const etc = await SimpleStorage.create('etc')
-		await etc.set('customCSS', 'body { border: 2px solid red; }')
+		await etc.set('customCSS', legacyCSS)
 		etc.close()
 
 		const origOpen = indexedDB.open.bind(indexedDB)
+		const origDatabases = indexedDB.databases.bind(indexedDB)
+		let signalRead!: () => void
+		const reading = new Promise<void>(resolve => { signalRead = resolve })
+		let resumeRead!: () => void
+		const delayed = new Promise<void>(resolve => { resumeRead = resolve })
 		let openCount = 0
-		;(indexedDB as any).open = (...args: any[]) => {
-			if (args[0] === 'etc') openCount++
-			return (origOpen as any)(...args)
+		indexedDB.databases = async () => {
+			signalRead()
+			await delayed
+			return origDatabases()
+		}
+		indexedDB.open = (name, version) => {
+			if (name === 'etc') openCount++
+			return origOpen(name, version)
 		}
 		try {
-			const migrated = await migrateCustomCSSFromLegacyIDB()
-			assert.equal(migrated, 'body { border: 2px solid red; }')
-			assert.equal(openCount, 1)
-			assert.equal(webextEnv.getStorage().customCSS, 'body { border: 2px solid red; }')
+			const startup = getCustomCSS()
+			await reading
+			const pageRead = backgroundRemote.getCustomCSS()
+			const clear = backgroundRemote.setCustomCSS('')
+			const laterPageRead = backgroundRemote.getCustomCSS()
+			resumeRead()
+			assert.deepEqual(await Promise.all([startup, pageRead, clear, laterPageRead]), [
+				legacyCSS, legacyCSS, undefined, '',
+			])
 			assert.equal(webextEnv.getStorage().customCSSMigrated, true)
-			assert.equal(localStorage.getItem(CUSTOM_CSS_CACHE_KEY), 'body { border: 2px solid red; }')
-
-			// Subsequent call sees customCSSMigrated=true and never touches IndexedDB
-			const second = await migrateCustomCSSFromLegacyIDB()
-			assert.equal(second, 'body { border: 2px solid red; }')
+			assert.equal(webextEnv.getStorage().customCSS, '')
+			assert.equal(localStorage.getItem(CUSTOM_CSS_CACHE_KEY), null)
 			assert.equal(openCount, 1)
 		} finally {
-			;(indexedDB as any).open = origOpen
+			resumeRead()
+			indexedDB.open = origOpen
+			indexedDB.databases = origDatabases
 		}
 	})
 
@@ -182,6 +205,7 @@ describe('dialog bootstrap performance (Settings customCSS, theme-preload, openP
 		assert.equal(localStorage.getItem(CUSTOM_CSS_CACHE_KEY), 'body { margin: 4px; }')
 
 		textarea.value = ''
+		textarea.dispatch('input')
 		save.click()
 		await new Promise(r => setTimeout(r, 5))
 		assert.equal(webextEnv.getStorage().customCSS, '')
@@ -189,7 +213,6 @@ describe('dialog bootstrap performance (Settings customCSS, theme-preload, openP
 	})
 
 	it('pre-applies cached theme and customCSS before body paint and reconciles updates cleanly', async () => {
-		localStorage.setItem(THEME_CACHE_KEY, 'dark')
 		localStorage.setItem(CUSTOM_CSS_CACHE_KEY, 'body { color: cyan; }')
 
 		const head = new MockEl('HEAD')
@@ -211,11 +234,10 @@ describe('dialog bootstrap performance (Settings customCSS, theme-preload, openP
 		)
 		;(0, eval)(preloadCode)
 
-		assert.equal(htmlEl.dataset.theme, 'dark')
-		assert.equal(doc.getElementById('theme-stylesheet')?.getAttribute('href'), '/common/theme/dark.css')
+		assert.equal(doc.getElementById('theme-stylesheet'), null)
 		assert.equal(doc.getElementById('custom-css-style')?.textContent, 'body { color: cyan; }')
 
-		// Reconcile switching back to default theme and clearing custom CSS without touching IndexedDB
+		// Reconcile enabling dark mode after the preload inserted only the custom style.
 		const origOpen = indexedDB.open.bind(indexedDB)
 		let openCount = 0
 		;(indexedDB as any).open = (...args: any[]) => {
@@ -223,6 +245,14 @@ describe('dialog bootstrap performance (Settings customCSS, theme-preload, openP
 			return (origOpen as any)(...args)
 		}
 		try {
+			await applyBaseAppearance({
+				theme: 'dark', customCSS: 'body { color: cyan; }', customCSSMigrated: true,
+			}, false)
+			assert.equal(htmlEl.dataset.theme, 'dark')
+			assert.equal(doc.getElementById('theme-stylesheet')?.getAttribute('href'), '/common/theme/dark.css')
+			assert.deepEqual(head.children.map(el => el.id), ['theme-stylesheet', 'custom-css-style'])
+
+			await webextEnv.setStorage({ customCSS: '', customCSSMigrated: true })
 			await applyBaseAppearance({ theme: '', customCSS: '', customCSSMigrated: true }, false)
 			assert.equal(openCount, 0)
 			assert.equal(htmlEl.dataset.theme, '')

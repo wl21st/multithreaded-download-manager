@@ -550,10 +550,11 @@ let contextMenuSearch: Element | null
 const contextMenuEventProcessed = new WeakSet<Event>()
 
 document.body.addEventListener('contextmenu', event => {
+	const target = event.target as Element
+	if (!target || editModalEl?.contains(target)) return
+
 	browser.menus.overrideContext({ showDefaults: false })
 	contextMenuTarget = undefined
-	const target = event.target as Element
-	if (!target) return
 
 	contextMenuTask = target.closest('.task') as XTaskElement | null
 	if (contextMenuTask) contextMenuTarget = contextMenuTask

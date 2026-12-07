@@ -1,6 +1,6 @@
 import { backgroundRemote, getPlatformOS } from "../common/common.js";
 import {
-	EDIT_DIALOG_SETTINGS_KEYS, EditDialogSettings, remoteSettings, Settings,
+	EDIT_DIALOG_SETTINGS_KEYS, remoteSettings, Settings,
 } from "../common/settings.js";
 import { TaskData } from "../common/task-data.js";
 import {
@@ -14,11 +14,13 @@ import { TaskFormElement } from "../dialog/task-form.js";
 
 const EDIT_MODAL_SETTINGS_SET = new Set<string>(EDIT_DIALOG_SETTINGS_KEYS)
 
-async function loadPanelEditContext(): Promise<EditSuggestionInitData> {
-	try {
-		const initData = await backgroundRemote.getEditDialogInitData()
-		if (initData) return initData
-	} catch { }
+async function loadPanelEditContext(refreshSettings: boolean): Promise<EditSuggestionInitData> {
+	if (!refreshSettings) {
+		try {
+			const initData = await backgroundRemote.getEditDialogInitData()
+			if (initData) return initData
+		} catch { }
+	}
 
 	const [loadedSettings, os] = await Promise.all([
 		remoteSettings.load(EDIT_DIALOG_SETTINGS_KEYS as unknown as (keyof Settings)[]).catch(() => new Settings()),
@@ -44,16 +46,21 @@ export function createPanelEditModal(modal: HTMLElement) {
 	let suggestions: ReturnType<typeof createFilenameSuggestionsUpdater> | undefined
 	let isReady = false
 	let activeTaskId: number | undefined
+	let pendingTaskId: number | undefined
 	let openRequestId = 0
+	let previousFocus: HTMLElement | undefined
+	let panelControls: Element[] = []
 
-	const ensureContext = () => {
-		if (cachedContext) return Promise.resolve(cachedContext)
+	const ensureContext = (refreshSettings = false) => {
 		if (!inFlightContext) {
-			inFlightContext = loadPanelEditContext().then(ctx => {
-				cachedContext = ctx
-				inFlightContext = undefined
+			const request = loadPanelEditContext(refreshSettings).then(ctx => {
+				if (inFlightContext === request) {
+					cachedContext = ctx
+					inFlightContext = undefined
+				}
 				return ctx
 			})
+			inFlightContext = request
 		}
 		return inFlightContext
 	}
@@ -67,22 +74,10 @@ export function createPanelEditModal(modal: HTMLElement) {
 	) => {
 		if (areaName !== 'local') return
 		if (!Object.keys(changes).some(k => EDIT_MODAL_SETTINGS_SET.has(k))) return
-		if (!cachedContext) {
-			inFlightContext = undefined
-			return
-		}
-		const nextSettings = { ...cachedContext.settings }
-		for (const [k, change] of Object.entries(changes)) {
-			if (EDIT_MODAL_SETTINGS_SET.has(k)) {
-				;(nextSettings as Record<string, unknown>)[k] = change.newValue
-			}
-		}
-		cachedContext = { ...cachedContext, settings: nextSettings }
-		if (changes.legacyFilenameDetectNonStandardURLEncoded || changes.legacyFilenameEncoding) {
-			cachedContext = undefined
-			inFlightContext = undefined
-			void ensureContext()
-		}
+		cachedContext = undefined
+		inFlightContext = undefined
+		// Read storage directly because the background may still be processing this event.
+		void ensureContext(true)
 	}
 	browser.storage.onChanged.addListener(onStorageChanged)
 
@@ -96,12 +91,17 @@ export function createPanelEditModal(modal: HTMLElement) {
 		openRequestId++
 		isReady = false
 		activeTaskId = undefined
-		const active = (document as { activeElement?: Node | null }).activeElement as HTMLElement | null
-		if (active && modal.contains?.(active)) active.blur?.()
+		pendingTaskId = undefined
+		const active = document.activeElement as HTMLElement | null
+		if (active && modal.contains(active)) active.blur()
 		suggestions?.clear()
 		if (formInitialized) taskForm.resetForTaskLoad()
 		modal.hidden = true
 		document.body?.classList?.remove('editing-task')
+		for (const control of panelControls) control.removeAttribute('inert')
+		panelControls = []
+		previousFocus?.focus()
+		previousFocus = undefined
 	}
 
 	const onKeyDown = (event: KeyboardEvent) => {
@@ -109,6 +109,22 @@ export function createPanelEditModal(modal: HTMLElement) {
 		if (event.key === 'Escape' && !event.defaultPrevented && !event.isComposing) {
 			event.preventDefault()
 			close()
+			return
+		}
+		if (event.key === 'Tab' && !event.defaultPrevented &&
+			!event.ctrlKey && !event.altKey && !event.metaKey) {
+			// Wrap at the dialog edges, including in Firefox versions without inert.
+			const focusable = Array.from(modal.querySelectorAll<HTMLElement>(
+				'button, input, select, textarea, a[href], summary, [tabindex]',
+			)).filter(el => el.tabIndex >= 0 && !el.matches(':disabled') &&
+				el.getClientRects().length > 0 && getComputedStyle(el).visibility === 'visible')
+			const current = focusable.indexOf(document.activeElement as HTMLElement)
+			const boundary = event.shiftKey ? 0 : focusable.length - 1
+			if (current < 0 || current === boundary) {
+				event.preventDefault()
+				const next = event.shiftKey ? focusable[focusable.length - 1] : focusable[0]
+				next?.focus()
+			}
 			return
 		}
 		onEnterKeyDown(event)
@@ -122,8 +138,13 @@ export function createPanelEditModal(modal: HTMLElement) {
 
 	const open = async (taskId: number, data: TaskData) => {
 		const reqId = ++openRequestId
-		const context = cachedContext ?? await ensureContext()
-		if (reqId !== openRequestId) return
+		pendingTaskId = taskId
+		while (!cachedContext) {
+			await ensureContext()
+			if (reqId !== openRequestId) return
+		}
+		const context = cachedContext
+		pendingTaskId = undefined
 
 		if (!formInitialized) {
 			formInitialized = true
@@ -144,6 +165,13 @@ export function createPanelEditModal(modal: HTMLElement) {
 		isReady = true
 		const isReadonly = taskForm.classList.contains('readonly')
 		if (submitButton) submitButton.disabled = isReadonly
+		if (modal.hidden) {
+			const active = document.activeElement
+			previousFocus = active instanceof HTMLElement && active !== document.body ? active : undefined
+			panelControls = Array.from(modal.parentElement!.children)
+				.filter(el => el !== modal && !el.hasAttribute('inert'))
+			for (const control of panelControls) control.setAttribute('inert', '')
+		}
 		modal.hidden = false
 		document.body?.classList?.add('editing-task')
 		if (isReadonly) closeButton?.focus?.()
@@ -154,7 +182,7 @@ export function createPanelEditModal(modal: HTMLElement) {
 		open,
 		close,
 		handleTaskRemoved(id: number) {
-			if (activeTaskId === id) close()
+			if (activeTaskId === id || pendingTaskId === id) close()
 		},
 		get activeTaskId() { return activeTaskId },
 		cleanup() {

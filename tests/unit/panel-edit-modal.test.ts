@@ -2,6 +2,8 @@ import { describe, it, before, after, afterEach } from 'node:test'
 import assert from 'node:assert/strict'
 import { webextEnv, recorded } from '../helpers/webext-env.js'
 import { TaskData } from '../../src/common/task-data.js'
+import { Settings } from '../../src/common/settings.js'
+import type { EditDialogInitData } from '../../src/background/background.js'
 
 class FakeClassList {
 	private set = new Set<string>()
@@ -443,6 +445,7 @@ describe('src/panel/edit-modal.ts in-panel Edit modal', () => {
 				url: 'https://example.com/b.zip',
 				filenameTemplate: '*name*',
 				filename: 'b.zip',
+				totalSize: 123,
 				maxThreads: 4,
 				minChunkSize: 1024,
 				maxRetries: 5,
@@ -455,6 +458,10 @@ describe('src/panel/edit-modal.ts in-panel Edit modal', () => {
 			assert.equal(dom.form.querySelector('[data-key="url"]')!.readOnly, false)
 			assert.equal(dom.form.querySelector('.submit')!.disabled, false)
 			assert.equal(activeDoc.activeElement, dom.form.querySelector('.submit'))
+			const url = dom.form.querySelector('[data-key="url"]')!
+			const fileSize = dom.form.querySelector('.file-size-span')!
+			url.dispatchEvent(new FakeEvent('input'))
+			assert.equal(fileSize.classList.contains('obsolete'), true)
 
 			// Enter submits editTaskData(2, ...) and closes modal cleanly
 			activeDoc.dispatchEvent(new FakeEvent('keydown', { key: 'Enter', bubbles: true }))
@@ -468,12 +475,70 @@ describe('src/panel/edit-modal.ts in-panel Edit modal', () => {
 			// 3) External task removal closes modal when editing that task
 			await modalCtrl.open(3, { ...taskB, url: 'https://example.com/c.zip' })
 			assert.equal(dom.modal.hidden, false)
+			assert.equal(fileSize.classList.contains('obsolete'), false)
+			url.dispatchEvent(new FakeEvent('input'))
+			assert.equal(fileSize.classList.contains('obsolete'), true)
 			modalCtrl.handleTaskRemoved(999)
 			assert.equal(dom.modal.hidden, false)
 			modalCtrl.handleTaskRemoved(3)
 			assert.equal(dom.modal.hidden, true)
 		} finally {
 			modalCtrl.cleanup()
+		}
+	})
+
+	it('cancels an Edit request whose task is removed while context is pending', async () => {
+		const dom = buildPanelEditModalDom()
+		activeDoc.body = dom.body
+		let finish!: (ctx: EditDialogInitData) => void
+		const delayed = new Promise<EditDialogInitData>(resolve => { finish = resolve })
+		webextEnv.browser.runtime.sendMessage = msg =>
+			msg.name === 'getEditDialogInitData' ? delayed : origSendMessage(msg)
+
+		const modalCtrl = createPanelEditModal(dom.modal as any)
+		try {
+			const open = modalCtrl.open(42, { ...TaskData.default(), state: 'paused' })
+			modalCtrl.handleTaskRemoved(42)
+			finish({ settings: new Settings(), os: 'mac', fallbackEncoding: 'UTF-8' })
+			await open
+			assert.equal(dom.modal.hidden, true)
+			assert.equal(modalCtrl.activeTaskId, undefined)
+		} finally {
+			modalCtrl.cleanup()
+		}
+	})
+
+	it('ignores a delayed context response after a settings change', async () => {
+		const dom = buildPanelEditModalDom()
+		activeDoc.body = dom.body
+		let finish!: (ctx: EditDialogInitData) => void
+		const delayed = new Promise<EditDialogInitData>(resolve => { finish = resolve })
+		webextEnv.browser.runtime.sendMessage = msg =>
+			msg.name === 'getEditDialogInitData' ? delayed : origSendMessage(msg)
+
+		const modalCtrl = createPanelEditModal(dom.modal as any)
+		const task: TaskData = {
+			...TaskData.default(), state: 'paused',
+			url: 'https://example.com/Annual%20Budget.pdf', filenameTemplate: '*name*',
+		}
+		const assertPreview = () => {
+			const options = dom.form.querySelector('.filename-suggestion-select')!.children
+			const preview = options.filter(option => option.value === '*name*').pop()
+			assert.equal(preview?.textContent, 'Annual_20Budget.pdf')
+		}
+		try {
+			await webextEnv.setStorage({ legacyFilenameDetectURLEncoded: false })
+			await modalCtrl.open(1, task)
+			assertPreview()
+			modalCtrl.close()
+
+			finish({ settings: new Settings(), os: 'mac', fallbackEncoding: 'UTF-8' })
+			await new Promise(resolve => setTimeout(resolve, 0))
+			await modalCtrl.open(2, task)
+			assertPreview()
+		} finally {
+			modalCtrl.cleanup()
+			await webextEnv.clearStorage()
 		}
 	})
 })

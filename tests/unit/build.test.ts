@@ -162,6 +162,8 @@ describe('build.js', () => {
 				const preloadIdx = editHtml.indexOf('/common/theme-preload.js')
 				assert.ok(commonIdx !== -1 && formIdx > commonIdx && editIdx > formIdx && preloadIdx > editIdx)
 				assert.equal(editHtml.includes('disable-custom-css'), false)
+				assert.match(editHtml, /<form class="task-form initializing"[^>]* hidden>/)
+				assert.match(editHtml, /<button class="submit [^"]+" type="submit" disabled>/)
 
 				const customCssHtmlOut = path.join(tmpDir, 'custom-css.html')
 				await buildMod.compilePug(path.join(repoRoot, 'src/options/custom-css.pug'), customCssHtmlOut)

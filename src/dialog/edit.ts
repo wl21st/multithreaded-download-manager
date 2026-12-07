@@ -233,8 +233,13 @@ export async function initEditDialog(href = location.href) {
 
 	const taskForm = document.querySelector('.task-form') as TaskFormElement
 	const submitButton = taskForm.querySelector('.submit') as HTMLButtonElement | null
+	const failure = document.getElementById('edit-init-failure')
+	const failureCloseButton = failure?.querySelector('button')
+	failureCloseButton?.addEventListener('click', () => { void closeWindow() })
+
 	let formReady = false
 	taskForm.classList.add('initializing')
+	taskForm.hidden = true
 	if (submitButton) submitButton.disabled = true
 
 	const { focusSubmitIfAllowed, onKeyDown } = bindEditFormActions(
@@ -243,6 +248,13 @@ export async function initEditDialog(href = location.href) {
 		() => formReady,
 	)
 	document.addEventListener('keydown', onKeyDown)
+	const controller = {
+		taskForm,
+		cleanup: () => {
+			(document as { removeEventListener?: (type: string, fn: (e: KeyboardEvent) => void) => void })
+				.removeEventListener?.('keydown', onKeyDown)
+		},
+	}
 
 	const { searchParams } = new URL(href)
 	const taskId = searchParams.get('id') ? Number(searchParams.get('id')) : undefined
@@ -255,25 +267,23 @@ export async function initEditDialog(href = location.href) {
 	const urlInput = taskForm.querySelector<HTMLInputElement>('[data-key="url"]')!
 	const referrerInput = taskForm.querySelector<HTMLInputElement>('[data-key="referrer"]')!
 
-	const initDataPromise = loadEditInitData(taskId, portName)
-
-	let monitorPort: browser.runtime.Port | undefined
-	if (portName) {
-		monitorPort = browser.runtime.connect(undefined, { name: portName })
-		taskForm.classList.add('monitor')
-	}
-
-	taskForm.enableFilenamePresetMemory('filenamePreset./dialog/edit.html')
-
-	if (transferUrl !== null) urlInput.value = transferUrl
-	if (searchParams.has('referrer')) {
-		referrerInput.value = searchParams.get('referrer')!
-		if (!referrerInput.checkValidity()) referrerInput.value = ''
-	}
-
-	let shouldClose = false
 	try {
-		const initData = await initDataPromise
+		const monitorPort = portName ? browser.runtime.connect(undefined, { name: portName }) : undefined
+		if (monitorPort) taskForm.classList.add('monitor')
+
+		taskForm.enableFilenamePresetMemory('filenamePreset./dialog/edit.html')
+
+		if (transferUrl !== null) urlInput.value = transferUrl
+		if (searchParams.has('referrer')) {
+			referrerInput.value = searchParams.get('referrer')!
+			if (!referrerInput.checkValidity()) referrerInput.value = ''
+		}
+
+		const initData = await loadEditInitData(taskId, portName)
+		if (taskId !== undefined && !initData.taskData) {
+			void closeWindow()
+			return controller
+		}
 		taskForm.init({
 			os: initData.os,
 			showAddPaused: initData.settings.showAddPaused,
@@ -286,7 +296,7 @@ export async function initEditDialog(href = location.href) {
 				const button = taskForm.getElementsByClassName(
 					`continue-${type}`)[0] as HTMLButtonElement
 				button.addEventListener('click', () => {
-					monitorPort!.postMessage({
+					monitorPort.postMessage({
 						action: 'continue', type,
 						filenameTemplate: (taskForm.querySelector(
 							`[data-key="filenameTemplate"]`) as HTMLInputElement).value
@@ -300,15 +310,7 @@ export async function initEditDialog(href = location.href) {
 		}
 
 		if (taskId !== undefined) {
-			taskForm.classList.add('editing')
-			taskForm.submitData = () => { }
-			const data = initData.taskData
-			if (!data) {
-				shouldClose = true
-				void closeWindow()
-			} else {
-				populateExistingTaskForm(taskForm, taskId, data, initData, suggestions.update)
-			}
+			populateExistingTaskForm(taskForm, taskId, initData.taskData!, initData, suggestions.update)
 		} else {
 			await taskForm.loadDefaultNetworkOptions(initData.settings)
 			const initialUrl = urlInput.value
@@ -331,23 +333,19 @@ export async function initEditDialog(href = location.href) {
 
 		if (Number(searchParams.get('noRange')))
 			taskForm.classList.add('no-range')
-	} finally {
-		if (!shouldClose) {
-			formReady = true
-			const isReadonly = taskForm.classList.contains('readonly')
-			if (submitButton) submitButton.disabled = isReadonly
-			taskForm.classList.remove('initializing')
-			if (!isReadonly) focusSubmitIfAllowed()
-		}
-	}
 
-	return {
-		taskForm,
-		cleanup: () => {
-			(document as { removeEventListener?: (type: string, fn: (e: KeyboardEvent) => void) => void })
-				.removeEventListener?.('keydown', onKeyDown)
-		},
+		formReady = true
+		const isReadonly = taskForm.classList.contains('readonly')
+		if (submitButton) submitButton.disabled = isReadonly
+		taskForm.classList.remove('initializing')
+		taskForm.hidden = false
+		if (!isReadonly) focusSubmitIfAllowed()
+	} catch (error) {
+		console.error(error)
+		if (failure) failure.hidden = false
+		failureCloseButton?.focus()
 	}
+	return controller
 }
 
 if (typeof document !== 'undefined' &&

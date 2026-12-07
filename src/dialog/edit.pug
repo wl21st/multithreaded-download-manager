@@ -4,6 +4,9 @@ append head
 	link(rel="stylesheet" href="task-form.css")
 	link(rel="stylesheet" href="edit.css")
 append body
+	- var taskFormStartsHidden = true
 	include task-form.pug
+	#edit-init-failure(hidden)
+		p.warning-text(role='alert' data-i18n='e_unknownError')
+		button.dialog-button(type='button' data-i18n='close')
 	script(type='module' src='edit.js')
-	

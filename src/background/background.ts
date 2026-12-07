@@ -10,7 +10,7 @@ import { Task } from "./task.js";
 import { openPopupWindow, openOptions } from "./open-window.js";
 import { SimpleMutableFile } from "../util/storage.js";
 import { MultithreadedTask } from './multithreaded-task.js';
-import { migrateCustomCSSFromLegacyIDB } from '../common/get-custom-css.js';
+import { getCustomCSS, setCustomCSS } from './custom-css.js';
 import { localSettings, S } from './settings.js';
 import { EDIT_DIALOG_SETTINGS_KEYS, EditDialogSettings } from '../common/settings.js';
 import { filenameRequirementsInitialized, platformOS } from './filename-template.js';
@@ -119,15 +119,9 @@ export class BackgroundRemote {
 
 	playAllCompletedSound() { Task.playAllCompletedSound() }
 
-	async getCustomCSS() {
-		await localSettings.initialization
-		if (S.customCSSMigrated) return S.customCSS
-		return await migrateCustomCSSFromLegacyIDB({
-			currentCSS: S.customCSS,
-			migrated: S.customCSSMigrated,
-			save: patch => localSettings.post(patch),
-		})
-	}
+	getCustomCSS() { return getCustomCSS() }
+
+	setCustomCSS(css: string) { return setCustomCSS(css) }
 
 	async filenameSearchMenuItems() { return filenameSearchMenuItems }
 

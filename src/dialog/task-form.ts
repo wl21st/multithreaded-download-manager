@@ -147,11 +147,9 @@ export class TaskFormElement extends HTMLFormElement {
 				dataList.map(v => v.url).join(crlf) + (dataList.length > 1 ? crlf : ''))
 		})
 
-		let urlInputEventFlag = false
+		const fileSize = this.querySelector('.file-size-span')!
 		this.querySelector('[data-key="url"]')!.addEventListener('input', () => {
-			if (urlInputEventFlag) return
-			urlInputEventFlag = true
-			this.querySelector('.file-size-span')!.classList.add('obsolete')
+			fileSize.classList.add('obsolete')
 		})
 
 		const checksumInput = this.querySelector(

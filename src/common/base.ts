@@ -1,7 +1,6 @@
 import { M } from "../util/webext/i18n.js";
 import { remoteSettings, Settings } from "./settings.js";
-import { remoteProxy } from "../util/webext/remote.js";
-import { migrateCustomCSSFromLegacyIDB, syncCustomCSSCache } from "./get-custom-css.js";
+import { backgroundRemote } from "./common.js";
 
 export const THEME_CACHE_KEY = 'themeCache'
 
@@ -21,6 +20,7 @@ export async function applyBaseAppearance(
 	syncThemeCache(theme)
 
 	const existingThemeLink = document.getElementById('theme-stylesheet') as HTMLLinkElement | null
+	const existingStyle = document.getElementById('custom-css-style') as HTMLStyleElement | null
 	if (theme) {
 		const href = `/common/theme/${encodeURIComponent(theme)}.css`
 		if (existingThemeLink) {
@@ -31,28 +31,16 @@ export async function applyBaseAppearance(
 			node.id = 'theme-stylesheet'
 			node.rel = 'stylesheet'
 			node.href = href
-			document.head.appendChild(node)
+			document.head.insertBefore(node, existingStyle)
 		}
 	} else if (existingThemeLink) {
 		existingThemeLink.remove()
 	}
 
 	if (!disableCustomCSS) {
-		let css = String(loaded.customCSS || '')
-		if (!loaded.customCSSMigrated) {
-			try {
-				css = await migrateCustomCSSFromLegacyIDB({
-					currentCSS: loaded.customCSS,
-					migrated: loaded.customCSSMigrated,
-				})
-			} catch {
-				css = String(await remoteProxy<import('../background/background')
-					.BackgroundRemote>('BackgroundRemote').getCustomCSS() || '')
-			}
-		}
-		syncCustomCSSCache(css)
-
-		const existingStyle = document.getElementById('custom-css-style') as HTMLStyleElement | null
+		const css = loaded.customCSSMigrated
+			? loaded.customCSS
+			: await backgroundRemote.getCustomCSS() ?? loaded.customCSS
 		if (css) {
 			if (existingStyle) {
 				if (existingStyle.textContent !== css) existingStyle.textContent = css

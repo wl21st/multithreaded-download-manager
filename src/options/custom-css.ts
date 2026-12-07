@@ -1,6 +1,5 @@
 import { applyI18n } from "../util/webext/i18n.js";
-import { remoteSettings } from "../common/settings.js";
-import { migrateCustomCSSFromLegacyIDB, syncCustomCSSCache } from "../common/get-custom-css.js";
+import { backgroundRemote } from "../common/common.js";
 
 export async function initCustomCSSPage() {
 	applyI18n()
@@ -8,21 +7,18 @@ export async function initCustomCSSPage() {
 	const saveButton = document.getElementById('save') as HTMLButtonElement
 	saveButton.disabled = true
 
-	const loaded = await remoteSettings.load(['customCSS', 'customCSSMigrated'])
-	const initialCSS = loaded.customCSSMigrated
-		? String(loaded.customCSS || '')
-		: await migrateCustomCSSFromLegacyIDB({
-			currentCSS: loaded.customCSS,
-			migrated: loaded.customCSSMigrated,
-		})
-	textarea.value = initialCSS
+	textarea.value = await backgroundRemote.getCustomCSS() ?? ''
 
 	textarea.addEventListener('input', () => { saveButton.disabled = false })
-	saveButton.addEventListener('click', () => {
+	saveButton.addEventListener('click', async () => {
 		const value = textarea.value
-		syncCustomCSSCache(value)
-		void remoteSettings.set({ customCSS: value, customCSSMigrated: true })
 		saveButton.disabled = true
+		try {
+			await backgroundRemote.setCustomCSS(value)
+		} catch (error) {
+			saveButton.disabled = false
+			console.error(error)
+		}
 	})
 	document.addEventListener('keydown', e => {
 		if (e.ctrlKey && e.key === 's') {

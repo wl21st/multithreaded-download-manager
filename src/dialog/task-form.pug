@@ -1,4 +1,4 @@
-form.task-form(is='task-form')
+form.task-form(is='task-form' class=taskFormStartsHidden && 'initializing' hidden=taskFormStartsHidden)
 	p.save-recovery.warning-text(hidden data-i18n="saveRecovery")
 	.input-grid
 		label.input-label
@@ -94,7 +94,7 @@ form.task-form(is='task-form')
 			span.if-readonly(data-i18n='close')
 		button.add-paused.dialog-button.if-not-editing(type='button' hidden
 				data-i18n='addPaused')
-		button.submit.dialog-button.if-not-readonly(type='submit')
+		button.submit.dialog-button.if-not-readonly(type='submit' disabled=taskFormStartsHidden)
 			span.if-not-editing.if-not-submit-paused(data-i18n='download')
 			span.if-not-editing.if-submit-paused(data-i18n='addPaused')
 			span.if-editing(data-i18n='OK')

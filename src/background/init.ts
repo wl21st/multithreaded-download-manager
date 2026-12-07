@@ -6,7 +6,7 @@ import { S, localSettings } from "./settings.js";
 import { isValidProtocolURL, removeBrowserDownload } from "../common/common.js";
 import { Timer } from "../util/promise.js";
 import smallBeepOGV from '../sounds/small-beep.ogv.js'
-import { migrateCustomCSSFromLegacyIDB } from '../common/get-custom-css.js'
+import { getCustomCSS } from './custom-css.js'
 import { updateFilenameSearchItems } from "./filename-search.js";
 import { setupWebpageContextMenu } from "./webpage-menu.js";
 
@@ -23,15 +23,9 @@ void async function () {
 		await localSettings.post({ windowSize: 'default' })
 
 	await localSettings.post({ version: 1 })
-	await localSettings.initialization
-	if (!S.customCSSMigrated) {
-		await migrateCustomCSSFromLegacyIDB({
-			currentCSS: S.customCSS,
-			migrated: S.customCSSMigrated,
-			save: patch => localSettings.post(patch),
-		})
-	}
 }()
+
+void getCustomCSS().catch(console.error)
 
 browser.runtime.onInstalled.addListener(({ reason }) => {
 	if (reason !== 'install') return
