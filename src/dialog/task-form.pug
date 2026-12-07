@@ -13,6 +13,30 @@ form.task-form(is='task-form')
 			a.filename-template-help(href=`${repoRoot}wiki/Filename-template`
 					target='_blank' rel="noopener noreferrer" data-i18n-title='help')
 				svg.icon: use(href='../icons/photon-icons.svg#help')
+		.filename-template-tools
+			select.filename-preset-select
+				option(value='' data-i18n='filenameTaskPresetPlaceholder')
+				option(value='default' data-i18n='filenamePresetDefault')
+				option(value='titlePrefix' data-i18n='filenamePresetTitlePrefix')
+				option(value='titleFolder' data-i18n='filenamePresetTitleFolder')
+				option(value='hostFolder' data-i18n='filenamePresetHostFolder')
+				option(value='datePrefix' data-i18n='filenamePresetDatePrefix')
+				option(value='dateFolder' data-i18n='filenamePresetDateFolder')
+			select.filename-placeholder-select
+				option(value='' data-i18n='filenameInsertPlaceholder')
+				option(value='%title') %title
+				option(value='*name*') *name*
+				option(value='*base*') *base*
+				option(value='*ext*') *ext*
+				option(value='*host*') *host*
+				option(value='*text*') *text*
+				option(value='*year*') *year*
+				option(value='*month.00*') *month.00*
+				option(value='*day.00*') *day.00*
+				option(value='*hour.00*') *hour.00*
+				option(value='*minute.00*') *minute.00*
+				option(value='*second.00*') *second.00*
+				option(value='*inum.00*') *inum.00*
 		label.input-label.original-filename-label(hidden)
 			span(data-i18n='originalFilename')
 			span.original-filename

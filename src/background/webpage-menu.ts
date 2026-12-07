@@ -31,6 +31,7 @@ export interface WebpageMenuClickInfo {
 export interface WebpageMenuTabInfo {
 	id?: number
 	url?: string
+	title?: string
 }
 
 export interface WebpageMenuDeps {
@@ -95,12 +96,17 @@ export function buildSelectedLinksDialogUrl(
 export function buildOptionsDialogUrl(
 	baseUrl: string,
 	linkUrl: string,
-	referrer?: string
+	referrer?: string,
+	tabTitle?: string
 ): string {
 	const url = new URL(baseUrl)
 	const params = new URLSearchParams({ url: linkUrl })
 	if (isValidProtocolURL(referrer)) {
 		params.set('referrer', referrer!)
+	}
+	const normalizedTitle = (tabTitle || '').trim()
+	if (normalizedTitle) {
+		params.set('tabTitle', normalizedTitle)
 	}
 	url.search = params.toString()
 	return url.href
@@ -135,8 +141,9 @@ export async function handleWebpageMenuAction(
 
 	const linkUrl = info.linkUrl!
 	const referrer = isValidProtocolURL(tab?.url) ? tab!.url : undefined
+	const tabTitle = (tab?.title || '').trim() || undefined
 	if (action === 'options') {
-		const url = buildOptionsDialogUrl(deps.getURL('/dialog/edit.html'), linkUrl, referrer)
+		const url = buildOptionsDialogUrl(deps.getURL('/dialog/edit.html'), linkUrl, referrer, tabTitle)
 		await deps.openPopupWindow(url)
 		return { outcome: 'options-dialog', url }
 	}
@@ -145,6 +152,7 @@ export async function handleWebpageMenuAction(
 		...TaskData.default(),
 		url: linkUrl,
 		...(referrer ? { referrer } : {}),
+		...(tabTitle ? { tabTitle } : {}),
 		...(action === 'paused' ? { state: 'paused' as const } : {}),
 	}
 	const task = await deps.createTask(taskData)
