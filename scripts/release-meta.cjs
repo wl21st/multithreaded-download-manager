@@ -8,7 +8,7 @@ const DEFAULT_MANIFEST_PATH = path.join(ROOT, 'src/manifest.cson')
 const DEFAULT_CHANGELOG_PATH = path.join(ROOT, 'CHANGELOG.md')
 const DEFAULT_CHANGELOG_JSON_PATH = path.join(ROOT, 'dist/changelog.json')
 
-const VERSION_RE = /^\d+\.\d+\.\d+$/
+const VERSION_RE = /^(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})$/
 const MANIFEST_VERSION_LINE_RE = /^(\s*version\s*:\s*)(['"])([^'"]*)\2(.*)$/m
 const RELEASE_HEADING_RE = /^##\s+\[([^\]]+)\](?:\s*-\s*(\S+))?\s*$/
 const SECTION_HEADING_RE = /^###\s+(.+?)\s*$/
@@ -25,7 +25,7 @@ function isValidVersion(version) {
 function assertValidVersion(version) {
 	if (!isValidVersion(version)) {
 		throw new Error(
-			`Invalid extension version "${version}". Expected numeric MAJOR.MINOR.PATCH (X.Y.Z) format matching /^\\d+\\.\\d+\\.\\d+$/.`
+			`Invalid extension version "${version}". Expected Firefox-compatible numeric MAJOR.MINOR.PATCH (X.Y.Z) with 1-9 digit segments and no leading zeros.`
 		)
 	}
 	return version

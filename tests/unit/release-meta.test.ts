@@ -23,8 +23,20 @@ describe('scripts/release-meta.cjs', () => {
 			)
 		})
 
-		it('rejects non-numeric, pre-release, and malformed versions', () => {
-			for (const bad of ['3.2b8', '3.3.0-beta.1', 'v3.3.0', '3.3', '3.3.0.1', '', 'abc']) {
+		it('rejects non-numeric, pre-release, leading-zero, over-long, and malformed versions', () => {
+			for (const bad of [
+				'3.2b8',
+				'3.3.0-beta.1',
+				'v3.3.0',
+				'3.3',
+				'3.3.0.1',
+				'03.6.0',
+				'3.06.0',
+				'3.6.00',
+				'1000000000.0.0',
+				'',
+				'abc',
+			]) {
 				assert.equal(releaseMeta.isValidVersion(bad), false, `expected ${bad} to be invalid`)
 				assert.throws(() => releaseMeta.assertValidVersion(bad), /Invalid extension version/)
 				assert.throws(() => releaseMeta.getXpiFilename(bad), /Invalid extension version/)
