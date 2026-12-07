@@ -520,3 +520,24 @@ contextMenuSubmenu:
 	message: '子菜单（所有操作）'
 addContextMenuToLinkDesc:
 	message: '可选择一键顶级操作（立即下载、添加为暂停、下载选项...），或使用包含全部操作的“下载管理器”子菜单。'
+# Download queue limits
+queueLimitsSection:
+	message: '下载队列限制'
+simultaneousTasksNote:
+	message: '默认值为 10。未单独配置的主机将继承此全局限制。活动任务会从启动前一直占用全局与主机名额，直到保存完成或停止。'
+hostLimitsHeading:
+	message: '按主机名覆盖同时下载任务数：'
+hostLimitHostnamePlaceholder:
+	message: '主机名（例如 files.example.com）'
+hostLimitValuePlaceholder:
+	message: '上限'
+hostLimitAdd:
+	message: '添加'
+hostLimitEmpty:
+	message: '尚未配置按主机名覆盖规则。'
+queueLimitInvalidNumber:
+	message: '请输入大于或等于 1 的正整数。'
+queueLimitInvalidHostname:
+	message: '请输入精确主机名，不要包含协议、端口、路径或通配符。'
+queueLimitDuplicateHostname:
+	message: '已存在针对“$1”的规则。'

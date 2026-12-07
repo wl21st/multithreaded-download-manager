@@ -88,6 +88,7 @@ export interface TaskData {
 	checksum?: string
 	contentAvailable?: boolean
 	finalizationReady?: boolean
+	queueOrder?: number
 }
 
 export type TaskCreationResult =

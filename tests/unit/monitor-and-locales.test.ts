@@ -262,9 +262,22 @@ describe('src/_locales/* parity', () => {
 		'contextMenuSubmenu',
 		'addContextMenuToLinkDesc',
 	]
+	const queueLimitKeys = [
+		'queueLimitsSection',
+		'simultaneousTasksNote',
+		'hostLimitsHeading',
+		'hostLimitHostnamePlaceholder',
+		'hostLimitValuePlaceholder',
+		'hostLimitAdd',
+		'hostLimitEmpty',
+		'queueLimitInvalidNumber',
+		'queueLimitInvalidHostname',
+		'queueLimitDuplicateHostname',
+	]
 	const baselineKeys = enKeys.filter(k =>
 		!recoveryKeys.includes(k) && !aboutKeys.includes(k) &&
-		!directStorageKeys.includes(k) && !webpageMenuKeys.includes(k)
+		!directStorageKeys.includes(k) && !webpageMenuKeys.includes(k) &&
+		!queueLimitKeys.includes(k)
 	)
 	const localeDirs = fs.readdirSync(localesDir, { withFileTypes: true })
 		.filter((d: any) => d.isDirectory())
@@ -333,6 +346,16 @@ describe('src/_locales/* parity', () => {
 	it('provides English fallback and Chinese translations for all webpage submenu keys and addPaused (3.2)', () => {
 		const zhCN = CSON.parseCSONFile(path.join(localesDir, 'zh_CN/messages.cson')) as Record<string, { message: string }>
 		for (const key of [...webpageMenuKeys, 'addPaused', 'addContextMenuToLink']) {
+			assert.equal(typeof en[key]?.message, 'string')
+			assert.ok(en[key].message.length > 0, `Missing en message for ${key}`)
+			assert.equal(typeof zhCN[key]?.message, 'string')
+			assert.ok(zhCN[key].message.length > 0, `Missing zh_CN message for ${key}`)
+		}
+	})
+
+	it('provides English fallback and Chinese translations for all queue limit keys', () => {
+		const zhCN = CSON.parseCSONFile(path.join(localesDir, 'zh_CN/messages.cson')) as Record<string, { message: string }>
+		for (const key of queueLimitKeys) {
 			assert.equal(typeof en[key]?.message, 'string')
 			assert.ok(en[key].message.length > 0, `Missing en message for ${key}`)
 			assert.equal(typeof zhCN[key]?.message, 'string')

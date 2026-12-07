@@ -14,7 +14,10 @@ import { M } from "../util/webext/i18n.js";
 export const taskSyncRemote = remoteProxy<
 	import('../panel/panel').TaskSyncRemote>('TaskSyncRemote')
 
-interface TaskConstructor { new(): Task }
+interface TaskConstructor {
+	new(): Task
+	onTasksRestored?(): void
+}
 
 function taskCreationFailure(error: unknown): TaskCreationResult {
 	return {
@@ -60,6 +63,10 @@ export abstract class Task<Data extends TaskData = TaskData> {
 					task.remove()
 			} catch (error) { console.error(error) }
 		}
+
+		for (const constructor of Task.typeMap.values()) {
+			constructor.onTasksRestored?.()
+		}
 	})()
 
 	readonly id!: number
@@ -100,6 +107,7 @@ export abstract class Task<Data extends TaskData = TaskData> {
 		Object.assign(task, { id, data })
 		await task.init(loadFromId !== undefined)
 		this.list[S.newTaskAtTop ? 'unshift' : 'push'](task)
+		task.onAddedToList(loadFromId !== undefined)
 		void taskSyncRemote.create(id, task.data, S.newTaskAtTop)
 		void Task.storage.set(id, task.data)
 		this.updateBadge()
@@ -165,6 +173,7 @@ export abstract class Task<Data extends TaskData = TaskData> {
 	static get(id: number) { return this.list.find(task => task.id === id) }
 
 	abstract init(isLoaded: boolean): Promise<void>
+	onAddedToList(_isLoaded: boolean): void { }
 	abstract start(): void
 	abstract pause(): void
 	abstract reset(): void

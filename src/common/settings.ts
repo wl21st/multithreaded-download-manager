@@ -1,5 +1,6 @@
 import { mergeInitData } from "../util/util.js";
 import { RemoteSettings } from "../util/webext/settings.js";
+import { DEFAULT_SIMULTANEOUS_TASKS, HostDownloadLimit } from "./queue-limits.js";
 
 export const DEFAULT_FILENAME_TEMPLATE = '*name*'
 
@@ -44,7 +45,8 @@ export class Settings extends mergeInitData(Object, { ...new NetworkOptions() })
 	removeFailedTasksOnStart = false
 	cascadeBuiltinTask = true
 	keepCompletedTasksContent = false
-	simultaneousTasks: number | '' = ''
+	simultaneousTasks: number | '' = DEFAULT_SIMULTANEOUS_TASKS
+	hostDownloadLimits: HostDownloadLimit[] = []
 	monitorDownload = false
 	monitorDownloadType = 'askForOptions' as 'downloadDirectly' | 'askForOptions'
 	monitorDownloadMinSize = 1024 // KiB
