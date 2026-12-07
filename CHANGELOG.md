@@ -13,6 +13,15 @@ Format conventions for build-time parsing (`scripts/release-meta.cjs`):
 
 ## [Unreleased]
 
+## [3.5.0] - 2026-12-06
+
+### Added
+- `%title` filename-template placeholder with configurable handling when the source tab has no title.
+- Filename-template presets and live preview in **Options**, plus preset and placeholder pickers in task dialogs.
+
+### Changed
+- Use the source tab title for downloads started from webpage context menus and monitored browser downloads.
+
 ## [3.4.2] - 2026-12-04
 
 ### Added
