@@ -407,6 +407,8 @@ def main():
 
                 # 5. Panel "Edit": completed task is .readonly, hides .submit, disables selects, and ignores Enter
                 completed_id = call('createCompleted', f'{base_http}/done-file.bin', 'done-file.bin')
+                wait_until(lambda: call('getData', completed_id)['state'] == 'completed',
+                           msg='completed task did not finish before opening edit dialog')
                 tab5 = open_edit_tab({'id': str(completed_id)})
                 ro_state = wait_until(lambda: driver.execute_script('''
                     const form = document.querySelector('.task-form');
@@ -441,6 +443,39 @@ def main():
                 driver.close()
                 driver.switch_to.window(panel_handle)
                 results['dark_theme'] = dark_state
+
+                # 7. In-panel Edit modal check (opens directly in panel.html without new window)
+                panel_edit_id = call('createPaused', f'{base_http}/in-panel.zip', '*name*', 'In Panel')
+                driver.switch_to.window(panel_handle)
+                handles_before = list(driver.window_handles)
+                task_row = wait_until(lambda: driver.find_element(By.ID, f'x-task-{panel_edit_id}'), msg='panel task row missing')
+                task_row.find_element(By.CSS_SELECTOR, '.task-action[data-action="edit"]').click()
+                modal_state = wait_until(lambda: driver.execute_script('''
+                    const modal = document.getElementById('edit-task-modal');
+                    if (!modal || modal.hidden) return null;
+                    const input = modal.querySelector('[data-key="filenameTemplate"]');
+                    const submit = modal.querySelector('.submit');
+                    return {
+                        modalVisible: !modal.hidden,
+                        url: modal.querySelector('[data-key="url"]').value,
+                        filenameTemplate: input.value,
+                        submitFocused: document.activeElement === submit,
+                    };
+                '''), msg='in-panel edit modal did not open')
+                assert list(driver.window_handles) == handles_before, 'in-panel edit should not open a popup window'
+                assert modal_state['submitFocused'] is True, modal_state
+                driver.execute_script('''
+                    const modal = document.getElementById('edit-task-modal');
+                    const input = modal.querySelector('[data-key="filenameTemplate"]');
+                    input.value = 'edited-in-panel.zip';
+                    input.dispatchEvent(new Event('input', { bubbles: true }));
+                ''')
+                driver.find_element(By.CSS_SELECTOR, '#edit-task-modal .submit').click()
+                wait_until(lambda: driver.execute_script('return document.getElementById("edit-task-modal").hidden === true;'),
+                           msg='in-panel edit modal did not close after submit')
+                wait_until(lambda: call('getData', panel_edit_id)['filename'] == 'edited-in-panel.zip',
+                           msg='in-panel edit did not update task filename')
+                results['in_panel_edit_modal'] = modal_state
             finally:
                 driver.quit()
     finally:

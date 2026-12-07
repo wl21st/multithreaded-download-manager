@@ -19,6 +19,8 @@ export type TaskFormItem = Partial<TaskData> & { removeSourceDownloadId?: number
 export interface TaskFormInitOptions {
 	os?: browser.runtime.PlatformOs
 	showAddPaused?: boolean
+	onClose?: () => void
+	collapsedStorageKey?: string
 }
 export type PreloadedNetworkOptions = NetworkOptions & {
 	rememberLastNetworkOptions?: boolean
@@ -35,9 +37,10 @@ export class TaskFormElement extends HTMLFormElement {
 	private suggestionSelectInitialized = false
 
 	init(options: TaskFormInitOptions = {}) {
+		const handleClose = options.onClose ?? closeWindow
 		const networkOptions = this.querySelector(
 			'.network-options') as HTMLDetailsElement
-		const collapsedKey = `networkOptionsCollapsed.${location.pathname}`
+		const collapsedKey = options.collapsedStorageKey ?? `networkOptionsCollapsed.${location.pathname}`
 		networkOptions.open = !Number(localStorage.getItem(collapsedKey))
 		networkOptions.addEventListener('toggle', () => {
 			localStorage.setItem(collapsedKey, `${Number(!networkOptions.open)}`)
@@ -103,7 +106,7 @@ export class TaskFormElement extends HTMLFormElement {
 				return
 			}
 			this.saveNetworkOptions()
-			void closeWindow()
+			void handleClose()
 		}
 		retryButton.addEventListener('click', () => { void submit(retryItems, retryOptions) })
 
@@ -132,7 +135,7 @@ export class TaskFormElement extends HTMLFormElement {
 			await submit(dataList, formObj)
 		})
 
-		this.querySelector('.cancel')!.addEventListener('click', closeWindow)
+		this.querySelector('.cancel')!.addEventListener('click', () => { void handleClose() })
 
 		this.querySelector('.copy-address')!.addEventListener('click', async () => {
 			const dataList = this.getDataList()
@@ -373,6 +376,40 @@ export class TaskFormElement extends HTMLFormElement {
 			input.value = data[key] + ''
 		}
 		this.syncFilenameControls?.()
+	}
+
+	resetForTaskLoad() {
+		this.classList.remove('editing', 'readonly', 'no-range', 'monitor', 'submit-paused')
+		this.addingPaused = 0
+		this.submissionMode = 'download'
+		this.willSaveNetworkOptions = false
+		for (const input of this.querySelectorAll(
+			'[data-key]') as NodeListOf<HTMLInputElement>) {
+			input.value = ''
+			input.readOnly = false
+			input.disabled = false
+		}
+		for (const select of this.querySelectorAll(
+			'.filename-template-tools select, .filename-suggestion-select') as NodeListOf<HTMLSelectElement>) {
+			select.disabled = false
+		}
+		this.querySelector('.file-size-span')?.classList.remove('obsolete')
+		for (const sel of [
+			'.save-recovery',
+			'.file-size-label',
+			'.destination-label',
+			'.original-filename-label',
+			'.filename-suggestions-label',
+			'.submission-failures',
+		]) {
+			const el = this.querySelector<HTMLElement>(sel)
+			if (el) el.hidden = true
+		}
+		const errList = this.querySelector('.submission-errors')
+		if (errList) errList.textContent = ''
+		this.setFilenameSuggestions([])
+		this.submitData = () => { }
+		this.getDataList = () => [{}]
 	}
 
 	getDataList = (): TaskFormItem[] => [{}]

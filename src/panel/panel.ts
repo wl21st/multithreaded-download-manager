@@ -7,9 +7,14 @@ import {
 import { importTemplate } from "../util/dom.js";
 import { formatSize, backgroundRemote, formatTimeSpan } from "../common/common.js";
 import { remoteSettings } from "../common/settings.js";
+import { createPanelEditModal } from "./edit-modal.js";
 
 applyI18n()
 applyI18nAttr('title')
+applyI18nAttr('placeholder')
+
+const editModalEl = document.getElementById('edit-task-modal')
+const panelEditModal = editModalEl ? createPanelEditModal(editModalEl) : undefined
 
 function formatCompletedDate(date: Date) {
 	const now = new Date()
@@ -359,6 +364,10 @@ class XTaskElement extends HTMLElement {
 	}
 
 	action_edit() {
+		if (panelEditModal) {
+			void panelEditModal.open(this.taskId, this.data)
+			return
+		}
 		const url = new URL(browser.runtime.getURL('dialog/edit.html'))
 		url.searchParams.set('id', '' + this.taskId)
 		void backgroundRemote.openPopupWindow(url.href)
@@ -418,6 +427,7 @@ export class TaskSyncRemote {
 	}
 
 	remove(id: number) {
+		panelEditModal?.handleTaskRemoved(id)
 		const task = XTaskElement.get(id)
 		if (task) task.remove()
 	}
