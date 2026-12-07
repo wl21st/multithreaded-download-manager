@@ -7,9 +7,11 @@ import * as path from 'node:path'
 import { webextEnv, recorded, MockWebExtEvent, MockNativePort } from '../helpers/webext-env.js'
 import { RangeServer, makeTestPayload } from '../helpers/range-server.js'
 import { SimpleStorage } from '../../src/util/storage.js'
+import { Deferred } from '../../src/util/promise.js'
 import { TaskData, MultithreadedTaskData } from '../../src/common/task-data.js'
 import { handleWebpageMenuAction } from '../../src/background/webpage-menu.js'
 import { nativeHostClient, PROTOCOL_VERSION } from '../../src/background/native-host-client.js'
+import { SiteHandlerInvoker } from '../../src/background/site-handler.js'
 
 webextEnv.enableWebRequestFetchBridge(true)
 
@@ -387,12 +389,13 @@ describe('Background queue limits & lifecycle integration', () => {
 			state: 'failed',
 		} as MultithreadedTaskData, 950)
 
-		// Occupy the single global slot with a slow SegmentedFile download
-		rangeServer.setRoute('/slow-blocker.bin', {
-			data: makeTestPayload(4096),
-			acceptRanges: false,
-			chunkSize: 512,
-			chunkDelayMs: 30,
+		// Hold the single global slot with an HTTP response the test releases explicitly.
+		let respondToBlocker: (() => void) | undefined
+		multiServer.routes.set('/save-slot-blocker.bin', (_req, res) => {
+			respondToBlocker = () => {
+				res.writeHead(200, { 'Content-Length': String(payload.length), 'Accept-Ranges': 'none' })
+				res.end(payload)
+			}
 		})
 		let browserDlId = 700
 		const pendingBrowserDls: number[] = []
@@ -404,12 +407,13 @@ describe('Background queue limits & lifecycle integration', () => {
 
 		const blocker = await Task.create({
 			...TaskData.default(),
-			url: rangeServer.url('/slow-blocker.bin'),
-			filenameTemplate: 'slow-blocker.bin',
+			url: multiServer.url('127.0.0.1', '/save-slot-blocker.bin'),
+			filenameTemplate: 'save-slot-blocker.bin',
 			storageAPI: 'SegmentedFile',
 			maxThreads: 1,
 		} as MultithreadedTaskData)
-		await waitUntil(() => blocker.data.state === 'downloading')
+		await waitUntil(() => respondToBlocker !== undefined)
+		assert.equal(blocker.data.state, 'downloading')
 
 		// Start save-only recovery AND explicit legacy export while blocker holds the slot
 		const dlCallsBefore = recorded.downloadCalls.length
@@ -421,6 +425,7 @@ describe('Background queue limits & lifecycle integration', () => {
 		assert.equal(recorded.downloadCalls.length, dlCallsBefore)
 
 		// Blocker enters Saving (browser download pending) -> saveRec MUST STILL WAIT!
+		respondToBlocker!()
 		await waitUntil(() => blocker.data.state === 'saving' && pendingBrowserDls.length === 1)
 		await new Promise(r => setTimeout(r, 30))
 		assert.equal(saveRec.data.state, 'queued')
@@ -647,6 +652,74 @@ describe('Background queue limits & lifecycle integration', () => {
 		await waitUntil(() => competitor.data.state === 'saving' && recorded.downloadCalls.length === dlCallsBeforeLate + 2)
 		webextEnv.events.downloadsOnChanged.dispatch({ id: dlId, state: { current: 'complete' } })
 		await waitUntil(() => competitor.data.state === 'completed')
+	})
+
+	it('fails a rejected site handler and releases its startup reservation even before HTTP headers arrive', async t => {
+		const handler = new Deferred<never>()
+		const firstUrl = multiServer.url('127.0.0.1', '/pending-headers.bin')
+		const invoke = SiteHandlerInvoker.prototype.invoke
+		SiteHandlerInvoker.prototype.invoke = function (url) {
+			return url === firstUrl ? handler.promise : invoke.call(this, url)
+		}
+		t.after(() => { SiteHandlerInvoker.prototype.invoke = invoke })
+		multiServer.routes.set('/pending-headers.bin', () => { })
+		rangeServer.setRoute('/after-handler-failure.bin', { data: makeTestPayload(512), acceptRanges: false })
+		await webextEnv.setStorage({ simultaneousTasks: 1 })
+
+		const data = { ...TaskData.default(), storageAPI: 'SegmentedFile', maxThreads: 1 } as const
+		const first = await Task.create({ ...data, url: firstUrl })
+		await waitUntil(() => multiServer.requests.some(request => request.url === '/pending-headers.bin'))
+		const waiting = await Task.create({ ...data, url: rangeServer.url('/after-handler-failure.bin') })
+		assert.equal(waiting.data.state, 'queued')
+
+		handler.reject(new Error('Site metadata request failed'))
+		await waitUntil(() => first.data.state === 'failed')
+		assert.equal(first.data.error, 'Site metadata request failed')
+		await waitUntil(() => waiting.data.state === 'completed')
+	})
+
+	it('holds the only slot for a removed browser export until its eventual download ID is canceled', async t => {
+		const downloadId = new Deferred<number>()
+		const cancellation = new Deferred<void>()
+		const firstUrl = '/removed-export.bin'
+		const nextUrl = '/after-removed-export.bin'
+		for (const url of [firstUrl, nextUrl]) {
+			rangeServer.setRoute(url, { data: makeTestPayload(512), acceptRanges: false })
+		}
+		await webextEnv.setStorage({ simultaneousTasks: 1 })
+		webextEnv.setDownloadHandler(({ filename }) => filename === 'removed-export.bin' ? downloadId.promise : 902)
+		const cancel = browser.downloads.cancel
+		const cancelIds: number[] = []
+		browser.downloads.cancel = (id: number) => {
+			cancelIds.push(id)
+			return cancellation.promise
+		}
+		t.after(() => { browser.downloads.cancel = cancel })
+
+		const data = { ...TaskData.default(), storageAPI: 'SegmentedFile', maxThreads: 1 } as const
+		const first = await Task.create({ ...data, url: rangeServer.url(firstUrl), filenameTemplate: 'removed-export.bin' })
+		await waitUntil(() => recorded.downloadCalls.length === 1)
+		const waiting = await Task.create({ ...data, url: rangeServer.url(nextUrl), filenameTemplate: 'waiting.bin' })
+		assert.equal(waiting.data.state, 'queued')
+
+		try {
+			first.remove()
+			await new Promise(resolve => setTimeout(resolve, 30))
+			assert.equal(waiting.data.state, 'queued')
+			assert.deepEqual(cancelIds, [])
+			downloadId.resolve(901)
+			await waitUntil(() => cancelIds.length === 1)
+			assert.deepEqual(cancelIds, [901])
+			await new Promise(resolve => setTimeout(resolve, 30))
+			assert.equal(waiting.data.state, 'queued')
+			assert.equal(rangeServer.requests.some(request => request.url === nextUrl), false)
+		} finally {
+			downloadId.resolve(901)
+			cancellation.resolve()
+		}
+		await waitUntil(() => recorded.downloadCalls.length === 2)
+		webextEnv.events.downloadsOnChanged.dispatch({ id: 902, state: { current: 'complete' } })
+		await waitUntil(() => waiting.data.state === 'completed')
 	})
 
 	it('rechecks queued URL edits in-place and drains or drains-on-release on live settings updates while ignoring invalid updates (3.3, 3.4)', async () => {

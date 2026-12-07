@@ -497,7 +497,9 @@ export class MultithreadedTask extends Task<MultithreadedTaskData> {
 			void this.runFinalization(reservation)
 			return
 		}
-		const op = this.runTransferAttempt(reservation)
+		const op = this.runTransferAttempt(reservation).catch(error => {
+			if (!this.removed && this.activeLease === reservation) this.fail(error)
+		})
 		this.activeStartPromise = op
 		void op.finally(() => {
 			if (this.activeStartPromise === op) {
@@ -558,9 +560,6 @@ export class MultithreadedTask extends Task<MultithreadedTaskData> {
 					}
 				})
 				if (this.directStart !== start || this.activeLease !== lease || this.removed) return
-			} catch (error: any) {
-				if (this.directStart === start && this.activeLease === lease && !isAbortError(error)) this.fail(error)
-				return
 			} finally {
 				if (this.directStart === start) this.cancelDirectStart()
 			}
@@ -573,7 +572,9 @@ export class MultithreadedTask extends Task<MultithreadedTaskData> {
 		this.startSize = this.currentSize
 
 		if (!this.firstChunk) {
-			const siteHanderResult = this.siteHandlerInvoker.invoke(this.data.url)
+			const siteHandlerResult = this.siteHandlerInvoker.invoke(this.data.url)?.catch(error => {
+				if (!this.removed && this.activeLease === lease) this.fail(error)
+			})
 			const conn = this.initialConnection = this.createConnection(0, true, lease)
 
 			let connectionTimer: number | undefined
@@ -587,23 +588,14 @@ export class MultithreadedTask extends Task<MultithreadedTaskData> {
 
 			const info = (await conn.info)! // not undefined if !conn.error
 			if (connectionTimer !== undefined) clearTimeout(connectionTimer)
-			if (info && siteHanderResult)
-				Object.assign(info, await siteHanderResult)
-
 			if (this.activeLease !== lease || this.initialConnection !== conn || this.removed) return
+			if (conn.error) throw conn.error
+			if (siteHandlerResult)
+				Object.assign(info, await siteHandlerResult)
+			if (this.activeLease !== lease || this.initialConnection !== conn) return
 
-			if (conn.error) {
-				if (!isAbortError(conn.error))
-					this.fail(conn.error)
-				else
-					this.logger.i(M.i_initialConnectionAborted)
-				return
-			}
 			this.logger.i(M('i_initialConnectionInfo', info.totalSize || '?',
 				info.acceptRanges ? M.yes : M.no), info)
-
-			// Check if the task is aborted
-			if (this.initialConnection !== conn || this.activeLease !== lease) return
 
 			this.firstChunk = new Chunk(undefined, this.chunkStorage.writer(0))
 			const { totalSize } = info
@@ -1176,7 +1168,10 @@ export class MultithreadedTask extends Task<MultithreadedTaskData> {
 			try {
 				const id = (await browser.downloads.download({ url: blobURL,
 					filename: candidate, saveAs, conflictAction: 'uniquify' }))!
-				if (this.removed) { void browser.downloads.cancel(id); throw abortError() }
+				if (this.removed) {
+					await browser.downloads.cancel(id).catch(() => { })
+					throw abortError()
+				}
 				this.activeBrowserDownloadId = id
 				try { await browserDownloadResult(id) }
 				finally { this.activeBrowserDownloadId = undefined }
@@ -1245,6 +1240,15 @@ export class MultithreadedTask extends Task<MultithreadedTaskData> {
 		this.directStart = undefined
 	}
 
+	private cancelQueuedStart() {
+		MultithreadedTask.scheduler.cancelQueued(this.id)
+		if (MultithreadedTask.restoring) {
+			const restoring = MultithreadedTask.restoredQueue
+			const index = restoring.findIndex(item => item.task === this)
+			if (index !== -1) restoring.splice(index, 1)
+		}
+	}
+
 	private removeAllConnections(resetStorage = true) {
 		if (this.initialConnection) {
 			this.initialConnection.abort()
@@ -1300,7 +1304,7 @@ export class MultithreadedTask extends Task<MultithreadedTaskData> {
 
 	pause() {
 		if (this.legacyMigrationInProgress || (!this.directStart && !DownloadState.canPause(this.data.state))) return
-		MultithreadedTask.scheduler.cancelQueued(this.id)
+		this.cancelQueuedStart()
 		const lease = this.activeLease
 		this.activeLease = undefined
 		if (lease) MultithreadedTask.scheduler.markStopping(this.id, lease.token)
@@ -1329,7 +1333,7 @@ export class MultithreadedTask extends Task<MultithreadedTaskData> {
 
 	reset() {
 		if (this.data.state === 'saving' || this.legacyMigrationInProgress) return
-		MultithreadedTask.scheduler.cancelQueued(this.id)
+		this.cancelQueuedStart()
 		const lease = this.activeLease
 		this.activeLease = undefined
 		if (lease) MultithreadedTask.scheduler.markStopping(this.id, lease.token)
@@ -1357,46 +1361,38 @@ export class MultithreadedTask extends Task<MultithreadedTaskData> {
 
 	remove() {
 		this.removed = true
-		MultithreadedTask.scheduler.cancelQueued(this.id)
+		this.cancelQueuedStart()
 		const lease = this.activeLease
 		this.activeLease = undefined
 		if (lease) MultithreadedTask.scheduler.markStopping(this.id, lease.token)
 		this.cancelDirectStart()
-		const hadBrowserDownload = this.activeBrowserDownloadId !== undefined
-		if (this.activeBrowserDownloadId !== undefined) {
-			cancelBrowserDownloadResult(this.activeBrowserDownloadId)
-			void browser.downloads.cancel(this.activeBrowserDownloadId)
+		const browserDownloadId = this.activeBrowserDownloadId
+		let cancelExport: Promise<void> | undefined
+		if (browserDownloadId !== undefined) {
+			cancelBrowserDownloadResult(browserDownloadId)
+			cancelExport = browser.downloads.cancel(browserDownloadId)
 		}
 		const wasCompleted = this.data.state === 'completed'
 		if (this.data.state === 'downloading')
 			this.update({ state: "paused", queueOrder: undefined })
 		this.removeAllConnections(false)
-		let cleanup: Promise<unknown> | undefined
-		if (this.chunkStorage as ChunkStorage | undefined) {
-			const directStorage = this.getDirectStorage()
-			if (directStorage) {
-				if (!wasCompleted) {
-					cleanup = this.flushBeforeRemove.sync(() => directStorage.delete()).catch(() => { })
-				}
-			} else {
-				this.chunkStorage.delete()
-				cleanup = this.flushBeforeRemove.sync(() => { })
-			}
-		}
-		if (hadBrowserDownload && this.finalization) {
-			const fin = this.finalization.catch(() => { })
-			cleanup = cleanup ? Promise.all([cleanup.then(() => { }, () => { }), fin]) : fin
-		}
+		const storage = this.chunkStorage as ChunkStorage | undefined
+		const cleanup = this.flushBeforeRemove.sync(() => {
+			if (wasCompleted && storage instanceof DirectFileChunkStorage) return
+			return storage?.delete()
+		})
+		const settled = Promise.all([cleanup, this.finalization, cancelExport]
+			.map(operation => operation?.catch(() => { })))
 		if (this.data.fileAccessId != undefined && S.cascadeBuiltinTask)
 			void removeBrowserDownload(this.data.fileAccessId)
 		super.remove()
 		this.resolvePendingSaveWaiters()
-		this.releaseLeaseAfterCleanup(lease, cleanup)
+		this.releaseLeaseAfterCleanup(lease, settled)
 	}
 
 	fail(error: Error) {
 		if (this.data.state === 'failed') return
-		MultithreadedTask.scheduler.cancelQueued(this.id)
+		this.cancelQueuedStart()
 		const lease = this.activeLease
 		this.activeLease = undefined
 		if (lease) MultithreadedTask.scheduler.markStopping(this.id, lease.token)

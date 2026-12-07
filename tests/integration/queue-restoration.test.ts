@@ -4,6 +4,7 @@ import * as http from 'node:http'
 import { webextEnv } from '../helpers/webext-env.js'
 import { makeTestPayload } from '../helpers/range-server.js'
 import { SimpleStorage } from '../../src/util/storage.js'
+import { Deferred } from '../../src/util/promise.js'
 import { TaskData, MultithreadedTaskData } from '../../src/common/task-data.js'
 
 webextEnv.enableWebRequestFetchBridge(true)
@@ -72,6 +73,14 @@ describe('Queue startup restoration, redirect identity preservation, and fallbac
 			maxRetries: 0,
 			storageAPI: 'SegmentedFile',
 		} as MultithreadedTaskData)
+		await tasksDB.set(15, {
+			...TaskData.default(),
+			url: `http://127.0.0.1:${port}/paused-during-restore`,
+			filenameTemplate: 't15.bin',
+			state: 'queued',
+			queueOrder: 3,
+			storageAPI: 'SegmentedFile',
+		} as MultithreadedTaskData)
 		await tasksDB.set(20, {
 			type: 'MultithreadedTask',
 			url: `http://127.0.0.1:${port}/deliberate-pause`,
@@ -123,8 +132,28 @@ describe('Queue startup restoration, redirect identity preservation, and fallbac
 		} as MultithreadedTaskData)
 		tasksDB.close()
 
-		Task = (await import('../../src/background/task.js')).Task
-		MultithreadedTask = (await import('../../src/background/multithreaded-task.js')).MultithreadedTask
+		const restoreGate = new Deferred<void>()
+		let midRestore = false
+		const get = SimpleStorage.prototype.get
+		SimpleStorage.prototype.get = async function <T>(key: IDBValidKey) {
+			if (key === 20) {
+				midRestore = true
+				await restoreGate.promise
+			}
+			return get.call<SimpleStorage, [IDBValidKey], Promise<T>>(this, key)
+		}
+		try {
+			Task = (await import('../../src/background/task.js')).Task
+			MultithreadedTask = (await import('../../src/background/multithreaded-task.js')).MultithreadedTask
+			await waitUntil(() => midRestore)
+			const task = Task.get(15)!
+			assert.equal(task.data.state, 'queued')
+			task.pause()
+			assert.equal(task.data.state, 'paused')
+		} finally {
+			SimpleStorage.prototype.get = get
+			restoreGate.resolve()
+		}
 		await MultithreadedTask.initialization
 	})
 
@@ -139,6 +168,7 @@ describe('Queue startup restoration, redirect identity preservation, and fallbac
 
 	it('restores saved queueOrder first, skips saturated submitted host across redirect, applies ID fallback for legacy records, and keeps deliberate pauses paused', async () => {
 		const t10 = Task.get(10)!
+		const t15 = Task.get(15)!
 		const t20 = Task.get(20)!
 		const t30 = Task.get(30)!
 		const t40 = Task.get(40)!
@@ -179,5 +209,7 @@ describe('Queue startup restoration, redirect identity preservation, and fallbac
 		deferredRepliesByUrl.get('/legacy-dl50')!()
 		await waitUntil(() => t50.data.state === 'completed')
 		assert.equal(t20.data.state, 'paused')
+		assert.equal(t15.data.state, 'paused')
+		assert.equal(startedOrder.some(url => url.endsWith('/paused-during-restore')), false)
 	})
 })
