@@ -13,6 +13,7 @@ import time
 from urllib.parse import urlencode
 
 from selenium import webdriver
+from selenium.webdriver.common.action_chains import ActionChains
 from selenium.webdriver.common.by import By
 from selenium.webdriver.common.keys import Keys
 from selenium.webdriver.firefox.options import Options
@@ -185,7 +186,7 @@ def main():
                     driver.get(url)
                     wait_until(
                         lambda: driver.execute_script(
-                            'return Boolean(document.querySelector(".task-form") && document.querySelector(".submit"));'
+                            'const f = document.querySelector(".task-form"); return Boolean(f && document.querySelector(".submit") && !f.classList.contains("initializing"));'
                         ),
                         msg=f'edit.html failed to mount for {url}',
                     )
@@ -407,6 +408,8 @@ def main():
 
                 # 5. Panel "Edit": completed task is .readonly, hides .submit, disables selects, and ignores Enter
                 completed_id = call('createCompleted', f'{base_http}/done-file.bin', 'done-file.bin')
+                wait_until(lambda: call('getData', completed_id)['state'] == 'completed',
+                           msg='completed task did not finish before opening edit dialog')
                 tab5 = open_edit_tab({'id': str(completed_id)})
                 ro_state = wait_until(lambda: driver.execute_script('''
                     const form = document.querySelector('.task-form');
@@ -441,6 +444,98 @@ def main():
                 driver.close()
                 driver.switch_to.window(panel_handle)
                 results['dark_theme'] = dark_state
+
+                def set_custom_css(css):
+                    saved = driver.execute_async_script('''
+                        const [css, done] = arguments;
+                        browser.runtime.sendMessage({
+                            remoteProxyId: 'BackgroundRemote', name: 'setCustomCSS', args: [css],
+                        }).then(() => done(true), error => done(String(error)));
+                    ''', css)
+                    assert saved is True, saved
+
+                # Enable dark mode with only custom CSS cached before reconciliation.
+                set_custom_css('body { color: rgb(1, 2, 3); }')
+                driver.execute_script('localStorage.removeItem("themeCache");')
+                driver.refresh()
+                wait_until(lambda: driver.execute_script('''
+                    const theme = document.getElementById('theme-stylesheet');
+                    const custom = document.getElementById('custom-css-style');
+                    return theme?.sheet && custom && theme.nextElementSibling === custom &&
+                        getComputedStyle(document.body).color === 'rgb(1, 2, 3)';
+                '''), msg='custom CSS did not override the reconciled dark theme')
+                set_custom_css('')
+                driver.refresh()
+                results['custom_css_cascade'] = True
+
+                # 7. In-panel Edit modal check (opens directly in panel.html without new window)
+                panel_edit_id = call('createPaused', f'{base_http}/in-panel.zip', '*name*', 'In Panel')
+                driver.switch_to.window(panel_handle)
+                handles_before = list(driver.window_handles)
+                task_row = wait_until(lambda: driver.find_element(By.ID, f'x-task-{panel_edit_id}'), msg='panel task row missing')
+                task_row.find_element(By.CSS_SELECTOR, '.task-action[data-action="edit"]').click()
+                modal_state = wait_until(lambda: driver.execute_script('''
+                    const modal = document.getElementById('edit-task-modal');
+                    if (!modal || modal.hidden) return null;
+                    const input = modal.querySelector('[data-key="filenameTemplate"]');
+                    const submit = modal.querySelector('.submit');
+                    return {
+                        modalVisible: !modal.hidden,
+                        url: modal.querySelector('[data-key="url"]').value,
+                        filenameTemplate: input.value,
+                        submitFocused: document.activeElement === submit,
+                    };
+                '''), msg='in-panel edit modal did not open')
+                assert list(driver.window_handles) == handles_before, 'in-panel edit should not open a popup window'
+                assert modal_state['submitFocused'] is True, modal_state
+                wait_until(lambda: driver.execute_script('''
+                    const style = getComputedStyle(document.querySelector('#edit-task-modal .modal-dialog'));
+                    return style.backgroundColor === 'rgb(66, 65, 77)' && style.color === 'rgb(243, 243, 243)';
+                '''), msg='dark theme did not style the Edit modal')
+
+                driver.execute_script('document.getElementById("edit-task-modal-close").focus();')
+                ActionChains(driver).key_down(Keys.SHIFT).send_keys(Keys.TAB).key_up(Keys.SHIFT).perform()
+                assert driver.execute_script('''
+                    const active = document.activeElement;
+                    return active.id !== 'edit-task-modal-close' &&
+                        document.getElementById('edit-task-modal').contains(active);
+                '''), 'Shift+Tab left the Edit modal'
+                ActionChains(driver).send_keys(Keys.TAB).perform()
+                assert driver.execute_script('return document.activeElement.id === "edit-task-modal-close";')
+                results['modal_keyboard_focus'] = True
+
+                url_field = driver.find_element(By.CSS_SELECTOR, '#edit-task-modal [data-key="url"]')
+                assert driver.execute_script('''
+                    return arguments[0].dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+                ''', url_field), 'panel canceled the Edit field context menu'
+                url_field.click()
+                driver.execute_script('arguments[0].select();', url_field)
+                ActionChains(driver).context_click(url_field).perform()
+                driver.set_context('chrome')
+                try:
+                    wait_until(lambda: driver.execute_script('''
+                        const menu = document.getElementById('contentAreaContextMenu');
+                        return menu?.state === 'open' && ['context-cut', 'context-copy', 'context-paste'].every(
+                            id => document.getElementById(id)?.hidden === false,
+                        );
+                    '''), msg='Firefox did not open the native text field context menu')
+                    driver.execute_script('document.getElementById("contentAreaContextMenu").hidePopup();')
+                finally:
+                    driver.set_context('content')
+                results['modal_native_context_menu'] = True
+
+                driver.execute_script('''
+                    const modal = document.getElementById('edit-task-modal');
+                    const input = modal.querySelector('[data-key="filenameTemplate"]');
+                    input.value = 'edited-in-panel.zip';
+                    input.dispatchEvent(new Event('input', { bubbles: true }));
+                ''')
+                driver.find_element(By.CSS_SELECTOR, '#edit-task-modal .submit').click()
+                wait_until(lambda: driver.execute_script('return document.getElementById("edit-task-modal").hidden === true;'),
+                           msg='in-panel edit modal did not close after submit')
+                wait_until(lambda: call('getData', panel_edit_id)['filename'] == 'edited-in-panel.zip',
+                           msg='in-panel edit did not update task filename')
+                results['in_panel_edit_modal'] = modal_state
             finally:
                 driver.quit()
     finally:

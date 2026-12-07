@@ -63,10 +63,31 @@ export function formatTimeSpan(seconds: number) {
 		`${m}:${s.padStart(2, '0')}`
 }
 
-export async function movePlatformSubmitButton(...nodes: Element[]) {
-	if ((await browser.runtime.getPlatformInfo()).os !== 'win') return
+let cachedPlatformOSPromise: Promise<browser.runtime.PlatformOs> | undefined
+let cachedPlatformInfoFn: unknown
+
+export function getPlatformOS(): Promise<browser.runtime.PlatformOs> {
+	const fn = browser.runtime.getPlatformInfo
+	if (!cachedPlatformOSPromise || cachedPlatformInfoFn !== fn) {
+		cachedPlatformInfoFn = fn
+		cachedPlatformOSPromise = fn()
+			.then(({ os }) => os)
+			.catch(() => 'win' as const)
+	}
+	return cachedPlatformOSPromise
+}
+
+export function movePlatformSubmitButtonWithOS(
+	os: browser.runtime.PlatformOs,
+	...nodes: Element[]
+) {
+	if (os !== 'win') return
 	for (const node of nodes)
 		node.parentNode!.insertBefore(node, node.previousElementSibling)
+}
+
+export async function movePlatformSubmitButton(...nodes: Element[]) {
+	movePlatformSubmitButtonWithOS(await getPlatformOS(), ...nodes)
 }
 
 export function getBuiltinActionContentType(type: 'open' | 'save') {

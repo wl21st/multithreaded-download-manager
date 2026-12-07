@@ -10,7 +10,10 @@ import { Task } from "./task.js";
 import { openPopupWindow, openOptions } from "./open-window.js";
 import { SimpleMutableFile } from "../util/storage.js";
 import { MultithreadedTask } from './multithreaded-task.js';
-import { getCustomCSS } from '../common/get-custom-css.js';
+import { getCustomCSS, setCustomCSS } from './custom-css.js';
+import { localSettings, S } from './settings.js';
+import { EDIT_DIALOG_SETTINGS_KEYS, EditDialogSettings } from '../common/settings.js';
+import { filenameRequirementsInitialized, platformOS } from './filename-template.js';
 import { filenameSearchMenuItems, searchFilename } from './filename-search.js';
 import {
 	DestinationConfig,
@@ -30,6 +33,13 @@ function serializeHostError(err: unknown) {
 		code: 'IO_ERROR' as const,
 		error: err instanceof Error ? err.message : String(err),
 	}
+}
+
+export interface EditDialogInitData {
+	taskData?: TaskData
+	settings: EditDialogSettings
+	os: browser.runtime.PlatformOs
+	fallbackEncoding: string
 }
 
 export class BackgroundRemote {
@@ -84,6 +94,24 @@ export class BackgroundRemote {
 		return task && task.data
 	}
 
+	async getEditDialogInitData(taskId?: number) {
+		await Promise.all([
+			localSettings.initialization,
+			filenameRequirementsInitialized,
+			...(taskId !== undefined ? [Task.initialization] : []),
+		])
+		const settings = {} as EditDialogSettings
+		for (const key of EDIT_DIALOG_SETTINGS_KEYS) {
+			;(settings as any)[key] = S[key]
+		}
+		return {
+			taskData: taskId !== undefined ? Task.get(taskId)?.data : undefined,
+			settings,
+			os: platformOS,
+			fallbackEncoding: document.characterSet || 'UTF-8',
+		}
+	}
+
 	async editTaskData(id: number, data: Partial<TaskData>) {
 		const task = Task.get(id)
 		if (task) task.editData(data)
@@ -92,6 +120,8 @@ export class BackgroundRemote {
 	playAllCompletedSound() { Task.playAllCompletedSound() }
 
 	getCustomCSS() { return getCustomCSS() }
+
+	setCustomCSS(css: string) { return setCustomCSS(css) }
 
 	async filenameSearchMenuItems() { return filenameSearchMenuItems }
 

@@ -135,6 +135,44 @@ describe('build.js', () => {
 				fs.rmSync(tmpDir, { recursive: true, force: true })
 			}
 		})
+
+		it('compiles UI stylesheets without runtime CSS @import waterfalls and orders head preload assets', async () => {
+			const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mdm-build-ui-'))
+			try {
+				for (const rel of [
+					'dialog/edit.styl',
+					'dialog/create.styl',
+					'dialog/logs.styl',
+					'options/custom-css.styl',
+					'options/options.styl',
+					'panel/panel.styl',
+				]) {
+					const outCss = path.join(tmpDir, rel.replace(/\.styl$/, '.css'))
+					await buildMod.compileStylus(path.join(repoRoot, 'src', rel), outCss)
+					const css = fs.readFileSync(outCss, 'utf-8')
+					assert.equal(/@import\b/i.test(css), false, `unexpected @import in ${rel}`)
+				}
+
+				const editHtmlOut = path.join(tmpDir, 'edit.html')
+				await buildMod.compilePug(path.join(repoRoot, 'src/dialog/edit.pug'), editHtmlOut)
+				const editHtml = fs.readFileSync(editHtmlOut, 'utf-8')
+				const commonIdx = editHtml.indexOf('/common/common.css')
+				const formIdx = editHtml.indexOf('task-form.css')
+				const editIdx = editHtml.indexOf('edit.css')
+				const preloadIdx = editHtml.indexOf('/common/theme-preload.js')
+				assert.ok(commonIdx !== -1 && formIdx > commonIdx && editIdx > formIdx && preloadIdx > editIdx)
+				assert.equal(editHtml.includes('disable-custom-css'), false)
+				assert.match(editHtml, /<form class="task-form initializing"[^>]* hidden>/)
+				assert.match(editHtml, /<button class="submit [^"]+" type="submit" disabled>/)
+
+				const customCssHtmlOut = path.join(tmpDir, 'custom-css.html')
+				await buildMod.compilePug(path.join(repoRoot, 'src/options/custom-css.pug'), customCssHtmlOut)
+				const customCssHtml = fs.readFileSync(customCssHtmlOut, 'utf-8')
+				assert.ok(customCssHtml.includes('name="disable-custom-css"'))
+			} finally {
+				fs.rmSync(tmpDir, { recursive: true, force: true })
+			}
+		})
 	})
 
 	describe('clean build, verifyDist, packageXpi, and verifyXpi', () => {

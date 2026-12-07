@@ -1,5 +1,6 @@
 extends ../common/base.i.pug
 append head
+	link(rel="stylesheet" href="../dialog/task-form.css")
 	link(rel="stylesheet" href="panel.css")
 append body
 	#panel-size-request
@@ -99,4 +100,12 @@ append body
 				button.legacy-action-restart.dialog-button(type='button' data-i18n='restartOnDirectStorage')
 				button.legacy-action-finish.dialog-button(type='button' data-i18n='finishLegacyExport' hidden)
 				
+	#edit-task-modal.modal-container(hidden role='dialog' aria-modal='true' aria-labelledby='edit-task-modal-title')
+		.modal-dialog
+			.modal-header
+				span#edit-task-modal-title(data-i18n='editDownload')
+				button#edit-task-modal-close.modal-close(type='button' data-i18n-title='close')
+					svg.icon: use(href='../icons/photon-icons.svg#close')
+			include ../dialog/task-form.pug
+
 	script(type='module' src='panel.js')

@@ -1,19 +1,24 @@
 import { applyI18n } from "../util/webext/i18n.js";
-import { SimpleStorage } from "../util/storage.js";
+import { backgroundRemote } from "../common/common.js";
 
-applyI18n()
-
-void async function () {
-	const storage = await SimpleStorage.create('etc')
+export async function initCustomCSSPage() {
+	applyI18n()
 	const textarea = document.getElementById('customCSS') as HTMLTextAreaElement
-	textarea.value = String(await storage.get('customCSS') || '')
-
 	const saveButton = document.getElementById('save') as HTMLButtonElement
 	saveButton.disabled = true
+
+	textarea.value = await backgroundRemote.getCustomCSS() ?? ''
+
 	textarea.addEventListener('input', () => { saveButton.disabled = false })
-	saveButton.addEventListener('click', () => {
-		void storage.set('customCSS', textarea.value)
+	saveButton.addEventListener('click', async () => {
+		const value = textarea.value
 		saveButton.disabled = true
+		try {
+			await backgroundRemote.setCustomCSS(value)
+		} catch (error) {
+			saveButton.disabled = false
+			console.error(error)
+		}
 	})
 	document.addEventListener('keydown', e => {
 		if (e.ctrlKey && e.key === 's') {
@@ -21,4 +26,11 @@ void async function () {
 			saveButton.click()
 		}
 	})
-}()
+}
+
+if (typeof document !== 'undefined' &&
+	typeof document.getElementById === 'function' &&
+	document.getElementById('customCSS')?.tagName === 'TEXTAREA' &&
+	document.getElementById('save')?.tagName === 'BUTTON') {
+	void initCustomCSSPage()
+}

@@ -1,5 +1,3 @@
-@import '../common/common.css'
-
 body
 	overflow: hidden
 	background-color: white // avoid paint-over bug
@@ -230,3 +228,61 @@ tool-button(size)
 	display: flex
 	flex-wrap: wrap
 	gap: 4px
+
+body.editing-task
+	min-height: 360px
+
+#edit-task-modal
+	position: fixed
+	z-index: 20
+	inset: 0
+	background-color: rgba(0, 0, 0, 0.45)
+	display: flex
+	align-items: center
+	justify-content: center
+	padding: 8px
+	box-sizing: border-box
+
+	.modal-dialog
+		width: 100%
+		max-width: 680px
+		max-height: 100%
+		background: #f9f9fa
+		border-radius: 4px
+		box-shadow: 0 2px 12px rgba(0, 0, 0, 0.35)
+		display: flex
+		flex-direction: column
+		overflow: hidden
+
+	.modal-header
+		display: flex
+		align-items: center
+		justify-content: space-between
+		padding: 6px 8px
+		border-bottom: 1px solid lightgray
+		font-weight: 600
+
+	.modal-close
+		display: inline-flex
+		align-items: center
+		justify-content: center
+		border: 0
+		background: transparent
+		border-radius: 3px
+		padding: 4px
+		cursor: pointer
+		color: inherit
+
+		&:hover
+			background-color: hsla(0, 0%, 0%, 0.1)
+
+		.icon
+			width: 14px
+			height: 14px
+
+	.task-form
+		overflow: auto
+		flex: 1
+
+	.copy-address
+		display: none

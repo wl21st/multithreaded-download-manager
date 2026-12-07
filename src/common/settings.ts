@@ -12,6 +12,20 @@ export class NetworkOptions {
 export const NETWORK_OPTIONS_KEYS =
 	Object.keys(new NetworkOptions) as (keyof NetworkOptions)[]
 
+export const EDIT_DIALOG_SETTINGS_KEYS = [
+	'showAddPaused',
+	'maxThreads',
+	'minChunkSize',
+	'maxRetries',
+	'rememberLastNetworkOptions',
+	'filenameTemplate',
+	'filenameMissingTitleMode',
+	'legacyFilenameDetectURLEncoded',
+	'legacyFilenameDetectNonStandardURLEncoded',
+	'legacyFilenameEncoding',
+	'monitorDownloadShowBuiltinActions',
+] as const
+
 export const logLevels = ['info', 'warning', 'error'] as const
 export type LogLevel = (typeof logLevels)[number]
 
@@ -61,6 +75,8 @@ export class Settings extends mergeInitData(Object, { ...new NetworkOptions() })
 	inhibitSleep = false
 
 	theme = '' as '' | 'dark'
+	customCSS = ''
+	customCSSMigrated = false
 	iconColor = 'default'
 	iconColorCode = '#000000'
 	iconColorAlpha = 100
@@ -113,3 +129,5 @@ export class Settings extends mergeInitData(Object, { ...new NetworkOptions() })
 }
 
 export const remoteSettings = new RemoteSettings(new Settings)
+
+export type EditDialogSettings = Pick<Settings, (typeof EDIT_DIALOG_SETTINGS_KEYS)[number]>

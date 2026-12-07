@@ -31,14 +31,21 @@ export async function openPopupWindow(url: string) {
 	const { pathname } = new URL(url, location.href)
 	let [width, height] = windowSizes[pathname] || [500, 600]
 	let left: number | undefined, top: number | undefined
-	if (S.windowSize === 'remember') {
+	if (S.windowSize === 'remember' || S.windowPosition === 'remember') {
 		const value = localStorage.getItem(`windowExtents.${pathname}`)
-		if (value) ({ width, height } = JSON.parse(value))
+		if (value) {
+			const extents = JSON.parse(value)
+			if (S.windowSize === 'remember' &&
+				typeof extents.width === 'number' && typeof extents.height === 'number') {
+				({ width, height } = extents)
+			}
+			if (S.windowPosition === 'remember' &&
+				typeof extents.left === 'number' && typeof extents.top === 'number') {
+				({ left, top } = extents)
+			}
+		}
 	}
-	if (S.windowPosition === 'remember') {
-		const value = localStorage.getItem(`windowExtents.${pathname}`)
-		if (value) ({ left, top } = JSON.parse(value))
-	} else if (S.windowPosition === 'parentCenter') {
+	if (S.windowPosition === 'parentCenter') {
 		const centerAt = await browser.windows.getLastFocused()
 		left = Math.max(0, centerAt.left! +
 			Math.floor((centerAt.width! - width) / 2))
@@ -56,10 +63,13 @@ export async function openPopupWindow(url: string) {
 		}))!
 	dialogWindowIds.set(id!, pathname)
 	if (focused) trySetLastDialogWindowId(id!)
-	if (newWidth !== width || newHeight !== height) // privacy.resistFingerprinting
-		await browser.windows.update(id!, { width, height })
-	if (newLeft !== left || newTop !== top)
-		await browser.windows.update(id!, { left, top })
+	const updateInfo: Parameters<typeof browser.windows.update>[1] = {}
+	if (newWidth !== width) updateInfo.width = width
+	if (newHeight !== height) updateInfo.height = height
+	if (left !== undefined && newLeft !== left) updateInfo.left = left
+	if (top !== undefined && newTop !== top) updateInfo.top = top
+	if (Object.keys(updateInfo).length)
+		await browser.windows.update(id!, updateInfo)
 
 	if (isWebExtOOPDisabled && tabs && tabs.length)
 		await browser.tabs.executeScript(tabs[0].id!, {

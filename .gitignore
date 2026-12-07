@@ -11,3 +11,5 @@ dist
 typings/generated
 
 node_modules
+
+.archify

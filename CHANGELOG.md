@@ -13,6 +13,18 @@ Format conventions for build-time parsing (`scripts/release-meta.cjs`):
 
 ## [Unreleased]
 
+## [3.8.1] - 2026-12-07
+
+### Added
+- In-panel Edit Task modal in the download manager panel so editing existing tasks opens directly inside the panel without spawning a new browser popup window.
+
+### Changed
+- Moved custom CSS storage into extension `Settings` (`browser.storage.local`) with a one-time legacy `etc` IndexedDB migration, pre-applied cached theme and custom CSS before body paint, and replaced runtime CSS `@import` chains with parallel `<link>` stylesheets.
+- Consolidated Edit dialog initialization into a single memory-backed background RPC (`getEditDialogInitData`) with single-pass filename suggestion rendering and consolidated popup window geometry updates.
+
+### Fixed
+- Gated Edit dialog readiness until required fields finish loading so pressing `Enter` immediately after opening no longer triggers premature validation focus onto thread count (`maxThreads`) or URL.
+
 ## [3.8.0] - 2026-12-07
 
 ### Added

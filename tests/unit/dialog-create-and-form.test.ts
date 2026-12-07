@@ -1305,4 +1305,133 @@ describe('src/dialog/edit.ts Enter submission and focus behavior', () => {
 			cleanup2()
 		}
 	})
+
+	it('gates Enter and submit readiness while initialization is pending, preventing focus jump to maxThreads or url, and uses single getEditDialogInitData RPC', async () => {
+		const root = makeElement('body')
+		const form = buildTaskFormDom()
+		root.appendChild(form)
+		activeDocument = root
+		;(globalThis as any).location = new URL('moz-extension://id/dialog/edit.html')
+
+		const submitBtn = form.querySelector('.submit')!
+		const maxThreadsInput = form.querySelector('[data-key="maxThreads"]')!
+		const createdPayloads: any[] = []
+		let storageGets = 0
+		let platformInfoCalls = 0
+		const origStorageGet = webextEnv.browser.storage.local.get
+		const origGetPlatformInfo = webextEnv.browser.runtime.getPlatformInfo
+		webextEnv.browser.storage.local.get = async (...args: any[]) => {
+			storageGets++
+			return (origStorageGet as any)(...args)
+		}
+		webextEnv.browser.runtime.getPlatformInfo = async () => {
+			platformInfoCalls++
+			return await origGetPlatformInfo()
+		}
+
+		let resolveInit!: (val: any) => void
+		webextEnv.browser.runtime.sendMessage = async (msg: any) => {
+			if (msg?.remoteProxyId === 'BackgroundRemote' && msg?.name === 'getEditDialogInitData') {
+				return await new Promise(resolve => { resolveInit = resolve })
+			}
+			if (msg?.remoteProxyId === 'BackgroundRemote' && msg?.name === 'createTasks') {
+				createdPayloads.push(...msg.args[0])
+				return msg.args[0].map((_: any, i: number) => ({ outcome: 'created', taskId: i + 1 }))
+			}
+			return origSendMessage(msg)
+		}
+
+		try {
+			const initPromise = initEditDialog('moz-extension://id/dialog/edit.html?url=https%3A%2F%2Fexample.com%2Ffast.zip')
+			// While init is pending, form is hidden via .initializing, submit is disabled, and early Enter is ignored
+			assert.equal(form.classList.contains('initializing'), true)
+			assert.equal(form.hidden, true)
+			assert.equal(submitBtn.disabled, true)
+			assert.equal(maxThreadsInput.value, '')
+
+			;(globalThis as any).document.dispatchEvent(new FakeEvent('keydown', { key: 'Enter', bubbles: true }))
+			submitBtn.click()
+			assert.equal(createdPayloads.length, 0)
+			assert.notEqual((globalThis as any).document.activeElement, maxThreadsInput)
+
+			resolveInit({
+				taskData: undefined,
+				settings: {
+					showAddPaused: false,
+					maxThreads: 4,
+					minChunkSize: 1024,
+					maxRetries: 5,
+					rememberLastNetworkOptions: false,
+					filenameTemplate: '*name*',
+					filenameMissingTitleMode: 'strip',
+					legacyFilenameDetectURLEncoded: true,
+					legacyFilenameDetectNonStandardURLEncoded: false,
+					legacyFilenameEncoding: '',
+					monitorDownloadShowBuiltinActions: false,
+				},
+				os: 'mac',
+				fallbackEncoding: 'UTF-8',
+			})
+
+			const { cleanup } = await initPromise
+			try {
+				assert.equal(storageGets, 0)
+				assert.equal(platformInfoCalls, 0)
+				assert.equal(form.classList.contains('initializing'), false)
+				assert.equal(form.hidden, false)
+				assert.equal(submitBtn.disabled, false)
+				assert.equal(maxThreadsInput.value, '4')
+				assert.equal((globalThis as any).document.activeElement, submitBtn)
+
+				;(globalThis as any).document.dispatchEvent(new FakeEvent('keydown', { key: 'Enter', bubbles: true }))
+				await new Promise(r => setTimeout(r, 10))
+				assert.equal(createdPayloads.length, 1)
+				assert.equal(createdPayloads[0].maxThreads, '4')
+			} finally {
+				cleanup()
+			}
+		} finally {
+			webextEnv.browser.storage.local.get = origStorageGet
+			webextEnv.browser.runtime.getPlatformInfo = origGetPlatformInfo
+		}
+	})
+
+	it('keeps the Edit form unready when both task initialization requests fail', async () => {
+		const form = buildTaskFormDom()
+		const root = makeElement('body')
+		const failure = makeElement('div')
+		failure.id = 'edit-init-failure'
+		failure.hidden = true
+		const dismiss = makeElement('button')
+		dismiss.type = 'button'
+		failure.appendChild(dismiss)
+		root.appendChild(form)
+		root.appendChild(failure)
+		activeDocument = root
+		;(globalThis as any).location = new URL('moz-extension://id/dialog/edit.html')
+
+		const initializeCalls: string[] = []
+		webextEnv.resetRecorded()
+		webextEnv.browser.runtime.sendMessage = async msg => {
+			if (msg.name === 'getEditDialogInitData' || msg.name === 'getTaskData') {
+				initializeCalls.push(msg.name)
+				throw new Error('Task data unavailable')
+			}
+			return origSendMessage(msg)
+		}
+
+		const { cleanup } = await initEditDialog('moz-extension://id/dialog/edit.html?id=7')
+		try {
+			assert.deepEqual(initializeCalls, ['getEditDialogInitData', 'getTaskData'])
+			assert.equal(form.hidden, true)
+			assert.equal(form.querySelector('.submit')!.disabled, true)
+			assert.equal(failure.hidden, false)
+			assert.equal((globalThis as any).document.activeElement, dismiss)
+			dismiss.click()
+			await new Promise(resolve => setTimeout(resolve, 0))
+			assert.equal(recorded.windowsRemoveCalls.length, 1)
+		} finally {
+			cleanup()
+		}
+	})
 })
