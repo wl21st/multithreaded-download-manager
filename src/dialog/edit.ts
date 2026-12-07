@@ -54,6 +54,8 @@ if (taskId !== undefined) {
 		} else {
 			for (const input of taskForm.querySelectorAll('[data-key]'))
 				(input as HTMLInputElement).readOnly = true
+			for (const select of taskForm.querySelectorAll('.filename-template-tools select'))
+				(select as HTMLSelectElement).disabled = true
 			taskForm.classList.add('readonly')
 		}
 	})
@@ -106,3 +108,9 @@ if (portName) {
 
 if (Number(searchParams.get('noRange')))
 	taskForm.classList.add('no-range')
+
+const tabTitle = (searchParams.get('tabTitle') || '').trim() || undefined
+if (taskId === undefined && tabTitle) {
+	const baseGetDataList = taskForm.getDataList
+	taskForm.getDataList = () => baseGetDataList().map(item => ({ tabTitle, ...item }))
+}

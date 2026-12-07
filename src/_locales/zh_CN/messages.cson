@@ -541,3 +541,40 @@ queueLimitInvalidHostname:
 	message: '请输入精确主机名，不要包含协议、端口、路径或通配符。'
 queueLimitDuplicateHostname:
 	message: '已存在针对“$1”的规则。'
+# Output filename template customization
+filenameTemplateSection:
+	message: '输出文件名模板'
+filenameTemplatePreset:
+	message: '模板预设：'
+filenameTemplatePattern:
+	message: '默认模板：'
+filenameTemplatePatternPlaceholder:
+	message: '*name*'
+filenameTemplatePreview:
+	message: '预览：'
+filenameTemplateMissingTitleMode:
+	message: '当浏览器标签页标题不可用时：'
+filenameMissingTitleStrip:
+	message: '省略 %title 及两侧的 - / _ 分隔符（默认）'
+filenameMissingTitleEmpty:
+	message: '仅将 %title 替换为空字符串'
+filenameTemplatePlaceholdersHint:
+	message: '可用占位符：%title（标签页标题）、*name*、*base*、*ext*、*host*、*text*、*year*、*month.00*、*day.00*'
+filenamePresetDefault:
+	message: '默认 (*name*)'
+filenamePresetTitlePrefix:
+	message: '标签页标题 + 文件名 (%title - *name*)'
+filenamePresetTitleFolder:
+	message: '标签页标题子文件夹 (%title/*name*)'
+filenamePresetHostFolder:
+	message: '主机子文件夹 (*host*/*name*)'
+filenamePresetDatePrefix:
+	message: '日期前缀 + 文件名 (*year*-*month.00*-*day.00*_*name*)'
+filenamePresetDateFolder:
+	message: '日期子文件夹 + 文件名 (*year*-*month.00*-*day.00*/*name*)'
+filenamePresetCustom:
+	message: '自定义'
+filenameTaskPresetPlaceholder:
+	message: '应用预设…'
+filenameInsertPlaceholder:
+	message: '插入占位符…'

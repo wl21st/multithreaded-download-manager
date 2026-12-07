@@ -17,6 +17,7 @@ export type LogLevel = (typeof logLevels)[number]
 
 export type StorageAPIOption = 'DirectFile' | 'MutableFile' | 'SegmentedFile'
 export type DestinationMode = 'systemDownloads' | 'explicitFolder'
+export type FilenameMissingTitleMode = 'strip' | 'empty'
 
 export const WEBPAGE_CONTEXT_MENU_TYPES = [
 	'downloadDirectly',
@@ -105,6 +106,7 @@ export class Settings extends mergeInitData(Object, { ...new NetworkOptions() })
 	// taskOrder: number[] = [] // unused
 
 	filenameTemplate = DEFAULT_FILENAME_TEMPLATE
+	filenameMissingTitleMode = 'strip' as FilenameMissingTitleMode
 	enableTaskSelection = true
 	autoImportExtList: { id: string, name: string }[] = []
 	firefox75WarningDismissed = false

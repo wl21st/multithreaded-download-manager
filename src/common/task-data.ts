@@ -71,6 +71,7 @@ export interface TaskData {
 	filenameMetadata?: FilenameMetadata
 	filenameTemplate: string
 	referrer?: string
+	tabTitle?: string
 	state: DownloadState
 	error?: string | null
 	totalSize?: number

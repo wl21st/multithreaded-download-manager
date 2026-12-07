@@ -541,3 +541,40 @@ queueLimitInvalidHostname:
 	message: 'Enter an exact hostname without scheme, port, path, or wildcards.'
 queueLimitDuplicateHostname:
 	message: 'A rule for "$1" already exists.'
+# Output filename template customization
+filenameTemplateSection:
+	message: 'Output filename template'
+filenameTemplatePreset:
+	message: 'Template preset:'
+filenameTemplatePattern:
+	message: 'Default pattern:'
+filenameTemplatePatternPlaceholder:
+	message: '*name*'
+filenameTemplatePreview:
+	message: 'Preview:'
+filenameTemplateMissingTitleMode:
+	message: 'When browser tab title is unavailable:'
+filenameMissingTitleStrip:
+	message: 'Omit %title and - / _ separators on both sides (default)'
+filenameMissingTitleEmpty:
+	message: 'Replace %title with empty string only'
+filenameTemplatePlaceholdersHint:
+	message: 'Available placeholders: %title (tab title), *name*, *base*, *ext*, *host*, *text*, *year*, *month.00*, *day.00*'
+filenamePresetDefault:
+	message: 'Default (*name*)'
+filenamePresetTitlePrefix:
+	message: 'Tab title + filename (%title - *name*)'
+filenamePresetTitleFolder:
+	message: 'Tab title subfolder (%title/*name*)'
+filenamePresetHostFolder:
+	message: 'Host subfolder (*host*/*name*)'
+filenamePresetDatePrefix:
+	message: 'Date prefix + filename (*year*-*month.00*-*day.00*_*name*)'
+filenamePresetDateFolder:
+	message: 'Date subfolder + filename (*year*-*month.00*-*day.00*/*name*)'
+filenamePresetCustom:
+	message: 'Custom'
+filenameTaskPresetPlaceholder:
+	message: 'Apply preset…'
+filenameInsertPlaceholder:
+	message: 'Insert placeholder…'

@@ -233,6 +233,73 @@ describe('src/background/monitor.ts', () => {
 			assert.equal(Task.get(existing.id), existing)
 			assert.equal(recorded.notificationsCreateCalls.length, 1)
 		})
+
+		it('captures tabTitle from tabs.get while ignoring about:blank and unavailable tabs', async () => {
+			await localSettings.initialization
+			await Task.initialization
+			await webextEnv.setStorage({
+				monitorDownloadType: 'downloadDirectly',
+				monitorDownloadMinSize: 1024,
+				monitorLinksWithoutRange: true,
+			})
+
+			const origTabsGet = webextEnv.browser.tabs.get
+			const origCreate = Task.createAdmittedBatch
+			const createdPayloads: any[] = []
+			Task.createAdmittedBatch = (async (dataList: any[]) => {
+				createdPayloads.push(...dataList)
+				return dataList.map((_, i) => ({ outcome: 'created', taskId: i + 1 }))
+			}) as typeof Task.createAdmittedBatch
+
+			try {
+				webextEnv.browser.tabs.get = (async (id: number) => {
+					if (id === 11) return { id: 11, windowId: 1, url: 'https://docs.example/index.html', title: 'Docs Index' }
+					if (id === 12) return { id: 12, windowId: 1, url: 'about:blank', title: 'about:blank' }
+					throw new Error('No tab')
+				}) as typeof webextEnv.browser.tabs.get
+
+				assert.deepEqual(await monitorDownloadListener(makeDetails({ tabId: 11 })), { cancel: true })
+				assert.deepEqual(await monitorDownloadListener(makeDetails({ tabId: 12 })), { cancel: true })
+				assert.deepEqual(await monitorDownloadListener(makeDetails({ tabId: 99 })), { cancel: true })
+
+				assert.equal(createdPayloads.length, 3)
+				assert.equal(createdPayloads[0].tabTitle, 'Docs Index')
+				assert.equal(createdPayloads[1].tabTitle, undefined)
+				assert.equal(createdPayloads[2].tabTitle, undefined)
+
+				// askForOptions propagates tabTitle to edit.html params and resolved filenameTemplate
+				await webextEnv.setStorage({
+					monitorDownloadType: 'askForOptions',
+					filenameTemplate: '%title - *name*',
+				})
+				webextEnv.resetRecorded()
+				const blockingPromise = monitorDownloadListener(makeDetails({
+					requestId: 'req-tab-prompt',
+					tabId: 11,
+					url: 'https://docs.example/guide.pdf',
+				}))
+				await new Promise(r => setTimeout(r, 10))
+				assert.equal(recorded.windowsCreateCalls.length, 1)
+				const popupUrl = new URL(recorded.windowsCreateCalls[0].url)
+				assert.equal(popupUrl.searchParams.get('tabTitle'), 'Docs Index')
+				assert.equal(popupUrl.searchParams.get('filenameTemplate'), 'Docs Index - guide.pdf')
+				// Clean up port listener timeout by disconnecting or letting timeout expire? Wait: port timeout is 15s, so connect & disconnect!
+				const portName = popupUrl.searchParams.get('portName')!
+				let onDisconnectCb: (() => void) | undefined
+				webextEnv.events.runtimeOnConnect.dispatch({
+					name: portName,
+					onDisconnect: { addListener: (fn: () => void) => { onDisconnectCb = fn } },
+					onMessage: { addListener: () => { } },
+				})
+				await new Promise(r => setTimeout(r, 0))
+				onDisconnectCb?.()
+				assert.deepEqual(await blockingPromise, { cancel: true })
+			} finally {
+				webextEnv.browser.tabs.get = origTabsGet
+				Task.createAdmittedBatch = origCreate
+				await webextEnv.setStorage({ filenameTemplate: '*name*' })
+			}
+		})
 	})
 })
 
@@ -274,10 +341,31 @@ describe('src/_locales/* parity', () => {
 		'queueLimitInvalidHostname',
 		'queueLimitDuplicateHostname',
 	]
+	const filenameTemplateKeys = [
+		'filenameTemplateSection',
+		'filenameTemplatePreset',
+		'filenameTemplatePattern',
+		'filenameTemplatePatternPlaceholder',
+		'filenameTemplatePreview',
+		'filenameTemplateMissingTitleMode',
+		'filenameMissingTitleStrip',
+		'filenameMissingTitleEmpty',
+		'filenameTemplatePlaceholdersHint',
+		'filenamePresetDefault',
+		'filenamePresetTitlePrefix',
+		'filenamePresetTitleFolder',
+		'filenamePresetHostFolder',
+		'filenamePresetDatePrefix',
+		'filenamePresetDateFolder',
+		'filenamePresetCustom',
+		'filenameTaskPresetPlaceholder',
+		'filenameInsertPlaceholder',
+	]
 	const baselineKeys = enKeys.filter(k =>
 		!recoveryKeys.includes(k) && !aboutKeys.includes(k) &&
 		!directStorageKeys.includes(k) && !webpageMenuKeys.includes(k) &&
-		!queueLimitKeys.includes(k)
+		!queueLimitKeys.includes(k) &&
+		!filenameTemplateKeys.includes(k)
 	)
 	const localeDirs = fs.readdirSync(localesDir, { withFileTypes: true })
 		.filter((d: any) => d.isDirectory())
@@ -345,7 +433,7 @@ describe('src/_locales/* parity', () => {
 
 	it('provides English fallback and Chinese translations for all webpage submenu keys and addPaused (3.2)', () => {
 		const zhCN = CSON.parseCSONFile(path.join(localesDir, 'zh_CN/messages.cson')) as Record<string, { message: string }>
-		for (const key of [...webpageMenuKeys, 'addPaused', 'addContextMenuToLink']) {
+		for (const key of [...webpageMenuKeys, ...filenameTemplateKeys, 'addPaused', 'addContextMenuToLink']) {
 			assert.equal(typeof en[key]?.message, 'string')
 			assert.ok(en[key].message.length > 0, `Missing en message for ${key}`)
 			assert.equal(typeof zhCN[key]?.message, 'string')

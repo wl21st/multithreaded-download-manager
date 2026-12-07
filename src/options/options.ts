@@ -14,6 +14,8 @@ import {
 } from "./destination-options.js";
 import { QueueLimitOptionsController } from "./queue-limit-options.js";
 import { QueueLimitValidationReason } from "../common/queue-limits.js";
+import { bindFilenameTemplateOptions } from "./filename-template-options.js";
+import { FilenameOS } from "../background/filename.js";
 
 applyI18n()
 applyI18nAttr('label')
@@ -39,6 +41,25 @@ const hostLimitAddBtn = document.getElementById('host-limit-add') as HTMLButtonE
 const hostLimitsError = document.getElementById('host-limits-error')!
 const hostLimitsEmpty = document.getElementById('host-limits-empty')!
 const hostLimitsList = document.getElementById('host-limits-list')!
+const filenamePresetSelect = document.getElementById('filename-template-preset') as HTMLSelectElement
+const filenamePatternInput = document.getElementById('filename-template-pattern') as HTMLInputElement
+const filenameMissingTitleSelect = document.getElementById('filename-missing-title-mode') as HTMLSelectElement
+const filenamePreviewEl = document.getElementById('filename-template-preview')!
+let optionsPlatformOS: FilenameOS = 'win'
+const filenameTemplateUI = bindFilenameTemplateOptions(
+	{
+		presetSelect: filenamePresetSelect,
+		patternInput: filenamePatternInput,
+		missingTitleSelect: filenameMissingTitleSelect,
+		previewEl: filenamePreviewEl,
+	},
+	value => remoteSettings.set({ filenameTemplate: value }),
+	() => optionsPlatformOS,
+)
+void browser.runtime.getPlatformInfo().then(({ os }) => {
+	optionsPlatformOS = os
+	filenameTemplateUI.refresh()
+})
 
 function readDestinationConfig(): DestinationFormConfig {
 	return {
@@ -97,6 +118,8 @@ const inputCallbacks = new Map<keyof Settings, InputCallback>([
 	}],
 	['destinationPath', () => void refreshDestinationStatus()],
 	['destinationSubfolder', () => void refreshDestinationStatus()],
+	['filenameTemplate', () => filenameTemplateUI.refresh()],
+	['filenameMissingTitleMode', () => filenameTemplateUI.refresh()],
 ])
 
 helperTestRefreshBtn.addEventListener('click', () => {

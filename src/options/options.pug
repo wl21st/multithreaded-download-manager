@@ -50,6 +50,31 @@ append body
 						span(data-i18n='destinationResolvedTarget')
 						code#destination-effective-path
 					#destination-validation-status.destination-status
+				fieldset#filename-template-section
+					legend(data-i18n='filenameTemplateSection')
+					label.input-label
+						span(data-i18n='filenameTemplatePreset')
+						select#filename-template-preset
+							option(value='default' data-i18n='filenamePresetDefault')
+							option(value='titlePrefix' data-i18n='filenamePresetTitlePrefix')
+							option(value='titleFolder' data-i18n='filenamePresetTitleFolder')
+							option(value='hostFolder' data-i18n='filenamePresetHostFolder')
+							option(value='datePrefix' data-i18n='filenamePresetDatePrefix')
+							option(value='dateFolder' data-i18n='filenamePresetDateFolder')
+							option(value='custom' data-i18n='filenamePresetCustom')
+					label.input-label
+						span(data-i18n='filenameTemplatePattern')
+						input#filename-template-pattern(type='text' data-key='filenameTemplate'
+							data-i18n-placeholder='filenameTemplatePatternPlaceholder')
+					label.input-label
+						span(data-i18n='filenameTemplateMissingTitleMode')
+						select#filename-missing-title-mode(data-key='filenameMissingTitleMode')
+							option(value='strip' data-i18n='filenameMissingTitleStrip')
+							option(value='empty' data-i18n='filenameMissingTitleEmpty')
+					.filename-template-preview-row
+						span(data-i18n='filenameTemplatePreview')
+						code#filename-template-preview
+					.destination-note(data-i18n='filenameTemplatePlaceholdersHint')
 				label.input-label
 					span(data-i18n='saveFileTo')
 					select(data-key='saveFileTo')

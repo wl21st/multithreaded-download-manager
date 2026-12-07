@@ -8,6 +8,11 @@ import {
 	resolveFilenameTemplate,
 	filenameRequirementsInitialized,
 } from '../../src/background/filename-template.js'
+import {
+	FILENAME_TEMPLATE_PRESETS,
+	hasFilenameTemplateToken,
+	matchFilenameTemplatePreset,
+} from '../../src/common/filename-template.js'
 
 const TEMPLATE_MOD_PATH = '../../src/background/filename-template.js'
 
@@ -21,7 +26,10 @@ async function loadResolverForOS(os: browser.runtime.PlatformOs) {
 describe('src/background/filename-template.ts', () => {
 	afterEach(async () => {
 		webextEnv.setPlatformOS('win')
-		await webextEnv.setStorage({ filenameTemplate: '*name*' })
+		await webextEnv.setStorage({
+			filenameTemplate: '*name*',
+			filenameMissingTitleMode: 'strip',
+		})
 	})
 
 	function makeData(overrides: Partial<TaskData> = {}): TaskData {
@@ -210,4 +218,129 @@ it('rejects paths whose extension budgets leave no shortening room', () => {
 	const component = '𠀀'.repeat(60) + '.' + '𠀀'.repeat(16)
 	assert.throws(() => sanitizeFilenamePath(Array(10).fill(component).join('/'), 'win'),
 		/Filename path exceeds export limits/)
+})
+
+describe('%title placeholder, presets, and missing-title handling', () => {
+	function makeTitleData(overrides: Partial<TaskData> = {}): TaskData {
+		return {
+			...TaskData.default(),
+			url: 'https://cdn.example.com/files/file.zip',
+			creationDate: new Date(2026, 11, 4, 9, 5, 3),
+			tabTitle: 'Release Notes',
+			...overrides,
+		}
+	}
+
+	it('expands %title in filenames and subfolders while rejecting *title*', async () => {
+		await localSettings.initialization
+		await filenameRequirementsInitialized
+
+		assert.equal(
+			resolveFilenameTemplate(makeTitleData({ filenameTemplate: '%title - *name*' })),
+			'Release Notes - file.zip'
+		)
+		assert.equal(
+			resolveFilenameTemplate(makeTitleData({ filenameTemplate: '%title/*name*' })),
+			'Release Notes/file.zip'
+		)
+		assert.equal(
+			resolveFilenameTemplate(makeTitleData({ filenameTemplate: '*title*' })),
+			'_UNKNOWN_'
+		)
+	})
+
+	it('mixes %title with *...* tokens without cross-injection or breaking literal % sanitization', async () => {
+		await localSettings.initialization
+		await filenameRequirementsInitialized
+
+		assert.equal(
+			resolveFilenameTemplate(makeTitleData({
+				filenameTemplate: '*year*-*month.00*_%title_*base**ext*',
+			})),
+			'2026-12_Release Notes_file.zip'
+		)
+		assert.equal(
+			resolveFilenameTemplate(makeTitleData({
+				filenameTemplate: '%title - 100% - %20 - *name*',
+			})),
+			'Release Notes - 100_ - _20 - file.zip'
+		)
+		// *...* inside tabTitle is treated as literal text, not template expression
+		assert.equal(
+			resolveFilenameTemplate(makeTitleData({
+				tabTitle: 'Use *name* safely',
+				filenameTemplate: '%title - *name*',
+			})),
+			'Use _name_ safely - file.zip'
+		)
+		// %title inside substituteFilename is not re-expanded as tabTitle
+		assert.equal(
+			resolveFilenameTemplate(makeTitleData({
+				tabTitle: 'Tab Title',
+				substituteFilename: '%title-server.zip',
+				filenameTemplate: '*name*',
+			})),
+			'_title-server.zip'
+		)
+	})
+
+	it('sanitizes slashes, traversal, and punctuation in tabTitle while preserving Unicode', async () => {
+		const resolveWin = await loadResolverForOS('win')
+		assert.equal(
+			resolveWin(makeTitleData({
+				tabTitle: '../项目/Part: 1?',
+				filenameTemplate: '%title - *name*',
+			})),
+			'___项目_Part- 1_ - file.zip'
+		)
+	})
+
+	it('applies strip mode (default) and empty mode when tabTitle is missing or whitespace', async () => {
+		await localSettings.initialization
+		await filenameRequirementsInitialized
+
+		for (const tabTitle of [undefined, '', '   ']) {
+			for (const filenameTemplate of [
+				'%title - *name*',
+				'*base*_%title*ext*',
+				'-%title-*name*',
+				'%title *name*',
+				'%title/*name*',
+			]) {
+				assert.equal(
+					resolveFilenameTemplate(makeTitleData({ tabTitle, filenameTemplate })),
+					'file.zip',
+					`Expected strip mode to resolve "${filenameTemplate}" to file.zip`
+				)
+			}
+			assert.equal(
+				resolveFilenameTemplate(makeTitleData({ tabTitle, filenameTemplate: 'sub/%title/*name*' })),
+				'sub/file.zip'
+			)
+		}
+
+		await webextEnv.setStorage({ filenameMissingTitleMode: 'empty' })
+		assert.equal(
+			resolveFilenameTemplate(makeTitleData({ tabTitle: undefined, filenameTemplate: '[%title] *name*' })),
+			'[] file.zip'
+		)
+		assert.equal(
+			resolveFilenameTemplate(makeTitleData({ tabTitle: undefined, filenameTemplate: '%title - *name*' })),
+			'_- file.zip'
+		)
+	})
+
+	it('matches presets and detects dynamic template tokens including %title', () => {
+		assert.equal(FILENAME_TEMPLATE_PRESETS[0].template, '*name*')
+		assert.equal(matchFilenameTemplatePreset('*name*'), 'default')
+		assert.equal(matchFilenameTemplatePreset(''), 'default')
+		assert.equal(matchFilenameTemplatePreset('%title/*name*'), 'titleFolder')
+		assert.equal(matchFilenameTemplatePreset('*host*/*name*'), 'hostFolder')
+		assert.equal(matchFilenameTemplatePreset('%title_*base**ext*'), 'custom')
+
+		assert.equal(hasFilenameTemplateToken('%title'), true)
+		assert.equal(hasFilenameTemplateToken('%title - *name*'), true)
+		assert.equal(hasFilenameTemplateToken('*name*'), true)
+		assert.equal(hasFilenameTemplateToken('plain-folder'), false)
+	})
 })

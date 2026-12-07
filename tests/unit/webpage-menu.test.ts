@@ -219,7 +219,7 @@ describe('src/background/webpage-menu.ts & init.ts menu registration', () => {
 			const resDownload = await handleWebpageMenuAction(
 				'download',
 				{ linkUrl: 'https://cdn.example/file.zip' },
-				{ id: 5, url: 'https://page.example/article' },
+				{ id: 5, url: 'https://page.example/article', title: 'Article Page' },
 				deps
 			)
 			assert.equal(resDownload.outcome, 'task-created')
@@ -227,13 +227,14 @@ describe('src/background/webpage-menu.ts & init.ts menu registration', () => {
 			assert.equal(created.length, 1)
 			assert.equal(created[0].url, 'https://cdn.example/file.zip')
 			assert.equal(created[0].referrer, 'https://page.example/article')
+			assert.equal(created[0].tabTitle, 'Article Page')
 			assert.equal(created[0].state, 'downloading')
 
 			// Add paused
 			const resPaused = await handleWebpageMenuAction(
 				'paused',
 				{ linkUrl: 'http://cdn.example/paused.iso' },
-				{ id: 5, url: 'https://page.example/article' },
+				{ id: 5, url: 'https://page.example/article', title: 'Article Page' },
 				deps
 			)
 			assert.equal(resPaused.outcome, 'task-created')
@@ -241,6 +242,7 @@ describe('src/background/webpage-menu.ts & init.ts menu registration', () => {
 			assert.equal(created.length, 2)
 			assert.equal(created[1].url, 'http://cdn.example/paused.iso')
 			assert.equal(created[1].referrer, 'https://page.example/article')
+			assert.equal(created[1].tabTitle, 'Article Page')
 			assert.equal(created[1].state, 'paused')
 
 			const resDuplicate = await handleWebpageMenuAction(
@@ -532,5 +534,25 @@ describe('src/background/webpage-menu.ts & init.ts menu registration', () => {
 		assert.equal(normalizeWebpageContextMenuType('askForOptions'), 'askForOptions')
 		assert.equal(normalizeWebpageContextMenuType('submenu'), 'submenu')
 		assert.equal(normalizeWebpageContextMenuType('invalid-mode'), 'downloadDirectly')
+	})
+
+	it('forwards tab.title into options dialog query params', async () => {
+		const popups: string[] = []
+		const res = await handleWebpageMenuAction(
+			'options',
+			{ linkUrl: 'https://cdn.example/file.zip' },
+			{ id: 8, url: 'https://page.example/docs', title: 'Project Files' },
+			{
+				openPanelIn: async () => { },
+				openPopupWindow: async url => { popups.push(url) },
+				createTask: async () => { throw new Error('unexpected create') },
+				getURL: p => `moz-extension://test-id${p}`,
+			}
+		)
+		assert.equal(res.outcome, 'options-dialog')
+		assert.equal(popups.length, 1)
+		const parsed = new URL(popups[0])
+		assert.equal(parsed.pathname, '/dialog/edit.html')
+		assert.equal(parsed.searchParams.get('tabTitle'), 'Project Files')
 	})
 })
