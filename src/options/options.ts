@@ -12,6 +12,8 @@ import {
 	evaluateDestinationUIState,
 	pickAndValidateDestinationFolder,
 } from "./destination-options.js";
+import { QueueLimitOptionsController } from "./queue-limit-options.js";
+import { QueueLimitValidationReason } from "../common/queue-limits.js";
 import { bindFilenameTemplateOptions } from "./filename-template-options.js";
 import { FilenameOS } from "../background/filename.js";
 
@@ -31,6 +33,14 @@ const destinationValidationStatus = document.getElementById('destination-validat
 const helperStatusText = document.getElementById('helper-status-text')!
 const helperTestRefreshBtn = document.getElementById('helper-test-refresh') as HTMLButtonElement
 const chooseDestinationFolderBtn = document.getElementById('choose-destination-folder') as HTMLButtonElement
+const simultaneousTasksInput = document.getElementById('simultaneous-tasks-input') as HTMLInputElement
+const simultaneousTasksError = document.getElementById('simultaneous-tasks-error')!
+const hostLimitHostInput = document.getElementById('host-limit-host-input') as HTMLInputElement
+const hostLimitValueInput = document.getElementById('host-limit-value-input') as HTMLInputElement
+const hostLimitAddBtn = document.getElementById('host-limit-add') as HTMLButtonElement
+const hostLimitsError = document.getElementById('host-limits-error')!
+const hostLimitsEmpty = document.getElementById('host-limits-empty')!
+const hostLimitsList = document.getElementById('host-limits-list')!
 const filenamePresetSelect = document.getElementById('filename-template-preset') as HTMLSelectElement
 const filenamePatternInput = document.getElementById('filename-template-pattern') as HTMLInputElement
 const filenameMissingTitleSelect = document.getElementById('filename-missing-title-mode') as HTMLSelectElement
@@ -141,6 +151,110 @@ chooseDestinationFolderBtn.addEventListener('click', async () => {
 	})
 	await refreshDestinationStatus()
 })
+
+function formatQueueLimitError(reason: QueueLimitValidationReason, host?: string) {
+	if (reason === 'invalid-hostname') return M.queueLimitInvalidHostname
+	if (reason === 'duplicate-hostname') return M('queueLimitDuplicateHostname', host || '')
+	return M.queueLimitInvalidNumber
+}
+
+function clearQueueLimitError(target: HTMLElement, ...inputs: HTMLInputElement[]) {
+	target.hidden = true
+	target.textContent = ''
+	for (const input of inputs) input.removeAttribute('aria-invalid')
+}
+
+function showQueueLimitError(target: HTMLElement, message: string, ...inputs: HTMLInputElement[]) {
+	target.textContent = message
+	target.hidden = false
+	for (const input of inputs) input.setAttribute('aria-invalid', 'true')
+}
+
+const queueLimitController = new QueueLimitOptionsController({
+	async load() {
+		const data = await remoteSettings.load(['simultaneousTasks', 'hostDownloadLimits'])
+		return {
+			simultaneousTasks: data.simultaneousTasks,
+			hostDownloadLimits: data.hostDownloadLimits,
+		}
+	},
+	async save(patch) {
+		await remoteSettings.set(patch)
+	},
+})
+
+function renderHostLimitRules() {
+	const { hostRules } = queueLimitController.getState()
+	hostLimitsList.innerHTML = ''
+	hostLimitsEmpty.hidden = hostRules.length > 0
+	for (const [index, rule] of hostRules.entries()) {
+		const rowFrag = importTemplate('host-limit-item-template')
+		const row = rowFrag.querySelector('.host-limit-row') as HTMLElement
+		const hostInput = row.querySelector('.host-limit-row-host') as HTMLInputElement
+		const limitInput = row.querySelector('.host-limit-row-limit') as HTMLInputElement
+		const removeBtn = row.querySelector('.host-limit-row-remove') as HTMLButtonElement
+		hostInput.value = rule.host
+		limitInput.value = String(rule.limit)
+		removeBtn.textContent = M.remove
+
+		const saveEdit = async () => {
+			clearQueueLimitError(hostLimitsError, hostInput, limitInput)
+			const res = await queueLimitController.editHostRule(index, hostInput.value, limitInput.value)
+			if (!res.ok) {
+				const badInput = res.field === 'limit' ? limitInput : hostInput
+				showQueueLimitError(hostLimitsError, formatQueueLimitError(res.reason, res.host), badInput)
+				return
+			}
+			renderHostLimitRules()
+		}
+		hostInput.addEventListener('change', () => { void saveEdit() })
+		limitInput.addEventListener('change', () => { void saveEdit() })
+		removeBtn.addEventListener('click', async () => {
+			clearQueueLimitError(hostLimitsError, hostLimitHostInput, hostLimitValueInput)
+			await queueLimitController.removeHostRule(index)
+			renderHostLimitRules()
+		})
+		hostLimitsList.append(rowFrag)
+	}
+}
+
+void queueLimitController.load().then(state => {
+	simultaneousTasksInput.value = String(state.globalLimit)
+	renderHostLimitRules()
+})
+
+simultaneousTasksInput.addEventListener('change', async () => {
+	clearQueueLimitError(simultaneousTasksError, simultaneousTasksInput)
+	const res = await queueLimitController.updateGlobalLimit(simultaneousTasksInput.value)
+	if (!res.ok) {
+		showQueueLimitError(simultaneousTasksError, formatQueueLimitError(res.reason), simultaneousTasksInput)
+		return
+	}
+	simultaneousTasksInput.value = String(res.globalLimit)
+})
+
+async function handleAddHostLimit() {
+	clearQueueLimitError(hostLimitsError, hostLimitHostInput, hostLimitValueInput)
+	const res = await queueLimitController.addHostRule(hostLimitHostInput.value, hostLimitValueInput.value)
+	if (!res.ok) {
+		const badInput = res.field === 'limit' ? hostLimitValueInput : hostLimitHostInput
+		showQueueLimitError(hostLimitsError, formatQueueLimitError(res.reason, res.host), badInput)
+		return
+	}
+	hostLimitHostInput.value = ''
+	hostLimitValueInput.value = ''
+	renderHostLimitRules()
+}
+
+hostLimitAddBtn.addEventListener('click', () => { void handleAddHostLimit() })
+for (const input of [hostLimitHostInput, hostLimitValueInput]) {
+	input.addEventListener('keydown', event => {
+		if (event.key === 'Enter') {
+			event.preventDefault()
+			void handleAddHostLimit()
+		}
+	})
+}
 
 for (const input of document.querySelectorAll(
 	'[data-key]') as NodeListOf<InputElements>) {

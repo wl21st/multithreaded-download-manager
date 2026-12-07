@@ -13,6 +13,15 @@ Format conventions for build-time parsing (`scripts/release-meta.cjs`):
 
 ## [Unreleased]
 
+## [3.6.0] - 2026-12-06
+
+### Added
+- Configurable per-host simultaneous download limits (`hostDownloadLimits`) in **Options → General** (*Download queue limits*) with inline validation, matching normalized exact hostnames of submitted download URLs while other hosts inherit the global limit.
+- Ordered download queue scheduler that admits eligible `Queued` tasks in enqueue order (skipping saturated hosts so other hosts continue) and automatically drains waiting tasks when capacity opens or limits are raised.
+
+### Changed
+- Defaulted the global simultaneous download limit (`simultaneousTasks`) to `10` (including missing or previously blank stored values) and held both global and host capacity slots from task startup through `Saving` until `Completed` or stopped-attempt cleanup, while letting existing downloads finish when a limit is lowered.
+
 ## [3.5.0] - 2026-12-06
 
 ### Added

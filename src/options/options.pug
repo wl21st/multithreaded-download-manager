@@ -96,10 +96,21 @@ append body
 				label.input-label
 					input(type='checkbox' data-key='keepCompletedTasksContent')
 					span(data-i18n='keepCompletedTasksContent')
-				label.input-label
-					span(data-i18n='simultaneousTasks')
-					input(data-key='simultaneousTasks' type='number' min='1' 
-							data-i18n-placeholder='unlimited')
+				fieldset#queue-limits-section
+					legend(data-i18n='queueLimitsSection')
+					label.input-label
+						span(data-i18n='simultaneousTasks')
+						input#simultaneous-tasks-input(type='number' min='1' step='1' required)
+					#simultaneous-tasks-error.queue-limit-status.status-error(hidden)
+					.destination-note(data-i18n='simultaneousTasksNote')
+					.host-limits-header(data-i18n='hostLimitsHeading')
+					.host-limit-add-row
+						input#host-limit-host-input(type='text' data-i18n-placeholder='hostLimitHostnamePlaceholder')
+						input#host-limit-value-input(type='number' min='1' step='1' data-i18n-placeholder='hostLimitValuePlaceholder')
+						button#host-limit-add.dialog-button(type='button' data-i18n='hostLimitAdd')
+					#host-limits-error.queue-limit-status.status-error(hidden)
+					#host-limits-empty.destination-note(data-i18n='hostLimitEmpty')
+					#host-limits-list
 				hr
 				span.input-label
 					label.contents-label
@@ -403,4 +414,9 @@ append body
 		.filename-search-item
 			input(type='checkbox')
 			span
+	template#host-limit-item-template
+		.host-limit-row
+			input.host-limit-row-host(type='text')
+			input.host-limit-row-limit(type='number' min='1' step='1' required)
+			button.host-limit-row-remove.dialog-button(type='button')
 	script(type='module' src='options.js')

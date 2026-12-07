@@ -64,6 +64,15 @@ When enabled in **Options → Interface** (*Add Download Manager context menu to
 
 When text is selected on the page, choosing any download mode or submenu action opens the selected-links picker pinned to the invoking tab for review before creating tasks; **Add paused** switches the picker's primary submit button (and Enter) to create paused tasks, independently of the *Show "add paused" when creating tasks* option for ordinary dialogs.
 
+## Download Queue Limits
+
+In **Options → General** (*Download queue limits*), you can configure both the global simultaneous-download cap and optional exact-hostname overrides:
+
+- **Global limit (`simultaneousTasks`):** Defaults to `10`. Missing or previously blank stored values fall back to `10`. Every active download counts toward this single global cap.
+- **Per-host overrides:** Match exact normalized hostnames of the submitted download URL (case-insensitive, internationalized domain names canonicalized, trailing root dot ignored, shared across `http`/`https` and ports). Hosts without an override inherit the current global limit. Even if a host override exceeds the global limit, tasks for that host still obey the global cap together with all other hosts.
+- **Slot lifetime (`Saving` behavior):** A task holds one global slot and one host slot from before startup through transfer and `Saving` (including direct-to-disk finalization, save-only retries, and legacy export) until it reaches `Completed` or stops after pause, reset, removal, or terminal failure.
+- **Live limit updates:** Raising or removing a limit starts waiting `Queued` tasks automatically in enqueue order; lowering a limit below current usage lets active tasks finish while preventing further starts against that limit until usage falls below it. Invalid edits are rejected inline and leave the last valid configuration in effect.
+
 ## Filename recovery
 
 Valid Chinese, Japanese, Korean and other Unicode names are preserved. Server

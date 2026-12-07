@@ -520,6 +520,27 @@ contextMenuSubmenu:
 	message: 'Submenu (all actions)'
 addContextMenuToLinkDesc:
 	message: 'Choose a 1-click top-level action (Download now, Add paused, or Download options...) or the Download Manager submenu with all actions.'
+# Download queue limits
+queueLimitsSection:
+	message: 'Download queue limits'
+simultaneousTasksNote:
+	message: 'Default is 10. Hosts without an override inherit this limit. Active tasks hold both global and host slots through Saving.'
+hostLimitsHeading:
+	message: 'Per-host simultaneous download overrides:'
+hostLimitHostnamePlaceholder:
+	message: 'Hostname (e.g. files.example.com)'
+hostLimitValuePlaceholder:
+	message: 'Limit'
+hostLimitAdd:
+	message: 'Add'
+hostLimitEmpty:
+	message: 'No per-host overrides configured.'
+queueLimitInvalidNumber:
+	message: 'Enter a positive whole number (1 or greater).'
+queueLimitInvalidHostname:
+	message: 'Enter an exact hostname without scheme, port, path, or wildcards.'
+queueLimitDuplicateHostname:
+	message: 'A rule for "$1" already exists.'
 # Output filename template customization
 filenameTemplateSection:
 	message: 'Output filename template'
