@@ -7,6 +7,7 @@ const CSON = require('cson')
 const pug = require('pug')
 const stylus = require('stylus')
 const {
+	assertValidVersion,
 	readManifestVersion,
 	getXpiFilename,
 	writeChangelogJson,
@@ -260,6 +261,7 @@ async function verifyDist(distDir, options = {}) {
 	if (!manifest || typeof manifest !== 'object') {
 		throw new Error('dist verification failed: manifest.json must be a JSON object')
 	}
+	assertValidVersion(manifest.version)
 	if (expectedVersion && manifest.version !== expectedVersion) {
 		throw new Error(
 			`dist verification failed: manifest.json version "${manifest.version}" does not match expected "${expectedVersion}"`

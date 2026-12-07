@@ -213,7 +213,7 @@ const mockBrowser = {
 		getManifest: () => ({
 			manifest_version: 2,
 			name: 'Multithreaded Download Manager',
-			version: '3.2b8',
+			version: '3.6.0',
 			background: { page: `${EXTENSION_ORIGIN}/background/background.html` },
 			browser_action: { default_popup: `${EXTENSION_ORIGIN}/panel/panel.html` },
 			options_ui: { page: `${EXTENSION_ORIGIN}/options/options.html` },
