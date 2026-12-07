@@ -257,6 +257,13 @@ export class TaskFormElement extends HTMLFormElement {
 		} catch { }
 	}
 
+	setFilenameTemplate(template: string) {
+		const input = this.querySelector<HTMLInputElement>('[data-key="filenameTemplate"]')
+		if (!input) return
+		input.value = template
+		this.syncFilenameControls?.()
+	}
+
 	setFilenameSuggestions(
 		candidates: FilenameSuggestionCandidate[],
 		options: { defaultToTop?: boolean } = {},
@@ -269,6 +276,7 @@ export class TaskFormElement extends HTMLFormElement {
 		suggestionSelect.textContent = ''
 		if (!candidates.length) {
 			if (label) label.hidden = true
+			this.syncFilenameControls?.()
 			return
 		}
 		if (label) {
@@ -290,13 +298,7 @@ export class TaskFormElement extends HTMLFormElement {
 		}
 
 		if (options.defaultToTop) {
-			filenameInput.value = candidates[0].template
-			this.suppressPresetMemoryUpdate = true
-			try {
-				filenameInput.dispatchEvent(new Event('input', { bubbles: true }))
-			} finally {
-				this.suppressPresetMemoryUpdate = false
-			}
+			this.setFilenameTemplate(candidates[0].template)
 		} else {
 			this.syncFilenameControls?.()
 		}
@@ -348,10 +350,8 @@ export class TaskFormElement extends HTMLFormElement {
 			const key = input.dataset.key! as keyof TaskData
 			if (data[key] === undefined) continue
 			input.value = data[key] + ''
-			if (key === 'filenameTemplate') {
-				input.dispatchEvent(new Event('input', { bubbles: true }))
-			}
 		}
+		this.syncFilenameControls?.()
 	}
 
 	getDataList = (): TaskFormItem[] => [{}]

@@ -388,6 +388,14 @@ describe('Top 5 human-entropy filename suggestions', () => {
 		assert.equal(duplicateTitle[0].resolved, 'Quarterly-Report-2026.pdf')
 	})
 
+	it('penalizes UUIDs without counting their fragments as words in prefixed names', () => {
+		const id = '550e8400-e29b-41d4-a716-446655440000'
+		assert.equal(scoreFilenameHumanEntropy(`${id}.pdf`), -8)
+		assert.equal(scoreFilenameHumanEntropy(`Budget - ${id}.pdf`, { presetId: 'titlePrefix' }),
+			scoreFilenameHumanEntropy('Budget.pdf', { presetId: 'titlePrefix' }) - 4)
+		assert.ok(scoreFilenameHumanEntropy(`2026-12-07_${id}.pdf`, { presetId: 'datePrefix' }) < 0)
+	})
+
 	it('uses substituteFilename, deduplicates collapsed outputs, caps at 5, and respects remembered tie-breaker', () => {
 		const noTitle = buildFilenameTemplateSuggestions({
 			url: 'https://cdn.example.com/download?id=1',

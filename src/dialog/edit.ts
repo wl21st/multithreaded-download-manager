@@ -4,8 +4,9 @@ import "./task-form.js";
 import { TaskFormElement } from "./task-form.js";
 import { backgroundRemote, closeWindow, escToCloseWindow, formatSize } from "../common/common.js";
 import { TaskData } from "../common/task-data.js";
-import { FilenameMissingTitleMode, remoteSettings } from "../common/settings.js";
-import { buildFilenameTemplateSuggestions } from "../common/filename-template.js";
+import { remoteSettings, Settings } from "../common/settings.js";
+import { decodeURLFilename } from "../common/filename-encoding.js";
+import { buildFilenameTemplateSuggestions, BuildFilenameSuggestionsOptions } from "../common/filename-template.js";
 
 export async function initEditDialog(href = location.href) {
 	applyI18n()
@@ -59,15 +60,77 @@ export async function initEditDialog(href = location.href) {
 	const tabTitle = (searchParams.get('tabTitle') || '').trim() || undefined
 	const prefilledTemplate = searchParams.has('filenameTemplate') ? searchParams.get('filenameTemplate')! : undefined
 	const substituteFilename = searchParams.get('substituteFilename') || undefined
+	const portName = searchParams.get('portName')
+	const transferUrl = searchParams.get('url')
+	const submittedUrl = portName ? searchParams.get('submittedUrl') : null
+	const urlInput = taskForm.querySelector<HTMLInputElement>('[data-key="url"]')!
+	const referrerInput = taskForm.querySelector<HTMLInputElement>('[data-key="referrer"]')!
 
 	taskForm.enableFilenamePresetMemory('filenamePreset./dialog/edit.html')
 
-	for (const key of ['url', 'referrer'] as const) {
-		if (!searchParams.has(key)) continue
-		const input = taskForm.querySelector(
-			`[data-key="${CSS.escape(key)}"]`) as HTMLInputElement
-		input.value = searchParams.get(key)!
-		if (key === 'referrer' && !input.checkValidity()) input.value = ''
+	if (transferUrl !== null) urlInput.value = transferUrl
+	if (searchParams.has('referrer')) {
+		referrerInput.value = searchParams.get('referrer')!
+		if (!referrerInput.checkValidity()) referrerInput.value = ''
+	}
+
+	function showFilenameSuggestions(source: BuildFilenameSuggestionsOptions, isNewTask: boolean) {
+		let settings: Readonly<Settings> = new Settings()
+		let os: FilenameOS = 'win'
+		let fallbackEncoding = 'UTF-8'
+		let useTopSuggestion = isNewTask
+
+		const refresh = () => {
+			const url = urlInput.value
+			const sameUrl = url === source.url
+			const prefilledFilename = sameUrl || !isNewTask ? source.prefilledFilename : undefined
+			const suggestions = url && urlInput.checkValidity() ? buildFilenameTemplateSuggestions({
+				...source,
+				url,
+				referrer: referrerInput.value,
+				substituteFilename: sameUrl ? source.substituteFilename : undefined,
+				prefilledFilename,
+				rememberedPresetId: taskForm.getRememberedFilenamePreset(),
+				defaultTemplate: settings.filenameTemplate,
+				missingTitleMode: settings.filenameMissingTitleMode,
+				decodeURIComponentFn: value => decodeURLFilename(value, settings, fallbackEncoding),
+				os,
+			}) : []
+			taskForm.setFilenameSuggestions(suggestions, { defaultToTop: useTopSuggestion })
+			if (useTopSuggestion && !suggestions.length) taskForm.setFilenameTemplate(prefilledFilename ?? '')
+
+			if (isNewTask) {
+				const top = suggestions[0]
+				const original = prefilledFilename && top &&
+					prefilledFilename !== top.template && prefilledFilename !== top.resolved
+					? escapeFilenameControls(prefilledFilename) : ''
+				taskForm.querySelector<HTMLElement>('.original-filename-label')!.hidden = !original
+				taskForm.querySelector('.original-filename')!.textContent = original
+			}
+		}
+
+		const markEdited = () => { useTopSuggestion = false }
+		taskForm.querySelector('[data-key="filenameTemplate"]')!.addEventListener('input', markEdited)
+		for (const select of taskForm.querySelectorAll('.filename-template-tools select, .filename-suggestion-select'))
+			select.addEventListener('change', markEdited)
+		urlInput.addEventListener('input', refresh)
+		referrerInput.addEventListener('input', refresh)
+		refresh()
+
+		void Promise.all([
+			remoteSettings.load([
+				'filenameTemplate', 'filenameMissingTitleMode', 'legacyFilenameDetectURLEncoded',
+				'legacyFilenameDetectNonStandardURLEncoded', 'legacyFilenameEncoding',
+			]).catch(() => settings),
+			browser.runtime.getPlatformInfo().then(p => p.os).catch(() => os),
+		]).then(async ([loadedSettings, platform]) => {
+			if (loadedSettings.legacyFilenameDetectNonStandardURLEncoded && !loadedSettings.legacyFilenameEncoding) {
+				fallbackEncoding = await backgroundRemote.getFallbackEncoding().catch(() => fallbackEncoding)
+			}
+			settings = loadedSettings
+			os = platform
+			refresh()
+		})
 	}
 
 	if (taskId !== undefined) {
@@ -99,15 +162,15 @@ export async function initEditDialog(href = location.href) {
 				taskForm.submitData = (_dataList, formObj) => {
 					void backgroundRemote.editTaskData(taskId, formObj)
 				}
-				const suggestions = buildFilenameTemplateSuggestions({
+				showFilenameSuggestions({
 					url: data.url,
 					tabTitle: data.tabTitle,
-					substituteFilename: data.substituteFilename || data.filenameMetadata?.name,
+					substituteFilename: data.substituteFilename,
 					prefilledFilename: data.filenameTemplate,
-					rememberedPresetId: taskForm.getRememberedFilenamePreset(),
+					text: data.text,
+					inum: data.inum,
 					creationDate: data.creationDate ? new Date(data.creationDate) : undefined,
-				})
-				taskForm.setFilenameSuggestions(suggestions, { defaultToTop: false })
+				}, false)
 				focusSubmitIfAllowed()
 			} else {
 				for (const input of taskForm.querySelectorAll('[data-key]'))
@@ -119,75 +182,27 @@ export async function initEditDialog(href = location.href) {
 		})
 	} else {
 		void taskForm.loadDefaultNetworkOptions()
-
-		const urlValue = (taskForm.querySelector('[data-key="url"]') as HTMLInputElement).value
-		const rememberedPresetId = taskForm.getRememberedFilenamePreset()
-		const applySuggestions = (missingTitleMode: FilenameMissingTitleMode, os: FilenameOS) => {
-			const origLabel = taskForm.querySelector('.original-filename-label') as HTMLElement
-			const origValue = taskForm.querySelector('.original-filename')!
-			origLabel.hidden = true
-			origValue.textContent = ''
-
-			const suggestions = buildFilenameTemplateSuggestions({
-				url: urlValue,
-				tabTitle,
-				substituteFilename,
-				prefilledFilename: prefilledTemplate,
-				rememberedPresetId,
-				missingTitleMode,
-				os,
-			})
-			if (suggestions.length) {
-				taskForm.setFilenameSuggestions(suggestions, { defaultToTop: true })
-				const top = suggestions[0]
-				if (prefilledTemplate && prefilledTemplate !== top.template && prefilledTemplate !== top.resolved) {
-					origLabel.hidden = false
-					origLabel.removeAttribute('hidden')
-					origValue.textContent = escapeFilenameControls(prefilledTemplate)
-				}
-			} else if (prefilledTemplate !== undefined) {
-				const input = taskForm.querySelector('[data-key="filenameTemplate"]') as HTMLInputElement
-				input.value = prefilledTemplate
-				input.dispatchEvent(new Event('input', { bubbles: true }))
-			}
+		const initialUrl = urlInput.value
+		showFilenameSuggestions({
+			url: initialUrl, tabTitle, substituteFilename, prefilledFilename: prefilledTemplate,
+		}, true)
+		const monitoredData = {
+			...(submittedUrl ? { submittedUrl } : {}),
+			...(substituteFilename ? { substituteFilename } : {}),
 		}
-
-		applySuggestions('strip', 'win')
-
-		let userEditedFilename = false
-		const markEdited = () => { userEditedFilename = true }
-		taskForm.querySelector('[data-key="filenameTemplate"]')!.addEventListener('input', markEdited)
-		taskForm.querySelector('.filename-preset-select')?.addEventListener('change', markEdited)
-		taskForm.querySelector('.filename-suggestion-select')?.addEventListener('change', markEdited)
-		taskForm.querySelector('.filename-placeholder-select')?.addEventListener('change', markEdited)
-
-		void Promise.all([
-			remoteSettings.get('filenameMissingTitleMode').catch(() => 'strip' as FilenameMissingTitleMode),
-			browser.runtime.getPlatformInfo().then(p => p.os).catch(() => 'win' as FilenameOS),
-		]).then(([mode, os]) => {
-			if (!userEditedFilename && (mode !== 'strip' || os !== 'win')) {
-				applySuggestions(mode, os)
-			}
-		})
+		taskForm.getDataList = () => [{
+			...(tabTitle ? { tabTitle } : {}),
+			...(urlInput.value === initialUrl ? monitoredData : {}),
+		}]
 	}
 
 	const totalSizeStr = searchParams.get('totalSize')
 	if (totalSizeStr && Number.isSafeInteger(Number(totalSizeStr)))
 		showFileSize(Number(totalSizeStr))
 
-	const portName = searchParams.get('portName')
 	if (portName) {
 		const port = browser.runtime.connect(undefined, { name: portName })
 		taskForm.classList.add('monitor')
-
-		const submittedUrl = searchParams.get('submittedUrl')
-		if (submittedUrl) {
-			const transferUrl = searchParams.get('url')
-			const urlInput = taskForm.querySelector('[data-key="url"]') as HTMLInputElement
-			taskForm.getDataList = () => [
-				urlInput.value === transferUrl ? { submittedUrl } : {},
-			]
-		}
 
 		const showBuiltinActions = remoteSettings.get('monitorDownloadShowBuiltinActions')
 		for (const type of ['default', 'open', 'save'] as const) {
@@ -208,11 +223,6 @@ export async function initEditDialog(href = location.href) {
 
 	if (Number(searchParams.get('noRange')))
 		taskForm.classList.add('no-range')
-
-	if (taskId === undefined && tabTitle) {
-		const baseGetDataList = taskForm.getDataList
-		taskForm.getDataList = () => baseGetDataList().map(item => ({ tabTitle, ...item }))
-	}
 
 	if (taskId === undefined) {
 		focusSubmitIfAllowed()

@@ -180,14 +180,16 @@ export interface FilenameSuggestionCandidate {
 	score: number
 }
 
-export interface BuildFilenameSuggestionsOptions {
+export interface BuildFilenameSuggestionsOptions extends FilenameTemplateResolveOptions {
 	url?: string
+	referrer?: string
 	tabTitle?: string
 	substituteFilename?: string
+	text?: string
+	inum?: number
 	prefilledFilename?: string
 	rememberedPresetId?: FilenameTemplatePreset['id'] | string
 	creationDate?: Date
-	missingTitleMode?: FilenameMissingTitleMode
 	os?: FilenameOS
 	limit?: number
 }
@@ -210,7 +212,7 @@ const HOST_NOISE_WORDS = new Set([
 	'com', 'org', 'net', 'io', 'co', 'edu', 'gov',
 ])
 
-const UUID_TOKEN_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const UUID_RE = /(^|[^a-z0-9])[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?=$|[^a-z0-9])/gi
 const OPAQUE_HEX_RE = /^(?:0x)?[0-9a-f]{10,}$/i
 const DIGITS_ONLY_RE = /^[\d\s._-]+$/
 const NON_ASCII_WORD_RE = /[^\x00-\x7F\u2000-\u206F\u3000-\u303F\uFF00-\uFFEF]/
@@ -222,8 +224,13 @@ function scoreTextSegment(
 ): number {
 	const trimmed = text.trim()
 	if (!trimmed) return 0
+	let score = 0
+	const withoutUUIDs = trimmed.replace(UUID_RE, () => {
+		score -= 4
+		return ' '
+	})
 	if (opts.isFileStem) {
-		if (UUID_TOKEN_RE.test(trimmed) || OPAQUE_HEX_RE.test(trimmed) || DIGITS_ONLY_RE.test(trimmed)) {
+		if (!withoutUUIDs.trim() || OPAQUE_HEX_RE.test(trimmed) || DIGITS_ONLY_RE.test(trimmed)) {
 			return -8
 		}
 		if (GENERIC_FILENAME_STEMS.has(trimmed.toLowerCase())) {
@@ -231,12 +238,11 @@ function scoreTextSegment(
 		}
 	}
 
-	let score = 0
 	let readableWordsHere = 0
-	const tokens = trimmed.split(/[\s._\-/\\,;:()[\]{}]+/).filter(Boolean)
+	const tokens = withoutUUIDs.split(/[\s._\-/\\,;:()[\]{}]+/).filter(Boolean)
 	for (const tok of tokens) {
 		const lower = tok.toLowerCase()
-		if (UUID_TOKEN_RE.test(tok) || OPAQUE_HEX_RE.test(tok)) {
+		if (OPAQUE_HEX_RE.test(tok)) {
 			score -= 4
 			continue
 		}
@@ -337,10 +343,9 @@ export function buildFilenameTemplateSuggestions(
 	options: BuildFilenameSuggestionsOptions,
 ): FilenameSuggestionCandidate[] {
 	const url = (options.url || '').trim()
-	const substituteFilename = (options.substituteFilename || '').trim() || undefined
+	const { substituteFilename, defaultTemplate, missingTitleMode, decodeURIComponentFn } = options
 	const prefilledFilename = (options.prefilledFilename || '').trim() || undefined
 	const tabTitle = (options.tabTitle || '').trim() || undefined
-	const missingTitleMode = options.missingTitleMode || 'strip'
 	const os = options.os || 'win'
 	const limit = Math.max(1, options.limit ?? 5)
 
@@ -349,9 +354,12 @@ export function buildFilenameTemplateSuggestions(
 	const baseData: TaskData = {
 		...TaskData.default(),
 		url: url || 'https://example.invalid/download',
+		referrer: options.referrer,
+		text: options.text,
+		inum: options.inum ?? 1,
 		creationDate: options.creationDate || new Date(),
-		...(tabTitle ? { tabTitle } : {}),
-		...(substituteFilename ? { substituteFilename } : {}),
+		tabTitle,
+		substituteFilename,
 	}
 
 	const rawCandidates: Array<{ template: string; presetId?: FilenameTemplatePreset['id']; priority: number }> = []
@@ -375,7 +383,7 @@ export function buildFilenameTemplateSuggestions(
 		if (!url && item.template !== prefilledFilename && !substituteFilename) continue
 		const rawResolved = resolveFilenameTemplateString(
 			{ ...baseData, filenameTemplate: item.template },
-			{ defaultTemplate: DEFAULT_FILENAME_TEMPLATE, missingTitleMode },
+			{ defaultTemplate, missingTitleMode, decodeURIComponentFn },
 		)
 		if (!rawResolved || rawResolved === '_URL_' || rawResolved === '_ERROR_') continue
 

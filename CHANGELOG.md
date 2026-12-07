@@ -13,6 +13,14 @@ Format conventions for build-time parsing (`scripts/release-meta.cjs`):
 
 ## [Unreleased]
 
+## [3.8.0] - 2026-12-07
+
+### Added
+- Up to five ranked filename suggestions in the Edit dialog, using the task URL, source tab title, and server filename. New tasks start with the top suggestion, and the dialog remembers explicitly selected presets.
+
+### Changed
+- Enter activates the highlighted Download or OK button in editable dialogs, including when a selector has focus. Secondary controls keep their usual keyboard behavior.
+
 ## [3.7.0] - 2026-12-06
 
 ### Added

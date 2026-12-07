@@ -33,6 +33,7 @@ await localSettings.post({
     showNotificationOnAllCompleted: false,
     playSoundOnAllCompleted: false,
     simultaneousTasks: 10,
+    showAddPaused: true,
 });
 window.editSmoke = {
     listTasks() {
@@ -66,6 +67,9 @@ window.editSmoke = {
     },
     async setTheme(theme) {
         await localSettings.post({ theme });
+    },
+    async setURLDecoding(enabled) {
+        await localSettings.post({ legacyFilenameDetectURLEncoded: enabled });
     },
     getData(id) {
         const task = Task.get(id);
@@ -187,6 +191,19 @@ def main():
                     )
                     return driver.current_window_handle
 
+                def suggestion(template):
+                    return driver.execute_script('''
+                        const select = document.querySelector('.filename-suggestion-select');
+                        return [...select.options].find(option => option.value === arguments[0])?.textContent;
+                    ''', template)
+
+                def replace_url(url):
+                    driver.execute_script('''
+                        const input = document.querySelector('[data-key="url"]');
+                        input.value = arguments[0];
+                        input.dispatchEvent(new Event('input', { bubbles: true }));
+                    ''', url)
+
                 # 1. Context menu "Download with options": Enter immediately after open submits Top 1 suggestion
                 tab1 = open_edit_tab({
                     'url': f'{base_http}/download?id=1',
@@ -288,12 +305,81 @@ def main():
                 assert tasks3[0]['data']['filenameTemplate'] == '%title - *name*', tasks3
                 results['monitor_prompt'] = state3
 
+                # A paused task must use the captured name before it makes any request.
+                opaque_url = f'{base_http}/opaque-endpoint'
+                captured_name = 'Annual_Budget_Summary.xlsx'
+                driver.execute_script('localStorage.removeItem("filenamePreset./dialog/edit.html");')
+                tab3b = open_edit_tab({
+                    'portName': 'monitor-paused',
+                    'url': opaque_url,
+                    'submittedUrl': f'{base_http}/original-request',
+                    'substituteFilename': captured_name,
+                    'filenameTemplate': captured_name,
+                })
+                wait_until(lambda: suggestion('*name*') == captured_name,
+                           msg='captured filename missing from *name* preview')
+                Select(driver.find_element(By.CSS_SELECTOR, '.filename-suggestion-select')).select_by_value('*name*')
+                wait_until(lambda: driver.find_element(By.CSS_SELECTOR, '.add-paused').is_displayed())
+                driver.find_element(By.CSS_SELECTOR, '.add-paused').click()
+                wait_until(lambda: tab3b not in driver.window_handles)
+                driver.switch_to.window(panel_handle)
+                monitored = next(t for t in call('listTasks') if t['data']['url'] == opaque_url)
+                assert monitored['data']['filename'] == captured_name, monitored
+                assert monitored['data']['substituteFilename'] == captured_name, monitored
+                assert monitored['data']['submittedUrl'].endswith('/original-request'), monitored
+                assert monitored['data']['state'] == 'paused', monitored
+
+                # Replacing the URL drops captured data and refreshes the filename preview.
+                replacement_url = f'{base_http}/Different-Project-Plan.pdf'
+                tab3c = open_edit_tab({'id': str(monitored['id'])})
+                wait_until(lambda: suggestion('*name*') == captured_name)
+                replace_url(replacement_url)
+                assert suggestion('*name*') == 'Different-Project-Plan.pdf'
+                driver.find_element(By.CSS_SELECTOR, '.submit').click()
+                wait_until(lambda: tab3c not in driver.window_handles)
+                driver.switch_to.window(panel_handle)
+                edited = call('getData', monitored['id'])
+                assert edited['filename'] == 'Different-Project-Plan.pdf', edited
+                assert edited.get('substituteFilename') is None, edited
+                assert edited['submittedUrl'] == replacement_url, edited
+
+                tab3d = open_edit_tab({
+                    'portName': 'monitor-replaced',
+                    'url': opaque_url,
+                    'submittedUrl': f'{base_http}/original-request',
+                    'substituteFilename': captured_name,
+                    'filenameTemplate': captured_name,
+                })
+                Select(driver.find_element(By.CSS_SELECTOR, '.filename-suggestion-select')).select_by_value('*name*')
+                new_url = f'{base_http}/Revised-Annual-Budget.pdf'
+                replace_url(new_url)
+                assert suggestion('*name*') == 'Revised-Annual-Budget.pdf'
+                wait_until(lambda: driver.find_element(By.CSS_SELECTOR, '.add-paused').is_displayed())
+                driver.find_element(By.CSS_SELECTOR, '.add-paused').click()
+                wait_until(lambda: tab3d not in driver.window_handles)
+                driver.switch_to.window(panel_handle)
+                created = next(t['data'] for t in call('listTasks') if t['data']['url'] == new_url)
+                assert created['filename'] == 'Revised-Annual-Budget.pdf', created
+                assert created.get('substituteFilename') is None, created
+                assert created['submittedUrl'] == new_url, created
+                results['monitored_filename_and_edited_url'] = True
+
                 # 4. Panel "Edit": editable existing task preserves template and updates via Enter on <select>
                 paused_id = call('createPaused', f'{base_http}/paused-item.bin', 'kept-custom.zip', 'Release Notes')
+                driver.execute_script('localStorage.setItem("filenamePreset./dialog/edit.html", "dateFolder");')
                 tab4 = open_edit_tab({'id': str(paused_id)})
                 wait_until(lambda: driver.execute_script(
                     'return document.querySelector("[data-key=filenameTemplate]").value === "kept-custom.zip";'
                 ), msg='existing task filenameTemplate not loaded')
+                assert suggestion('*host*/*name*').endswith('/paused-item.bin')
+                driver.find_element(By.CSS_SELECTOR, '.cancel').click()
+                wait_until(lambda: tab4 not in driver.window_handles)
+                driver.switch_to.window(panel_handle)
+                assert driver.execute_script(
+                    'return localStorage.getItem("filenamePreset./dialog/edit.html");'
+                ) == 'dateFolder'
+                tab4 = open_edit_tab({'id': str(paused_id)})
+                host_preview = wait_until(lambda: suggestion('*host*/*name*'))
                 preset_el = driver.find_element(By.CSS_SELECTOR, '.filename-preset-select')
                 Select(preset_el).select_by_value('hostFolder')
                 driver.execute_script('document.querySelector(".filename-preset-select").focus();')
@@ -302,7 +388,22 @@ def main():
                 driver.switch_to.window(panel_handle)
                 wait_until(lambda: call('getData', paused_id)['filenameTemplate'] == '*host*/*name*',
                            msg='editable task did not update filenameTemplate')
+                assert call('getData', paused_id)['filename'] == host_preview
                 results['panel_edit_editable'] = True
+
+                # The preview and submitted task must honor the same decoding setting.
+                call('setURLDecoding', False)
+                encoded_url = f'{base_http}/Annual%20Budget%20Summary.pdf'
+                tab4b = open_edit_tab({'url': encoded_url})
+                wait_until(lambda: suggestion('*name*') == 'Annual_20Budget_20Summary.pdf')
+                Select(driver.find_element(By.CSS_SELECTOR, '.filename-suggestion-select')).select_by_value('*name*')
+                driver.find_element(By.CSS_SELECTOR, '.submit').click()
+                wait_until(lambda: tab4b not in driver.window_handles)
+                driver.switch_to.window(panel_handle)
+                encoded = next(t['data'] for t in call('listTasks') if t['data']['url'] == encoded_url)
+                assert encoded['filename'] == 'Annual_20Budget_20Summary.pdf', encoded
+                call('setURLDecoding', True)
+                results['url_decoding_disabled'] = True
 
                 # 5. Panel "Edit": completed task is .readonly, hides .submit, disables selects, and ignores Enter
                 completed_id = call('createCompleted', f'{base_http}/done-file.bin', 'done-file.bin')

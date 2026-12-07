@@ -1,29 +1,6 @@
 import { FilenameMetadata } from "../common/task-data.js";
 import { S } from "./settings.js";
-
-function decodeBytes(bytes: number[], encoding: string) {
-	const decoder = new TextDecoder(encoding, { fatal: true })
-	const name = decoder.decode(Uint8Array.from(bytes))
-	if (name.includes('\uFFFD')) throw new Error('Invalid filename encoding')
-	return { name, encoding: decoder.encoding }
-}
-
-function percentBytes(value: string) {
-	const result: number[] = []
-	for (let i = 0; i < value.length; i++) {
-		if (value[i] === '%') {
-			if (!/^[\da-f]{2}$/i.test(value.slice(i + 1, i + 3)))
-				throw new Error('Invalid percent escape')
-			result.push(parseInt(value.slice(i + 1, i + 3), 16))
-			i += 2
-		} else {
-			const code = value.charCodeAt(i)
-			if (code > 255) throw new Error('Expected bytes, received Unicode')
-			result.push(code)
-		}
-	}
-	return result
-}
+import { decodeBytes, decodeURLFilename, percentBytes } from "../common/filename-encoding.js";
 
 function parseExtended(value: string): FilenameMetadata | undefined {
 	try {
@@ -35,16 +12,7 @@ function parseExtended(value: string): FilenameMetadata | undefined {
 }
 
 export function parseURLEncodedFilename(value: string) {
-	if (S.legacyFilenameDetectURLEncoded) {
-		try { return decodeURIComponent(value) } catch { }
-	}
-	if (S.legacyFilenameDetectNonStandardURLEncoded && /%[\da-f]{2}/i.test(value)) {
-		try {
-			return decodeBytes(percentBytes(value),
-				S.legacyFilenameEncoding || document.characterSet || 'UTF-8').name
-		} catch { }
-	}
-	return value
+	return decodeURLFilename(value, S, document.characterSet || 'UTF-8')
 }
 
 function parseWord(value: string) {
