@@ -185,7 +185,7 @@ def main():
                     driver.get(url)
                     wait_until(
                         lambda: driver.execute_script(
-                            'return Boolean(document.querySelector(".task-form") && document.querySelector(".submit"));'
+                            'const f = document.querySelector(".task-form"); return Boolean(f && document.querySelector(".submit") && !f.classList.contains("initializing"));'
                         ),
                         msg=f'edit.html failed to mount for {url}',
                     )

@@ -49,6 +49,17 @@ describe('BackgroundRemote & registerRemoteHandler / remoteProxy integration', (
 		const id = creation.taskId
 
 		assert.equal(typeof id, 'number')
+		const initData = await backgroundRemote.getEditDialogInitData(id)
+		assert.ok(initData)
+		assert.equal(initData.taskData?.filename, 'archive.zip')
+		assert.equal(typeof initData.os, 'string')
+		assert.equal(initData.fallbackEncoding, 'UTF-8')
+		assert.equal(typeof initData.settings.maxThreads, 'number')
+
+		const newInitData = await backgroundRemote.getEditDialogInitData()
+		assert.equal(newInitData.taskData, undefined)
+		assert.equal(newInitData.settings.maxThreads, initData.settings.maxThreads)
+
 		const data = await backgroundRemote.getTaskData(id)
 		assert.ok(data)
 		assert.equal(data.filename, 'archive.zip')

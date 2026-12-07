@@ -1,5 +1,8 @@
 import { MultithreadedTaskData, TaskData, TaskCreationResult } from "../common/task-data.js";
-import { backgroundRemote, closeWindow, movePlatformSubmitButton } from "../common/common.js";
+import {
+	backgroundRemote, closeWindow, getPlatformOS,
+	movePlatformSubmitButton, movePlatformSubmitButtonWithOS,
+} from "../common/common.js";
 import {
 	remoteSettings, NetworkOptions, NETWORK_OPTIONS_KEYS, Settings
 } from "../common/settings.js";
@@ -13,6 +16,13 @@ import { M } from "../util/webext/i18n.js";
 
 export type TaskFormSubmissionMode = 'download' | 'paused'
 export type TaskFormItem = Partial<TaskData> & { removeSourceDownloadId?: number }
+export interface TaskFormInitOptions {
+	os?: browser.runtime.PlatformOs
+	showAddPaused?: boolean
+}
+export type PreloadedNetworkOptions = NetworkOptions & {
+	rememberLastNetworkOptions?: boolean
+}
 
 export class TaskFormElement extends HTMLFormElement {
 	private addingPaused = 0
@@ -24,7 +34,7 @@ export class TaskFormElement extends HTMLFormElement {
 	private syncFilenameControls?: () => void
 	private suggestionSelectInitialized = false
 
-	init() {
+	init(options: TaskFormInitOptions = {}) {
 		const networkOptions = this.querySelector(
 			'.network-options') as HTMLDetailsElement
 		const collapsedKey = `networkOptionsCollapsed.${location.pathname}`
@@ -39,19 +49,27 @@ export class TaskFormElement extends HTMLFormElement {
 		const failures = this.querySelector<HTMLElement>('.submission-failures')!
 		const errorList = this.querySelector('.submission-errors')!
 		this.addPausedButton = addPausedButton
-		this.updateAddPausedButtonVisibility()
-		void movePlatformSubmitButton(addPausedButton, submitButton, submitButton)
+		if (options.showAddPaused !== undefined) {
+			this.showAddPausedSetting = Boolean(options.showAddPaused)
+			this.updateAddPausedButtonVisibility()
+		} else {
+			this.updateAddPausedButtonVisibility()
+			remoteSettings.get('showAddPaused').then(v => {
+				this.showAddPausedSetting = Boolean(v)
+				this.updateAddPausedButtonVisibility()
+			})
+		}
+		if (options.os !== undefined) {
+			movePlatformSubmitButtonWithOS(options.os, addPausedButton, submitButton, submitButton)
+		} else {
+			void movePlatformSubmitButton(addPausedButton, submitButton, submitButton)
+		}
 
 		addPausedButton.addEventListener('click', () => {
 			try {
 				this.addingPaused++
 				submitButton.click()
 			} finally { this.addingPaused-- }
-		})
-
-		remoteSettings.get('showAddPaused').then(v => {
-			this.showAddPausedSetting = Boolean(v)
-			this.updateAddPausedButtonVisibility()
 		})
 
 		let retryItems: TaskFormItem[] = []
@@ -91,6 +109,7 @@ export class TaskFormElement extends HTMLFormElement {
 
 		this.addEventListener('submit', async event => {
 			event.preventDefault()
+			if (submitButton.disabled) return
 			const dataList = this.getDataList()
 			if (!dataList.length) return
 
@@ -119,7 +138,7 @@ export class TaskFormElement extends HTMLFormElement {
 			const dataList = this.getDataList()
 			if (!dataList.length) return
 
-			const crlf = (await browser.runtime.getPlatformInfo()).os === 'win'
+			const crlf = (options.os ?? await getPlatformOS()) === 'win'
 				? '\r\n' : '\n'
 			await navigator.clipboard!.writeText(
 				dataList.map(v => v.url).join(crlf) + (dataList.length > 1 ? crlf : ''))
@@ -322,14 +341,16 @@ export class TaskFormElement extends HTMLFormElement {
 
 	private willSaveNetworkOptions = false // only if loaded from default
 
-	async loadDefaultNetworkOptions() {
-		const obj = await remoteSettings.load(NETWORK_OPTIONS_KEYS)
+	async loadDefaultNetworkOptions(preloaded?: PreloadedNetworkOptions) {
+		const obj = preloaded ?? await remoteSettings.load([
+			...NETWORK_OPTIONS_KEYS, 'rememberLastNetworkOptions',
+		])
 		for (const input of this.querySelectorAll(
 			'.network-options [data-key]') as NodeListOf<HTMLInputElement>) {
 			const key = input.dataset.key!
 			input.value = obj[key as keyof NetworkOptions] + ''
 		}
-		if (await remoteSettings.get('rememberLastNetworkOptions'))
+		if (obj.rememberLastNetworkOptions)
 			this.willSaveNetworkOptions = true
 	}
 

@@ -9,7 +9,11 @@ html
 		meta(name='viewport' content='width=device-width, initial-scale=1.0')
 		title
 		link(rel='icon' href='/icons/icon.svg')
+		link(rel='stylesheet' href='/common/common.css')
 		block head
+		if disableCustomCSS
+			meta(name='disable-custom-css' content='1')
+		script(src='/common/theme-preload.js')
 	body(data-subtitle=subtitle data-disable-custom-css=disableCustomCSS)
 		script(type='module' src='/common/base.js')
 		block body
