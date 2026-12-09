@@ -1,0 +1,260 @@
+"""macOS live check: npm run build && uv run --with selenium python tests/firefox-option-click-download-smoke.py."""
+import http.server
+import pathlib
+import platform
+import shutil
+import tempfile
+import threading
+
+from selenium import webdriver
+from selenium.webdriver.common.action_chains import ActionChains
+from selenium.webdriver.common.by import By
+from selenium.webdriver.common.keys import Keys
+from selenium.webdriver.firefox.options import Options
+from selenium.webdriver.firefox.service import Service
+from selenium.webdriver.support.ui import WebDriverWait
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+PAYLOAD = b'option-click download smoke test\x00' * 128
+ADDED = 'Added to Download Manager'
+DUPLICATE = 'This link is already in Download Manager'
+FAILED = 'Could not add the download'
+
+PAGE = b'''<!doctype html><title>Option-click fixture</title>
+<p><a id="file" href="/file.bin"><span>Download</span></a></p>
+<p><a id="fail" href="/fail.bin">Fail admission</a></p>
+<p><a id="page" href="/ordinary.html">Ordinary link</a></p>
+<p><a id="cancelled" href="/cancelled.bin" onclick="event.preventDefault()">Cancelled by page</a></p>
+<p><a id="unsupported" href="javascript:void(0)">Unsupported URL</a></p>
+<p id="text">Plain text</p>
+'''
+
+HARNESS = '''
+import { Task } from './background/task.js';
+import { localSettings } from './background/settings.js';
+await Task.initialization;
+
+const create = Task.create;
+Task.create = function (data, ...args) {
+    if (new URL(data.url).pathname === '/fail.bin') throw new Error('Smoke test admission failure');
+    return create.call(this, data, ...args);
+};
+
+window.optionClickSmoke = {
+    settings(config) { return localSettings.post(config); },
+    tasks() { return Task.list.map(task => ({id: task.id, ...task.data})); },
+    nativeDownloads() { return browser.downloads.search({}); },
+};
+'''
+
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    def do_HEAD(self):
+        self.server.requests.append(('HEAD', self.path))
+        self.send_error(405)
+
+    def do_GET(self):
+        self.server.requests.append(('GET', self.path))
+        if self.path == '/fixture':
+            data, mime = PAGE, 'text/html'
+        elif self.path == '/ordinary.html':
+            data, mime = b'<p>Normal navigation</p>', 'text/html'
+        elif self.path in ('/file.bin', '/fail.bin', '/cancelled.bin'):
+            data, mime = PAYLOAD, 'application/octet-stream'
+        else:
+            return self.send_error(404)
+
+        self.send_response(200)
+        self.send_header('Content-Type', mime)
+        self.send_header('Content-Length', str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def log_message(self, *_):
+        pass
+
+
+def verify(driver, extension, destination, server):
+    wait = WebDriverWait(driver, 12)
+    base = f'http://127.0.0.1:{server.server_port}'
+    fixture = base + '/fixture'
+    addon = driver.install_addon(str(extension), temporary=True)
+    with driver.context('chrome'):
+        uuid = driver.execute_script('''
+            return JSON.parse(Services.prefs.getStringPref('extensions.webextensions.uuids'))[arguments[0]];
+        ''', addon)
+    driver.get(f'moz-extension://{uuid}/options/options.html')
+    options_tab = driver.current_window_handle
+    driver.find_element(By.CSS_SELECTOR, 'x-tab:has([data-i18n="interface"])').click()
+    checkbox = wait.until(lambda d: d.find_element(By.CSS_SELECTOR, '[data-key="optionClickDownload"]'))
+    wait.until(lambda _: checkbox.is_displayed())
+    assert not checkbox.is_selected()
+    assert 'Save Link' in driver.find_element(By.ID, 'option-click-download-note').text
+
+    loaded = driver.execute_async_script('''
+        const done = arguments[0];
+        browser.runtime.getBackgroundPage().then(bg => {
+            const script = bg.document.createElement('script');
+            script.type = 'module';
+            script.src = bg.browser.runtime.getURL('option-click-smoke.js');
+            script.onload = () => done(true);
+            script.onerror = () => done(false);
+            bg.document.head.append(script);
+        });
+    ''')
+    assert loaded is True
+
+    def call(method, *args):
+        result = driver.execute_async_script('''
+            const [method, args, done] = arguments;
+            browser.runtime.getBackgroundPage()
+                .then(bg => (bg.wrappedJSObject || bg).optionClickSmoke[method](...args))
+                .then(value => done({value}), error => done({error: String(error)}));
+        ''', method, list(args))
+        assert 'error' not in result, result
+        return result.get('value')
+
+    call('settings', {
+        'destinationMode': 'explicitFolder',
+        'destinationPath': str(destination),
+        'filenameTemplate': '%title - *name*',
+        'maxThreads': 1,
+        'monitorDownload': False,
+    })
+
+    def click(selector, *keys):
+        actions = ActionChains(driver)
+        for key in keys:
+            actions.key_down(key)
+        actions.click(driver.find_element(By.CSS_SELECTOR, selector))
+        for key in reversed(keys):
+            actions.key_up(key)
+        actions.perform()
+
+    def set_shortcut(enabled):
+        driver.switch_to.window(options_tab)
+        assert checkbox.is_selected() != enabled
+        checkbox.click()
+        wait.until(lambda d: d.execute_async_script('''
+            const done = arguments[0];
+            browser.storage.local.get('optionClickDownload').then(value => done(value.optionClickDownload));
+        ''') is enabled)
+        driver.switch_to.window(page_tab)
+
+    def feedback():
+        return driver.execute_script("return document.querySelector('[data-mdm-download-status]')?.textContent")
+
+    def expect_feedback(expected):
+        wait.until(lambda _: feedback() == expected, message=f'Expected status: {expected}')
+
+    driver.switch_to.new_window('tab')
+    page_tab = driver.current_window_handle
+    driver.get(fixture)
+    click('#file span', Keys.ALT)
+    assert feedback() is None
+    assert not any(path == '/file.bin' for _, path in server.requests), server.requests
+    assert driver.current_url == fixture
+
+    set_shortcut(True)
+    driver.refresh()
+    with driver.context('chrome'):
+        driver.execute_script("Services.prefs.setBoolPref('browser.altClickSave', true)")
+
+    click('#file span', Keys.ALT)
+    expect_feedback(ADDED)
+    assert driver.current_url == fixture
+    assert len(driver.window_handles) == 2
+    published = destination / 'Option-click fixture - file.bin'
+    wait.until(lambda _: published.is_file())
+    assert published.read_bytes() == PAYLOAD
+
+    click('#file span', Keys.ALT)
+    expect_feedback(DUPLICATE)
+    assert [request for request in server.requests if request[1] == '/file.bin'] == [('GET', '/file.bin')]
+
+    click('#fail', Keys.ALT)
+    expect_feedback(FAILED)
+    assert not any(path == '/fail.bin' for _, path in server.requests), server.requests
+    wait.until(lambda _: feedback() is None)
+
+    with driver.context('chrome'):
+        driver.execute_script("Services.prefs.setBoolPref('browser.altClickSave', false)")
+    for selector in ['#cancelled', '#unsupported', '#text']:
+        click(selector, Keys.ALT)
+        assert feedback() is None
+    assert not any(path == '/cancelled.bin' for _, path in server.requests), server.requests
+
+    driver.execute_script('''
+        document.querySelector('#file span').dispatchEvent(new MouseEvent('click', {
+            altKey: true, button: 0, bubbles: true, cancelable: true, detail: 1,
+        }));
+    ''')
+    if driver.current_url != fixture:
+        driver.back()
+    assert feedback() is None
+
+    click('#page', Keys.META, Keys.ALT)
+    wait.until(lambda d: len(d.window_handles) == 3)
+    assert feedback() is None
+    extra_tab = next(h for h in driver.window_handles if h not in (page_tab, options_tab))
+    driver.switch_to.window(extra_tab)
+    wait.until(lambda d: d.current_url == base + '/ordinary.html')
+    driver.close()
+    driver.switch_to.window(page_tab)
+
+    set_shortcut(False)
+    driver.execute_script('''
+        window.addEventListener('click', event => {
+            window.shortcutPreventedClick = event.defaultPrevented;
+        }, {once: true});
+    ''')
+    click('#file span', Keys.ALT)
+    assert driver.execute_script('return window.shortcutPreventedClick') is False
+    assert feedback() is None
+    assert [request for request in server.requests if request[1] == '/file.bin'] == [('GET', '/file.bin')]
+    click('#page')
+    wait.until(lambda d: d.current_url == base + '/ordinary.html')
+
+    driver.switch_to.window(options_tab)
+    tasks = call('tasks')
+    assert len(tasks) == 1 and tasks[0]['state'] == 'completed', tasks
+    assert tasks[0]['referrer'] == fixture and tasks[0]['tabTitle'] == 'Option-click fixture', tasks
+    assert not call('nativeDownloads'), 'Firefox Save Link unexpectedly created a native download'
+    print(f"Firefox {driver.capabilities['browserVersion']}: Option-click smoke checks passed")
+
+
+def main():
+    if platform.system() != 'Darwin':
+        raise SystemExit('This smoke check requires macOS Firefox and its installed native helper.')
+
+    with tempfile.TemporaryDirectory(prefix='mdm-firefox-option-click-') as directory:
+        root = pathlib.Path(directory)
+        extension = root / 'extension'
+        shutil.copytree(ROOT / 'dist', extension)
+        (extension / 'option-click-smoke.js').write_text(HARNESS, encoding='utf-8')
+        destination = root / 'downloads'
+        destination.mkdir()
+
+        options = Options()
+        options.add_argument('-headless')
+        options.set_preference('intl.locale.requested', 'en-US')
+        options.set_preference('browser.download.folderList', 2)
+        options.set_preference('browser.download.dir', str(destination))
+        options.set_preference('browser.download.useDownloadDir', True)
+        options.set_preference('browser.download.alwaysOpenPanel', False)
+        driver_path = next(pathlib.Path.home().glob('.cache/selenium/geckodriver/mac-*/**/geckodriver'), None)
+        service = Service(executable_path=str(driver_path) if driver_path else None,
+                          service_args=['--allow-system-access'])
+
+        with http.server.ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server:
+            server.requests = []
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            try:
+                with webdriver.Firefox(options=options, service=service) as driver:
+                    verify(driver, extension, destination, server)
+            finally:
+                server.shutdown()
+
+
+if __name__ == '__main__':
+    main()

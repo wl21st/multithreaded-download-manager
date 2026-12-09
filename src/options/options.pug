@@ -241,6 +241,11 @@ append body
 						option(value='askForOptions' data-i18n='contextMenuDownloadOptions')
 						option(value='submenu' data-i18n='contextMenuSubmenu')
 				p.setting-note(data-i18n='addContextMenuToLinkDesc')
+				#option-click-download(hidden)
+					label.input-label
+						input(type='checkbox' data-key='optionClickDownload' aria-describedby='option-click-download-note')
+						span(data-i18n='optionClickDownload')
+					p#option-click-download-note.setting-note(data-i18n='optionClickDownloadNote')
 				hr
 				label.input-label
 					input(type='checkbox' data-key='showOptionsInDedicatedTab')

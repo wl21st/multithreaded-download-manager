@@ -344,3 +344,14 @@ dynamicMinChunkSize:
 	message: 'Dimensione minima dinamica della parte'
 contextMenuIconColor:
 	message: 'Icona menù contestuale menu icon:'
+
+optionClickDownload:
+	message: "Scarica i link con Opzione-clic"
+optionClickDownloadNote:
+	message: "Dopo l’attivazione, ricarica le pagine aperte. Sui link supportati, questa scorciatoia ha la precedenza sull’azione facoltativa di Firefox per salvare il link con Opzione-clic."
+optionClickDownloadAdded:
+	message: "Aggiunto al gestore dei download"
+optionClickDownloadDuplicate:
+	message: "Il link è già nel gestore dei download"
+optionClickDownloadFailed:
+	message: "Impossibile aggiungere il download"
