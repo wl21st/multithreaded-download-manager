@@ -13,6 +13,11 @@ Format conventions for build-time parsing (`scripts/release-meta.cjs`):
 
 ## [Unreleased]
 
+## [3.8.2] - 2026-12-09
+
+### Added
+- Drafted an opt-in macOS Option-click shortcut for **Download now**. The draft includes a brief on-page confirmation and a Firefox test plan.
+
 ## [3.8.1] - 2026-12-07
 
 ### Added
