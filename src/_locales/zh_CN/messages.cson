@@ -582,3 +582,14 @@ filenameSuggestions:
 	message: '建议名称：'
 filenameSuggestionCustom:
 	message: '自定义 / 手动输入'
+
+optionClickDownload:
+	message: "按住 Option 单击链接即可下载"
+optionClickDownloadNote:
+	message: "启用后请重新加载已打开的页面。对此功能支持的链接，此快捷操作优先于 Firefox 可选的 Option 单击保存链接操作。"
+optionClickDownloadAdded:
+	message: "已添加到下载管理器"
+optionClickDownloadDuplicate:
+	message: "此链接已在下载管理器中"
+optionClickDownloadFailed:
+	message: "无法添加下载任务"

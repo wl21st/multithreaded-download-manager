@@ -16,7 +16,7 @@ Format conventions for build-time parsing (`scripts/release-meta.cjs`):
 ## [3.8.2] - 2026-12-09
 
 ### Added
-- Drafted an opt-in macOS Option-click shortcut for **Download now**. The draft includes a brief on-page confirmation and a Firefox test plan.
+- Enable **Download links with Option-click** in Options → Interface on macOS to start a download with your usual settings and see a brief on-page confirmation.
 
 ## [3.8.1] - 2026-12-07
 

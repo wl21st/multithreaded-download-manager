@@ -190,3 +190,14 @@ unlimited:
 	message: 'Illimité'
 editFileSize:
 	message: 'Taille:'
+
+optionClickDownload:
+	message: "Télécharger les liens avec Option-clic"
+optionClickDownloadNote:
+	message: "Rechargez les pages ouvertes après activation. Sur les liens compatibles, ce raccourci remplace l’action facultative d’enregistrement de Firefox par Option-clic."
+optionClickDownloadAdded:
+	message: "Ajouté au gestionnaire de téléchargements"
+optionClickDownloadDuplicate:
+	message: "Ce lien est déjà dans le gestionnaire de téléchargements"
+optionClickDownloadFailed:
+	message: "Impossible d’ajouter le téléchargement"

@@ -58,6 +58,7 @@ const filenameTemplateUI = bindFilenameTemplateOptions(
 )
 void browser.runtime.getPlatformInfo().then(({ os }) => {
 	optionsPlatformOS = os
+	document.getElementById('option-click-download')!.hidden = os !== 'mac'
 	filenameTemplateUI.refresh()
 })
 

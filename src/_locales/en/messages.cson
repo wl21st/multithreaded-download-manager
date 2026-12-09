@@ -582,3 +582,14 @@ filenameSuggestions:
 	message: 'Suggested name:'
 filenameSuggestionCustom:
 	message: 'Custom / manual'
+
+optionClickDownload:
+	message: "Download links with Option-click"
+optionClickDownloadNote:
+	message: "Reload open pages after enabling. On eligible links, this takes precedence over Firefox’s optional Option-click Save Link action."
+optionClickDownloadAdded:
+	message: "Added to Download Manager"
+optionClickDownloadDuplicate:
+	message: "This link is already in Download Manager"
+optionClickDownloadFailed:
+	message: "Could not add the download"
