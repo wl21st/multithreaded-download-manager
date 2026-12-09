@@ -6,21 +6,57 @@ Let users start, configure, or collect downloads from a compact webpage context 
 
 ## Requirements
 
-### Requirement: Compact webpage submenu
-The system SHALL replace the existing webpage download entry with one localized "Download Manager" submenu. Its children SHALL be "Download now", "Add paused", "Download options...", a separator, and "Open manager", in that order. It SHALL retain link and selection contexts on HTTP(S) webpages and MUST NOT add an entry for an otherwise empty page context.
+### Requirement: Configurable webpage menu mode with top-level default
+The system SHALL support four webpage context-menu modes (`downloadDirectly`, `addPaused`, `askForOptions`, and `submenu`), defaulting to `downloadDirectly`. Top-level modes SHALL register a single top-level entry on HTTP(S) link and selection contexts; `submenu` mode SHALL register one `"Download Manager"` submenu instead, never keeping multiple top-level webpage items active simultaneously.
 
-#### Scenario: Right-click a supported link
-- **WHEN** the user right-clicks an HTTP(S) link on an HTTP(S) webpage with the extension menu enabled
-- **THEN** one "Download Manager" entry exposes the ordered submenu actions
-- **AND** the old "Download with Multithreaded Download Manager" entry is absent
+#### Scenario: Default installation uses top-level direct download
+- **GIVEN** default settings with the webpage context menu enabled
+- **WHEN** the user right-clicks an HTTP(S) link or selected content on an HTTP(S) webpage
+- **THEN** a single top-level entry for direct download is shown without opening a submenu
 
-#### Scenario: Right-click selected page content
-- **WHEN** the user right-clicks selected content on an HTTP(S) webpage with the extension menu enabled
-- **THEN** the submenu is available for the existing selected-links workflow
+#### Scenario: Switch between top-level and submenu modes at runtime
+- **WHEN** the user changes the webpage menu mode between any top-level mode and `submenu` in Options
+- **THEN** the webpage context menu switches to reflect only the selected mode without leaving duplicate or orphaned entries
 
 #### Scenario: Right-click empty page space
-- **WHEN** the user right-clicks page space with no link or selection context
-- **THEN** this feature does not add the download submenu
+- **WHEN** the user right-clicks page space with no link or selection context in any mode
+- **THEN** this feature does not add a webpage download entry or submenu
+
+### Requirement: Concise MDM prefix for top-level entry
+In any top-level mode (`downloadDirectly`, `addPaused`, or `askForOptions`), the single top-level webpage menu entry SHALL use a concise `"MDM: "` prefix combined with the configured action label rather than the full extension name.
+
+#### Scenario: Top-level labels per configured mode
+- **WHEN** the webpage menu mode is set to `downloadDirectly`, `addPaused`, or `askForOptions`
+- **THEN** the top-level menu label displays `"MDM: "` followed by the localized action label (for example, `"MDM: Download now"`, `"MDM: Add paused"`, or `"MDM: Download options..."`)
+
+### Requirement: Top-level mode link actions
+For a valid HTTP(S) link without a selection context, clicking the single top-level entry SHALL immediately start or queue a task (`downloadDirectly`), create and persist a paused task without issuing requests (`addPaused`), or open the prefilled creation-options dialog (`askForOptions`).
+
+#### Scenario: Top-level direct download obeys scheduler limits
+- **WHEN** the mode is `downloadDirectly` and the user clicks the top-level entry on a valid link while the simultaneous-task limit is exhausted
+- **THEN** the new task queues under the scheduler rather than bypassing the limit
+
+#### Scenario: Top-level add paused creates a paused task with zero requests
+- **WHEN** the mode is `addPaused` and the user clicks the top-level entry on a valid link
+- **THEN** one paused task appears with the link and referring page
+- **AND** no download request is issued for that task until explicitly started, even across scheduler capacity freeing or browser restart
+
+#### Scenario: Top-level ask for options allows cancellation
+- **WHEN** the mode is `askForOptions` and the user clicks the top-level entry on a valid link and then cancels the dialog
+- **THEN** no task is created by that invocation
+
+### Requirement: Multi-action webpage submenu
+When configured in `submenu` mode, the system SHALL display one localized `"Download Manager"` parent entry whose children are `"Download now"`, `"Add paused"`, `"Download options..."`, a separator, and `"Open manager"`, in that order.
+
+#### Scenario: Submenu exposes all explicit actions
+- **GIVEN** the webpage menu mode is set to `submenu` and the webpage menu is enabled
+- **WHEN** the user right-clicks an HTTP(S) link on an HTTP(S) webpage
+- **THEN** `"Download Manager"` exposes `"Download now"`, `"Add paused"`, `"Download options..."`, a separator, and `"Open manager"` in that order
+
+#### Scenario: Open manager activates or opens manager without task creation
+- **GIVEN** the webpage menu mode is set to `submenu`
+- **WHEN** the user chooses `"Open manager"` on a link or selection
+- **THEN** the existing manager tab is activated (or a new manager tab opens if closed) and no download task is created
 
 ### Requirement: Explicit immediate download
 For a valid clicked HTTP(S) link without a selection context, "Download now" SHALL create one task using that link, its referring page, and current task defaults, and request its start through normal scheduling. The action MUST NOT be redirected to the options dialog by the legacy direct-versus-options preference.
@@ -65,7 +101,17 @@ For a valid clicked HTTP(S) link without a selection context, "Download options.
 - **THEN** no task is created by that invocation
 
 ### Requirement: Selection action handoff
-When a selection context is present, each download action SHALL open the existing selected-links picker for the invoking tab, preserving existing link discovery and selection rules. No task SHALL be created before submission. "Add paused" SHALL make the picker's primary submission, including Enter, create paused tasks; the other actions SHALL use normal download submission. Changing focus MUST NOT silently substitute another tab.
+With a selection context, invoking the top-level entry or any submenu download action SHALL open the selected-links picker pinned to the invoking tab without creating tasks beforehand or substituting another tab on focus change. Paused mode or action SHALL make primary submission (including Enter) create paused tasks; other modes SHALL use normal submission.
+
+#### Scenario: Selection in top-level addPaused mode
+- **GIVEN** the webpage menu mode is `addPaused`
+- **WHEN** the user clicks the top-level entry on selected page content and submits picked links with the primary button or Enter
+- **THEN** only the picked links become paused tasks and no download request is issued for them
+
+#### Scenario: Selection in top-level downloadDirectly or askForOptions mode
+- **GIVEN** the webpage menu mode is `downloadDirectly` or `askForOptions`
+- **WHEN** the user clicks the top-level entry on selected page content
+- **THEN** the selected-links picker opens for review with normal download submission and creates no tasks until submitted
 
 #### Scenario: Add selected links as paused
 - **WHEN** the user chooses "Add paused" on a selection and submits the picked links with the primary button or Enter
@@ -77,28 +123,26 @@ When a selection context is present, each download action SHALL open the existin
 - **THEN** the picker opens for review and creates no tasks before submission
 - **AND** its normal submission starts or queues only the picked links
 
-#### Scenario: Invocation tab loses focus
-- **WHEN** focus changes before the picker loads its links
-- **THEN** the picker retains the invoking tab as its source
-- **AND** an unavailable source reports the existing inaccessible-or-closed-page error rather than loading another tab
+#### Scenario: Invocation tab becomes unavailable
+- **WHEN** focus changes or the invoking tab closes before the picker loads links
+- **THEN** the picker retains the invoking tab ID and reports the existing inaccessible-or-closed-page error instead of loading another tab
 
 #### Scenario: Empty selection result or cancellation
 - **WHEN** discovery finds no eligible links, no links are picked, or the picker is cancelled
 - **THEN** no task is created without a valid submission
 - **AND** arbitrary selected text is not newly interpreted as a list of download URLs
 
-### Requirement: Menu settings compatibility
-The existing context-menu visibility toggle SHALL control the whole webpage submenu, including changes made while the extension is running. The submenu's "Add paused" and a picker explicitly opened in paused mode MUST remain usable when the ordinary dialog's "Show add paused" setting is off. Explicit submenu actions SHALL take precedence over the legacy action preference, and Options SHALL explain that behavior.
+### Requirement: Menu visibility and dialog setting independence
+The existing context-menu visibility toggle SHALL show or hide whichever webpage menu structure is active (`top-level` or `submenu`) without leaving duplicate entries. Both top-level `addPaused` and submenu `"Add paused"` (including paused selection pickers) MUST remain usable when the ordinary dialog's `"Show add paused"` setting is disabled. Options SHALL present both the visibility toggle and the four-mode selector cleanly.
 
-#### Scenario: Disable and re-enable the menu
-- **WHEN** the user disables and then re-enables the existing link-context-menu setting
-- **THEN** the whole submenu disappears and returns once, with no orphaned or duplicate entries
+#### Scenario: Disable and re-enable the menu in any mode
+- **WHEN** the user disables and re-enables the webpage context-menu visibility toggle
+- **THEN** the active top-level entry or submenu disappears and returns once with no orphaned or duplicate entries
 
 #### Scenario: Ordinary dialog paused button is hidden
-- **GIVEN** "Show add paused" is disabled
-- **WHEN** the user invokes the submenu's "Add paused" for a link or selection
-- **THEN** paused creation remains available and retains its paused behavior
-- **AND** unrelated creation dialogs retain their existing button visibility behavior
+- **GIVEN** `"Show add paused"` is disabled
+- **WHEN** the user creates a task or submits a selection picker via `addPaused` top-level mode or submenu `"Add paused"`
+- **THEN** paused creation remains available while unrelated creation dialogs retain their existing button visibility
 
 ### Requirement: Manager access without task creation
 "Open manager" SHALL open or activate the existing manager in a tab without creating or starting a download task. It SHALL work for both supported link and selection contexts.
@@ -112,8 +156,8 @@ The existing context-menu visibility toggle SHALL control the whole webpage subm
 - **THEN** a manager tab opens and no task is created
 
 ### Requirement: Unsupported clicked targets
-Without a selection context, the download actions MUST NOT create a task or issue a download request for a non-HTTP(S) link. The unsupported target MUST NOT be silently converted into a download of the page or another tab's content.
+Without a selection context, the top-level entry and submenu download actions MUST NOT create a task or issue a download request for a non-HTTP(S) link, and SHOULD appear disabled when shown for an unsupported link target.
 
 #### Scenario: Unsupported link protocol
-- **WHEN** a download action is invoked for a mail, script, or other non-HTTP(S) link without a selection
-- **THEN** no download task or request is created from that target
+- **WHEN** a webpage menu download entry is shown or invoked for a `mailto:`, `javascript:`, or other non-HTTP(S) link without a selection
+- **THEN** download action entries are disabled on display and no download task or request is created on click
