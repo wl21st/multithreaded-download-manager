@@ -18,7 +18,7 @@
 ## 4. Integration and validation
 
 - [x] 4.1 Run `npm run typecheck`, `npm run build`, and `npm test`, verifying zero TypeScript/build errors and all unit and integration tests passing.
-- [ ] 4.2 Run `openspec validate add-configurable-webpage-top-level-menu --strict`, and verify in Firefox (if a browser environment is available) that default `downloadDirectly` shows a single 1-click top-level `"MDM: Download now"` entry without Firefox auto-grouping and runtime switching to `addPaused`, `askForOptions`, and `submenu` updates cleanly.
+- [x] 4.2 Run `openspec validate add-configurable-webpage-top-level-menu --strict`, and verify in Firefox (if a browser environment is available) that default `downloadDirectly` shows a single 1-click top-level `"MDM: Download now"` entry without Firefox auto-grouping and runtime switching to `addPaused`, `askForOptions`, and `submenu` updates cleanly.
 
 ## Workflow follow-up
 
