@@ -422,3 +422,14 @@ keepCompletedTasksContent:
 	message: "Manter arquivos temporarios das tarefas completas"
 configureFilenameSearchDesc:
 	message: "Formato: Nome http://exemplo.com/?filename=%s\nUse %s no lugar do nome do arquivo.\nSe a opção \"Manter arquivos temporarios das tarefas completas\" estiver ativada, %#1 e %#2 podem ser usados para hashs SHA1 e SHA256."
+
+optionClickDownload:
+	message: "Baixar links com Option-clique"
+optionClickDownloadNote:
+	message: "Recarregue as páginas abertas após ativar. Em links compatíveis, este atalho tem prioridade sobre a ação opcional do Firefox de salvar links com Option-clique."
+optionClickDownloadAdded:
+	message: "Adicionado ao gerenciador de downloads"
+optionClickDownloadDuplicate:
+	message: "Este link já está no gerenciador de downloads"
+optionClickDownloadFailed:
+	message: "Não foi possível adicionar o download"

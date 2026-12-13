@@ -9,6 +9,7 @@ import smallBeepOGV from '../sounds/small-beep.ogv.js'
 import { getCustomCSS } from './custom-css.js'
 import { updateFilenameSearchItems } from "./filename-search.js";
 import { setupWebpageContextMenu } from "./webpage-menu.js";
+import { setupOptionClickDownload } from './option-click-download.js'
 
 void async function () {
 	const iconColor = S.iconColor
@@ -110,6 +111,13 @@ setupWebpageContextMenu({
 	listenMenuType: fn => localSettings.listen('addContextMenuToLinkType', fn),
 	menus: browser.menus,
 })
+
+void setupOptionClickDownload({
+	openPanelIn,
+	openPopupWindow,
+	createTask: data => Task.createAdmitted(data),
+	getURL: path => browser.runtime.getURL(path),
+}).catch(error => console.error('Unable to initialize Option-click downloads:', error))
 
 let showTooltipTimer = new Timer(() => {
 	browser.browserAction.setTitle({ title: S.showTooltip ? Task.getTooltip() : null })

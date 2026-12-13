@@ -428,3 +428,14 @@ importantChangesForFirefox75:
 	message: 'Важные изменения для Firefox 75'
 dismiss:
 	message: 'Отклонить'
+
+optionClickDownload:
+	message: "Скачивать по ссылкам с помощью Option и щелчка"
+optionClickDownloadNote:
+	message: "После включения перезагрузите открытые страницы. Для поддерживаемых ссылок это сочетание заменяет необязательное действие Firefox по сохранению ссылки с помощью Option и щелчка."
+optionClickDownloadAdded:
+	message: "Добавлено в менеджер загрузок"
+optionClickDownloadDuplicate:
+	message: "Эта ссылка уже есть в менеджере загрузок"
+optionClickDownloadFailed:
+	message: "Не удалось добавить загрузку"

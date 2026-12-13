@@ -1,0 +1,7 @@
+schema: spec-driven
+created: 2026-12-09
+goal: >-
+  Add an opt-in macOS Option-click shortcut that invokes Download now with the
+  existing defaults and briefly confirms task admission on the page.
+  Use Selenium in Firefox to verify shortcut handling, the native Save Link
+  conflict, download completion, and confirmation feedback.

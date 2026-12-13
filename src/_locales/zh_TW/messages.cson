@@ -227,3 +227,14 @@ confirmRestartLegacyDirect:
 	message: '確定捨棄瀏覽器暫存資料並改用直接寫入磁碟重新開始此下載嗎？'
 destinationDisplay:
 	message: '目標位置'
+
+optionClickDownload:
+	message: "按住 Option 點擊連結即可下載"
+optionClickDownloadNote:
+	message: "啟用後請重新載入已開啟的頁面。對於支援的連結，此快捷操作優先於 Firefox 選用的 Option 點擊儲存連結操作。"
+optionClickDownloadAdded:
+	message: "已新增至下載管理員"
+optionClickDownloadDuplicate:
+	message: "此連結已在下載管理員中"
+optionClickDownloadFailed:
+	message: "無法新增下載任務"

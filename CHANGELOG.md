@@ -13,6 +13,11 @@ Format conventions for build-time parsing (`scripts/release-meta.cjs`):
 
 ## [Unreleased]
 
+## [3.8.2] - 2026-12-09
+
+### Added
+- Enable **Download links with Option-click** in Options → Interface on macOS to start a download with your usual settings and see a brief on-page confirmation.
+
 ## [3.8.1] - 2026-12-07
 
 ### Added
