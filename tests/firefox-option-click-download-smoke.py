@@ -5,6 +5,7 @@ import platform
 import shutil
 import tempfile
 import threading
+from urllib.parse import parse_qs, urlsplit
 
 from selenium import webdriver
 from selenium.webdriver.common.action_chains import ActionChains
@@ -95,6 +96,7 @@ def verify(driver, extension, destination, server):
     wait.until(lambda _: checkbox.is_displayed() and plain_checkbox.is_displayed())
     assert not plain_checkbox.is_selected()
     assert plain_filename_select.get_attribute('value') == 'titlePrefix'
+    assert plain_filename_select.accessible_name == 'Silent download filename preset'
     assert not checkbox.is_selected()
     assert 'Save Link' in driver.find_element(By.ID, 'option-click-download-note').text
 
@@ -154,6 +156,18 @@ def verify(driver, extension, destination, server):
     def expect_feedback(expected):
         wait.until(lambda _: feedback() == expected, message=f'Expected status: {expected}')
 
+    def expect_options(selector, link_url):
+        existing_windows = set(driver.window_handles)
+        click(selector, Keys.ALT)
+        assert feedback() is None
+        new_windows = wait.until(lambda d: set(d.window_handles) - existing_windows)
+        assert len(new_windows) == 1
+        driver.switch_to.window(new_windows.pop())
+        wait.until(lambda d: urlsplit(d.current_url).path == '/dialog/edit.html')
+        assert parse_qs(urlsplit(driver.current_url).query)['url'] == [link_url]
+        driver.close()
+        driver.switch_to.window(page_tab)
+
     driver.switch_to.new_window('tab')
     page_tab = driver.current_window_handle
     driver.get(fixture)
@@ -185,14 +199,10 @@ def verify(driver, extension, destination, server):
     assert not any(path == '/fail.bin' for _, path in server.requests), server.requests
     wait.until(lambda _: feedback() is None)
 
-    click('#file span', Keys.ALT)
-    wait.until(lambda d: len(d.window_handles) == 3)
-    assert feedback() is None
-    edit_window = next(h for h in driver.window_handles if h not in (page_tab, options_tab))
-    driver.switch_to.window(edit_window)
-    wait.until(lambda d: '/dialog/edit.html' in d.current_url and 'file.bin' in d.current_url)
-    driver.close()
-    driver.switch_to.window(page_tab)
+    expect_options('#file span', base + '/file.bin')
+    expect_options('#fragment', fixture + '#text')
+    expect_options('#empty-fragment', fixture + '#')
+    assert driver.current_url == fixture
 
     with driver.context('chrome'):
         driver.execute_script("Services.prefs.setBoolPref('browser.altClickSave', false)")
@@ -249,11 +259,14 @@ def verify(driver, extension, destination, server):
     set_setting('optionClickDownload', checkbox, False)
     driver.execute_script('''
         window.addEventListener('click', event => {
-            window.shortcutPreventedClick = event.defaultPrevented;
+            // Sample after dispatch so the extension's window listener has already run.
+            setTimeout(() => { window.shortcutPreventedClick = event.defaultPrevented; }, 0);
         }, {once: true});
     ''')
     click('#file span', Keys.ALT)
+    wait.until(lambda d: d.execute_script("return typeof window.shortcutPreventedClick === 'boolean'"))
     assert driver.execute_script('return window.shortcutPreventedClick') is False
+    assert len(driver.window_handles) == 2
     assert feedback() is None
 
     set_setting('plainClickDownload', plain_checkbox, False)

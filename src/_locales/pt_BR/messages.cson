@@ -425,6 +425,10 @@ configureFilenameSearchDesc:
 
 plainClickDownload:
 	message: "Baixar sem abrir a caixa de diálogo com um clique esquerdo simples"
+plainClickFilenameMode:
+	message: "Predefinição de nome de arquivo para download silencioso"
+plainClickFilenameGlobal:
+	message: "Usar o modelo global de nome de arquivo"
 plainClickDownloadNote:
 	message: "Recarregue as páginas abertas após alterar essa configuração. Um clique esquerdo simples em um link HTTP(S) inicia o download sem abrir uma caixa de diálogo."
 optionClickDownload:

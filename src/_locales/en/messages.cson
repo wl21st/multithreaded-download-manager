@@ -585,6 +585,8 @@ filenameSuggestionCustom:
 
 plainClickDownload:
 	message: "Silent download on plain left-click"
+plainClickFilenameMode:
+	message: "Silent download filename preset"
 plainClickFilenameGlobal:
 	message: "Use global filename template"
 plainClickDownloadNote:

@@ -52,8 +52,10 @@
 		let url: URL
 		try { url = new URL(href, link.baseURI) } catch { return }
 		if (url.protocol !== 'http:' && url.protocol !== 'https:') return
-		const fragmentIndex = url.href.indexOf('#')
-		if (fragmentIndex !== -1 && url.href.slice(0, fragmentIndex) === location.href.split('#', 1)[0]) return
+		if (!isOptionClick) {
+			const fragmentIndex = url.href.indexOf('#')
+			if (fragmentIndex !== -1 && url.href.slice(0, fragmentIndex) === location.href.split('#', 1)[0]) return
+		}
 
 		event.preventDefault()
 		const sequence = ++clickSequence

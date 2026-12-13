@@ -431,6 +431,10 @@ dismiss:
 
 plainClickDownload:
 	message: "Скачивать без диалога обычным щелчком левой кнопкой мыши"
+plainClickFilenameMode:
+	message: "Вариант имени файла для скачивания без диалога"
+plainClickFilenameGlobal:
+	message: "Использовать глобальный шаблон имени файла"
 plainClickDownloadNote:
 	message: "После изменения настройки перезагрузите открытые страницы. Обычный щелчок левой кнопкой мыши по ссылке HTTP(S) запускает скачивание без открытия диалога."
 optionClickDownload:

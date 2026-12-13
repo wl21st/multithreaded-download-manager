@@ -585,6 +585,10 @@ filenameSuggestionCustom:
 
 plainClickDownload:
 	message: "直接左键单击链接时静默下载"
+plainClickFilenameMode:
+	message: "静默下载的文件名预设"
+plainClickFilenameGlobal:
+	message: "使用全局文件名模板"
 plainClickDownloadNote:
 	message: "更改此设置后，请重新加载已打开的页面。直接左键单击 HTTP(S) 链接会立即开始下载，无需打开对话框。"
 optionClickDownload:

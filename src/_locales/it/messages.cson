@@ -347,6 +347,10 @@ contextMenuIconColor:
 
 plainClickDownload:
 	message: "Scarica senza finestra di dialogo con un semplice clic sinistro"
+plainClickFilenameMode:
+	message: "Preimpostazione del nome file per lo scaricamento silenzioso"
+plainClickFilenameGlobal:
+	message: "Usa il modello globale del nome file"
 plainClickDownloadNote:
 	message: "Dopo aver modificato questa impostazione, ricarica le pagine aperte. Un semplice clic sinistro su un link HTTP(S) avvia il download senza aprire una finestra di dialogo."
 optionClickDownload:
