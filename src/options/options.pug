@@ -243,6 +243,10 @@ append body
 				p.setting-note(data-i18n='addContextMenuToLinkDesc')
 				#option-click-download(hidden)
 					label.input-label
+						input(type='checkbox' data-key='plainClickDownload' aria-describedby='plain-click-download-note')
+						span(data-i18n='plainClickDownload')
+					p#plain-click-download-note.setting-note(data-i18n='plainClickDownloadNote')
+					label.input-label
 						input(type='checkbox' data-key='optionClickDownload' aria-describedby='option-click-download-note')
 						span(data-i18n='optionClickDownload')
 					p#option-click-download-note.setting-note(data-i18n='optionClickDownloadNote')

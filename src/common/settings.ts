@@ -91,6 +91,7 @@ export class Settings extends mergeInitData(Object, { ...new NetworkOptions() })
 	shortenTabTitle = ''
 	filenameSearchItems = ''
 	addContextMenuToLink = true
+	plainClickDownload = false
 	optionClickDownload = false
 	addContextMenuToLinkType = 'downloadDirectly' as WebpageContextMenuType
 	showOptionsInDedicatedTab = false

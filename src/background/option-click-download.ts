@@ -10,28 +10,35 @@ export async function setupOptionClickDownload(deps: Parameters<typeof handleWeb
 
 	const registrationQueue = new CriticalSection()
 	let registration: browser.contentScripts.RegisteredContentScript | undefined
-	localSettings.listen('optionClickDownload', () => {
+	const syncRegistration = () => {
 		void registrationQueue.sync(async () => {
-			if (S.optionClickDownload === true && !registration) {
+			const enabled = S.optionClickDownload === true || S.plainClickDownload === true
+			if (enabled && !registration) {
 				registration = await browser.contentScripts.register({
 					matches: WEBPAGE_MENU_DOCUMENT_PATTERNS,
 					js: [{ file: '/content/option-click-download.js' }],
 					allFrames: true,
 				})
-			} else if (S.optionClickDownload !== true && registration) {
+			} else if (!enabled && registration) {
 				await registration.unregister()
 				registration = undefined
 			}
-		}).catch(error => console.error('Unable to update Option-click download registration:', error))
-	})
+		}).catch(error => console.error('Unable to update click download registration:', error))
+	}
+	localSettings.listen('optionClickDownload', syncRegistration, 'skip')
+	localSettings.listen('plainClickDownload', syncRegistration)
 
 	browser.runtime.onMessage.addListener((message: unknown, sender) => {
-		const request = message as { type?: unknown; url?: unknown } | null
-		if (request?.type !== 'option-click-download' || S.optionClickDownload !== true ||
+		const request = message as { type?: unknown; action?: unknown; url?: unknown } | null
+		if (request?.type !== 'option-click-download' ||
 			sender.id !== browser.runtime.id || !sender.tab || !isValidProtocolURL(sender.url) ||
 			typeof request.url !== 'string' || !isValidProtocolURL(request.url)) return
 
-		return handleWebpageMenuAction('download', { linkUrl: request.url }, {
+		const action = request.action === 'options' ? 'options' : 'download'
+		if (action === 'options' && S.optionClickDownload !== true) return
+		if (action === 'download' && S.plainClickDownload !== true) return
+
+		return handleWebpageMenuAction(action, { linkUrl: request.url }, {
 			url: sender.url,
 			title: sender.tab.title,
 		}, deps).then(result => result.outcome)

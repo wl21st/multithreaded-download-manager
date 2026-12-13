@@ -86,8 +86,10 @@ def verify(driver, extension, destination, server):
     driver.get(f'moz-extension://{uuid}/options/options.html')
     options_tab = driver.current_window_handle
     driver.find_element(By.CSS_SELECTOR, 'x-tab:has([data-i18n="interface"])').click()
+    plain_checkbox = wait.until(lambda d: d.find_element(By.CSS_SELECTOR, '[data-key="plainClickDownload"]'))
     checkbox = wait.until(lambda d: d.find_element(By.CSS_SELECTOR, '[data-key="optionClickDownload"]'))
-    wait.until(lambda _: checkbox.is_displayed())
+    wait.until(lambda _: checkbox.is_displayed() and plain_checkbox.is_displayed())
+    assert not plain_checkbox.is_selected()
     assert not checkbox.is_selected()
     assert 'Save Link' in driver.find_element(By.ID, 'option-click-download-note').text
 
@@ -131,14 +133,14 @@ def verify(driver, extension, destination, server):
             actions.key_up(key)
         actions.perform()
 
-    def set_shortcut(enabled):
+    def set_setting(key, target_checkbox, enabled):
         driver.switch_to.window(options_tab)
-        assert checkbox.is_selected() != enabled
-        checkbox.click()
+        assert target_checkbox.is_selected() != enabled
+        target_checkbox.click()
         wait.until(lambda d: d.execute_async_script('''
-            const done = arguments[0];
-            browser.storage.local.get('optionClickDownload').then(value => done(value.optionClickDownload));
-        ''') is enabled)
+            const [key, done] = arguments;
+            browser.storage.local.get(key).then(value => done(value[key]));
+        ''', key) is enabled)
         driver.switch_to.window(page_tab)
 
     def feedback():
@@ -155,12 +157,13 @@ def verify(driver, extension, destination, server):
     assert not any(path == '/file.bin' for _, path in server.requests), server.requests
     assert driver.current_url == fixture
 
-    set_shortcut(True)
+    set_setting('plainClickDownload', plain_checkbox, True)
+    set_setting('optionClickDownload', checkbox, True)
     driver.refresh()
     with driver.context('chrome'):
         driver.execute_script("Services.prefs.setBoolPref('browser.altClickSave', true)")
 
-    click('#file span', Keys.ALT)
+    click('#file span')
     expect_feedback(ADDED)
     assert driver.current_url == fixture
     assert len(driver.window_handles) == 2
@@ -168,18 +171,28 @@ def verify(driver, extension, destination, server):
     wait.until(lambda _: published.is_file())
     assert published.read_bytes() == PAYLOAD
 
-    click('#file span', Keys.ALT)
+    click('#file span')
     expect_feedback(DUPLICATE)
     assert [request for request in server.requests if request[1] == '/file.bin'] == [('GET', '/file.bin')]
 
-    click('#fail', Keys.ALT)
+    click('#fail')
     expect_feedback(FAILED)
     assert not any(path == '/fail.bin' for _, path in server.requests), server.requests
     wait.until(lambda _: feedback() is None)
 
+    click('#file span', Keys.ALT)
+    wait.until(lambda d: len(d.window_handles) == 3)
+    assert feedback() is None
+    edit_window = next(h for h in driver.window_handles if h not in (page_tab, options_tab))
+    driver.switch_to.window(edit_window)
+    wait.until(lambda d: '/dialog/edit.html' in d.current_url and 'file.bin' in d.current_url)
+    driver.close()
+    driver.switch_to.window(page_tab)
+
     with driver.context('chrome'):
         driver.execute_script("Services.prefs.setBoolPref('browser.altClickSave', false)")
     for selector in ['#cancelled', '#unsupported', '#text']:
+        click(selector)
         click(selector, Keys.ALT)
         assert feedback() is None
     assert not any(path == '/cancelled.bin' for _, path in server.requests), server.requests
@@ -202,7 +215,7 @@ def verify(driver, extension, destination, server):
     driver.close()
     driver.switch_to.window(page_tab)
 
-    set_shortcut(False)
+    set_setting('optionClickDownload', checkbox, False)
     driver.execute_script('''
         window.addEventListener('click', event => {
             window.shortcutPreventedClick = event.defaultPrevented;
@@ -211,7 +224,8 @@ def verify(driver, extension, destination, server):
     click('#file span', Keys.ALT)
     assert driver.execute_script('return window.shortcutPreventedClick') is False
     assert feedback() is None
-    assert [request for request in server.requests if request[1] == '/file.bin'] == [('GET', '/file.bin')]
+
+    set_setting('plainClickDownload', plain_checkbox, False)
     click('#page')
     wait.until(lambda d: d.current_url == base + '/ordinary.html')
 

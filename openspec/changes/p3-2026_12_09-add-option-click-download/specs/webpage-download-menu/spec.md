@@ -3,16 +3,17 @@
 ## ADDED Requirements
 
 ### Requirement: Optional macOS Option-click download
-The extension SHALL offer an off-by-default macOS Interface option for Option-left-click on HTTP(S) links in eligible webpages. It SHALL handle a trusted primary mouse click with Option as the sole modifier and respect a page handler that cancelled the click. The option SHALL explain that enabling it gives the shortcut precedence over Firefox’s optional Option-click Save Link action on eligible links.
+The extension SHALL offer off-by-default macOS Interface options for plain left-click silent download and Option-left-click options dialog on HTTP(S) links in eligible webpages. It SHALL handle trusted primary mouse clicks and respect a page handler that cancelled the click. The Option-click option SHALL explain that enabling it gives the shortcut precedence over Firefox’s optional Option-click Save Link action on eligible links.
 
-#### Scenario: First use and disabling the shortcut
-- **WHEN** the option is off, including on an existing profile without the setting
-- **THEN** the extension does not intercept Option-click
-- **AND** disabling the option also stops interception in pages with an already loaded shortcut handler
+#### Scenario: First use and disabling the shortcuts
+- **WHEN** the options are off, including on an existing profile without the settings
+- **THEN** the extension does not intercept plain left-click or Option-click
+- **AND** disabling either option stops interception for that gesture in pages with an already loaded handler
 
 #### Scenario: Enabling on macOS
-- **WHEN** the user enables the option and opens or reloads an eligible webpage
-- **THEN** a trusted Option-left-click on a valid HTTP(S) link invokes Download now without following the link or opening the options popup
+- **WHEN** the user enables either option and opens or reloads an eligible webpage
+- **THEN** a trusted plain left-click on a valid HTTP(S) link invokes Download now without following the link or opening the options popup when plain left-click is enabled
+- **AND** a trusted Option-left-click on a valid HTTP(S) link opens the download options popup without following the link when Option-click is enabled
 
 #### Scenario: Other gestures retain their behavior
 - **WHEN** the user clicks with another modifier, an unsupported mouse button, or on a target without an eligible link, or a page cancels the click
