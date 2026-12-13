@@ -52,6 +52,8 @@
 		let url: URL
 		try { url = new URL(href, link.baseURI) } catch { return }
 		if (url.protocol !== 'http:' && url.protocol !== 'https:') return
+		const fragmentIndex = url.href.indexOf('#')
+		if (fragmentIndex !== -1 && url.href.slice(0, fragmentIndex) === location.href.split('#', 1)[0]) return
 
 		event.preventDefault()
 		const sequence = ++clickSequence
@@ -65,10 +67,18 @@
 		showFeedback(outcome, event.clientX, event.clientY)
 	}
 
+	function queueClickHandler(event: MouseEvent) {
+		if (!event.isTrusted || event.defaultPrevented) return
+		// Append the listener during document bubbling so the page's window listeners run first.
+		window.removeEventListener('click', handleClick)
+		window.addEventListener('click', handleClick)
+	}
+
 	function syncListener() {
 		if (optionClickEnabled || plainClickEnabled) {
-			window.addEventListener('click', handleClick)
+			document.addEventListener('click', queueClickHandler)
 		} else {
+			document.removeEventListener('click', queueClickHandler)
 			window.removeEventListener('click', handleClick)
 			clickSequence++
 			clearFeedback()

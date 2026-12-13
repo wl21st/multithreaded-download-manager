@@ -242,9 +242,19 @@ append body
 						option(value='submenu' data-i18n='contextMenuSubmenu')
 				p.setting-note(data-i18n='addContextMenuToLinkDesc')
 				#option-click-download(hidden)
-					label.input-label
-						input(type='checkbox' data-key='plainClickDownload' aria-describedby='plain-click-download-note')
-						span(data-i18n='plainClickDownload')
+					span.input-label
+						label.contents-label
+							input(type='checkbox' data-key='plainClickDownload' aria-describedby='plain-click-download-note')
+							span(data-i18n='plainClickDownload')
+						span
+						select(data-key='plainClickFilenameMode')
+							option(value='titlePrefix' data-i18n='filenamePresetTitlePrefix')
+							option(value='titleFolder' data-i18n='filenamePresetTitleFolder')
+							option(value='default' data-i18n='filenamePresetDefault')
+							option(value='hostFolder' data-i18n='filenamePresetHostFolder')
+							option(value='datePrefix' data-i18n='filenamePresetDatePrefix')
+							option(value='dateFolder' data-i18n='filenamePresetDateFolder')
+							option(value='global' data-i18n='plainClickFilenameGlobal')
 					p#plain-click-download-note.setting-note(data-i18n='plainClickDownloadNote')
 					label.input-label
 						input(type='checkbox' data-key='optionClickDownload' aria-describedby='option-click-download-note')

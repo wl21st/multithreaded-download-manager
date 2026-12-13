@@ -30,6 +30,11 @@ export function matchFilenameTemplatePreset(template: string): FilenameTemplateP
 	return FILENAME_TEMPLATE_PRESETS.find(preset => preset.template === effective)?.id ?? 'custom'
 }
 
+export function resolvePlainClickFilenameTemplate(mode: string | undefined): string | undefined {
+	if (!mode || mode === 'global') return undefined
+	return FILENAME_TEMPLATE_PRESETS.find(preset => preset.id === mode)?.template
+}
+
 export function hasFilenameTemplateToken(template: string) {
 	return /\*[\w.]+\*|%title/.test(template)
 }

@@ -1,4 +1,5 @@
 import { isValidProtocolURL } from '../common/common.js'
+import { resolvePlainClickFilenameTemplate } from '../common/filename-template.js'
 import { CriticalSection } from '../util/promise.js'
 import { filenameRequirementsInitialized, platformOS } from './filename-template.js'
 import { localSettings, S } from './settings.js'
@@ -38,7 +39,10 @@ export async function setupOptionClickDownload(deps: Parameters<typeof handleWeb
 		if (action === 'options' && S.optionClickDownload !== true) return
 		if (action === 'download' && S.plainClickDownload !== true) return
 
-		return handleWebpageMenuAction(action, { linkUrl: request.url }, {
+		const filenameTemplate = action === 'download'
+			? resolvePlainClickFilenameTemplate(S.plainClickFilenameMode)
+			: undefined
+		return handleWebpageMenuAction(action, { linkUrl: request.url, filenameTemplate }, {
 			url: sender.url,
 			title: sender.tab.title,
 		}, deps).then(result => result.outcome)

@@ -585,6 +585,8 @@ filenameSuggestionCustom:
 
 plainClickDownload:
 	message: "Silent download on plain left-click"
+plainClickFilenameGlobal:
+	message: "Use global filename template"
 plainClickDownloadNote:
 	message: "Reload open pages after changing. Intercepts plain left-click on HTTP(S) links to start a download without opening a dialog."
 optionClickDownload:

@@ -25,6 +25,9 @@ PAGE = b'''<!doctype html><title>Option-click fixture</title>
 <p><a id="fail" href="/fail.bin">Fail admission</a></p>
 <p><a id="page" href="/ordinary.html">Ordinary link</a></p>
 <p><a id="cancelled" href="/cancelled.bin" onclick="event.preventDefault()">Cancelled by page</a></p>
+<p><a id="cancelled-at-window" href="/cancelled.bin">Cancelled by a window handler</a></p>
+<p><a id="fragment" href="#text">Jump to plain text</a></p>
+<p><a id="empty-fragment" href="/fixture#">Jump to top</a></p>
 <p><a id="unsupported" href="javascript:void(0)">Unsupported URL</a></p>
 <p id="text">Plain text</p>
 '''
@@ -87,9 +90,11 @@ def verify(driver, extension, destination, server):
     options_tab = driver.current_window_handle
     driver.find_element(By.CSS_SELECTOR, 'x-tab:has([data-i18n="interface"])').click()
     plain_checkbox = wait.until(lambda d: d.find_element(By.CSS_SELECTOR, '[data-key="plainClickDownload"]'))
+    plain_filename_select = wait.until(lambda d: d.find_element(By.CSS_SELECTOR, 'select[data-key="plainClickFilenameMode"]'))
     checkbox = wait.until(lambda d: d.find_element(By.CSS_SELECTOR, '[data-key="optionClickDownload"]'))
     wait.until(lambda _: checkbox.is_displayed() and plain_checkbox.is_displayed())
     assert not plain_checkbox.is_selected()
+    assert plain_filename_select.get_attribute('value') == 'titlePrefix'
     assert not checkbox.is_selected()
     assert 'Save Link' in driver.find_element(By.ID, 'option-click-download-note').text
 
@@ -119,7 +124,7 @@ def verify(driver, extension, destination, server):
     call('settings', {
         'destinationMode': 'explicitFolder',
         'destinationPath': str(destination),
-        'filenameTemplate': '%title - *name*',
+        'filenameTemplate': '*name*',
         'maxThreads': 1,
         'monitorDownload': False,
     })
@@ -195,7 +200,33 @@ def verify(driver, extension, destination, server):
         click(selector)
         click(selector, Keys.ALT)
         assert feedback() is None
+
+    # Register after the content script to exercise a later window bubble listener.
+    driver.execute_script("""
+        window.cancelledClickStates = [];
+        window.addEventListener('click', event => {
+            if (event.target.id !== 'cancelled-at-window') return;
+            window.cancelledClickStates.push(event.defaultPrevented);
+            event.preventDefault();
+        });
+    """)
+    click('#cancelled-at-window')
+    click('#cancelled-at-window', Keys.ALT)
+    assert driver.execute_script('return window.cancelledClickStates') == [False, False]
+    assert len(driver.window_handles) == 2
+    assert feedback() is None
     assert not any(path == '/cancelled.bin' for _, path in server.requests), server.requests
+
+    fixture_requests = server.requests.count(('GET', '/fixture'))
+    click('#fragment')
+    wait.until(lambda d: d.current_url == fixture + '#text')
+    click('#empty-fragment')
+    wait.until(lambda d: d.current_url == fixture + '#')
+    assert server.requests.count(('GET', '/fixture')) == fixture_requests
+    assert feedback() is None
+    driver.back()
+    driver.back()
+    wait.until(lambda d: d.current_url == fixture)
 
     driver.execute_script('''
         document.querySelector('#file span').dispatchEvent(new MouseEvent('click', {

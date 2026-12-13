@@ -26,6 +26,7 @@ type OnClickData = Parameters<Parameters<typeof browser.menus.onClicked.addListe
 export interface WebpageMenuClickInfo {
 	linkUrl?: string
 	selectionText?: string
+	filenameTemplate?: string
 }
 
 export interface WebpageMenuTabInfo {
@@ -153,6 +154,7 @@ export async function handleWebpageMenuAction(
 		url: linkUrl,
 		...(referrer ? { referrer } : {}),
 		...(tabTitle ? { tabTitle } : {}),
+		...(info.filenameTemplate ? { filenameTemplate: info.filenameTemplate } : {}),
 		...(action === 'paused' ? { state: 'paused' as const } : {}),
 	}
 	const task = await deps.createTask(taskData)
