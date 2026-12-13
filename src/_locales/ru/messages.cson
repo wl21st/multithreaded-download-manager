@@ -429,10 +429,18 @@ importantChangesForFirefox75:
 dismiss:
 	message: 'Отклонить'
 
+plainClickDownload:
+	message: "Скачивать без диалога обычным щелчком левой кнопкой мыши"
+plainClickFilenameMode:
+	message: "Вариант имени файла для скачивания без диалога"
+plainClickFilenameGlobal:
+	message: "Использовать глобальный шаблон имени файла"
+plainClickDownloadNote:
+	message: "После изменения настройки перезагрузите открытые страницы. Обычный щелчок левой кнопкой мыши по ссылке HTTP(S) запускает скачивание без открытия диалога."
 optionClickDownload:
-	message: "Скачивать по ссылкам с помощью Option и щелчка"
+	message: "Открывать параметры скачивания щелчком с клавишей Option"
 optionClickDownloadNote:
-	message: "После включения перезагрузите открытые страницы. Для поддерживаемых ссылок это сочетание заменяет необязательное действие Firefox по сохранению ссылки с помощью Option и щелчка."
+	message: "После изменения настройки перезагрузите открытые страницы. Для поддерживаемых ссылок это сочетание заменяет необязательное действие Firefox по сохранению ссылки щелчком с клавишей Option."
 optionClickDownloadAdded:
 	message: "Добавлено в менеджер загрузок"
 optionClickDownloadDuplicate:

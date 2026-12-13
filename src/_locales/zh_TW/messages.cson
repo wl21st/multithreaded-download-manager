@@ -228,10 +228,18 @@ confirmRestartLegacyDirect:
 destinationDisplay:
 	message: '目標位置'
 
+plainClickDownload:
+	message: "直接按滑鼠左鍵點擊連結時靜默下載"
+plainClickFilenameMode:
+	message: "靜默下載的檔名預設"
+plainClickFilenameGlobal:
+	message: "使用全域檔名範本"
+plainClickDownloadNote:
+	message: "變更此設定後，請重新載入已開啟的頁面。直接按滑鼠左鍵點擊 HTTP(S) 連結會立即開始下載，無須開啟對話框。"
 optionClickDownload:
-	message: "按住 Option 點擊連結即可下載"
+	message: "按住 Option 點擊連結時開啟下載選項"
 optionClickDownloadNote:
-	message: "啟用後請重新載入已開啟的頁面。對於支援的連結，此快捷操作優先於 Firefox 選用的 Option 點擊儲存連結操作。"
+	message: "變更此設定後，請重新載入已開啟的頁面。對於支援的連結，此快捷操作優先於 Firefox 選用的 Option 點擊儲存連結操作。"
 optionClickDownloadAdded:
 	message: "已新增至下載管理員"
 optionClickDownloadDuplicate:

@@ -13,6 +13,11 @@ Format conventions for build-time parsing (`scripts/release-meta.cjs`):
 
 ## [Unreleased]
 
+## [3.8.3] - 2026-12-12
+
+### Changed
+- Replaced the macOS Option-click download shortcut with two opt-in Options → Interface settings (off by default; reload open pages after changing): **Silent download on plain left-click** (starts a download on HTTP(S) links with brief on-page feedback and a configurable filename mode defaulting to **Tab title + filename**) and **Launch download options dialog on Option-click** (opens the pre-filled Edit/Options dialog instead of Firefox's optional Save Link action, while leaving `Cmd+click`, `Cmd+Option+click`, `Shift+click`, and `Ctrl+click` unchanged).
+
 ## [3.8.2] - 2026-12-09
 
 ### Added

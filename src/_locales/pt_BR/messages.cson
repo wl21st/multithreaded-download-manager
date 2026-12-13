@@ -423,10 +423,18 @@ keepCompletedTasksContent:
 configureFilenameSearchDesc:
 	message: "Formato: Nome http://exemplo.com/?filename=%s\nUse %s no lugar do nome do arquivo.\nSe a opção \"Manter arquivos temporarios das tarefas completas\" estiver ativada, %#1 e %#2 podem ser usados para hashs SHA1 e SHA256."
 
+plainClickDownload:
+	message: "Baixar sem abrir a caixa de diálogo com um clique esquerdo simples"
+plainClickFilenameMode:
+	message: "Predefinição de nome de arquivo para download silencioso"
+plainClickFilenameGlobal:
+	message: "Usar o modelo global de nome de arquivo"
+plainClickDownloadNote:
+	message: "Recarregue as páginas abertas após alterar essa configuração. Um clique esquerdo simples em um link HTTP(S) inicia o download sem abrir uma caixa de diálogo."
 optionClickDownload:
-	message: "Baixar links com Option-clique"
+	message: "Abrir as opções de download com Option-clique"
 optionClickDownloadNote:
-	message: "Recarregue as páginas abertas após ativar. Em links compatíveis, este atalho tem prioridade sobre a ação opcional do Firefox de salvar links com Option-clique."
+	message: "Recarregue as páginas abertas após alterar essa configuração. Em links compatíveis, este atalho tem prioridade sobre a ação opcional do Firefox de salvar links com Option-clique."
 optionClickDownloadAdded:
 	message: "Adicionado ao gerenciador de downloads"
 optionClickDownloadDuplicate:

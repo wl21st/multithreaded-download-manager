@@ -191,10 +191,18 @@ unlimited:
 editFileSize:
 	message: 'Taille:'
 
+plainClickDownload:
+	message: "Télécharger sans boîte de dialogue avec un clic gauche simple"
+plainClickFilenameMode:
+	message: "Préréglage de nom de fichier pour le téléchargement silencieux"
+plainClickFilenameGlobal:
+	message: "Utiliser le modèle global de nom de fichier"
+plainClickDownloadNote:
+	message: "Rechargez les pages ouvertes après avoir modifié ce réglage. Un clic gauche simple sur un lien HTTP(S) lance un téléchargement sans ouvrir de boîte de dialogue."
 optionClickDownload:
-	message: "Télécharger les liens avec Option-clic"
+	message: "Ouvrir les options de téléchargement avec Option-clic"
 optionClickDownloadNote:
-	message: "Rechargez les pages ouvertes après activation. Sur les liens compatibles, ce raccourci remplace l’action facultative d’enregistrement de Firefox par Option-clic."
+	message: "Rechargez les pages ouvertes après avoir modifié ce réglage. Sur les liens compatibles, ce raccourci remplace l’action facultative d’enregistrement de Firefox par Option-clic."
 optionClickDownloadAdded:
 	message: "Ajouté au gestionnaire de téléchargements"
 optionClickDownloadDuplicate:

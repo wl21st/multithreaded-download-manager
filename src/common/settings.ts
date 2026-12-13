@@ -41,6 +41,15 @@ export const WEBPAGE_CONTEXT_MENU_TYPES = [
 ] as const
 export type WebpageContextMenuType = (typeof WEBPAGE_CONTEXT_MENU_TYPES)[number]
 
+export type PlainClickFilenameMode =
+	| 'global'
+	| 'default'
+	| 'titlePrefix'
+	| 'titleFolder'
+	| 'hostFolder'
+	| 'datePrefix'
+	| 'dateFolder'
+
 export function normalizeWebpageContextMenuType(value: unknown): WebpageContextMenuType {
 	return typeof value === 'string' &&
 		(WEBPAGE_CONTEXT_MENU_TYPES as readonly string[]).includes(value)
@@ -91,6 +100,8 @@ export class Settings extends mergeInitData(Object, { ...new NetworkOptions() })
 	shortenTabTitle = ''
 	filenameSearchItems = ''
 	addContextMenuToLink = true
+	plainClickDownload = false
+	plainClickFilenameMode = 'titlePrefix' as PlainClickFilenameMode
 	optionClickDownload = false
 	addContextMenuToLinkType = 'downloadDirectly' as WebpageContextMenuType
 	showOptionsInDedicatedTab = false

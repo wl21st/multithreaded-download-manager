@@ -2,7 +2,10 @@
 	let clickSequence = 0
 	let feedback: HTMLDivElement | undefined
 	let feedbackTimer: number | undefined
-	let settingsChanged = false
+	let optionClickEnabled = false
+	let plainClickEnabled = false
+	let optionClickChanged = false
+	let plainClickChanged = false
 
 	function showFeedback(outcome: unknown, x: number, y: number) {
 		if (!feedback) {
@@ -36,7 +39,10 @@
 
 	async function handleClick(event: MouseEvent) {
 		if (!event.isTrusted || event.defaultPrevented || !event.cancelable || !event.detail ||
-			event.button !== 0 || !event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+			event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey) return
+		const isOptionClick = event.altKey
+		if (isOptionClick && !optionClickEnabled) return
+		if (!isOptionClick && !plainClickEnabled) return
 
 		const link = event.composedPath().find((target): target is Element =>
 			target instanceof Element && target.matches('a[href], area[href]'))
@@ -46,20 +52,35 @@
 		let url: URL
 		try { url = new URL(href, link.baseURI) } catch { return }
 		if (url.protocol !== 'http:' && url.protocol !== 'https:') return
+		if (!isOptionClick) {
+			const fragmentIndex = url.href.indexOf('#')
+			if (fragmentIndex !== -1 && url.href.slice(0, fragmentIndex) === location.href.split('#', 1)[0]) return
+		}
 
 		event.preventDefault()
 		const sequence = ++clickSequence
+		const action = isOptionClick ? 'options' : 'download'
 		let outcome: unknown
 		try {
-			outcome = await browser.runtime.sendMessage({ type: 'option-click-download', url: url.href })
+			outcome = await browser.runtime.sendMessage({ type: 'option-click-download', action, url: url.href })
 		} catch { /* Report the rejected message as a failed submission. */ }
-		if (sequence === clickSequence) showFeedback(outcome, event.clientX, event.clientY)
+		if (sequence !== clickSequence) return
+		if (isOptionClick && outcome === 'options-dialog') return
+		showFeedback(outcome, event.clientX, event.clientY)
 	}
 
-	function setEnabled(enabled: boolean) {
-		if (enabled) {
-			window.addEventListener('click', handleClick)
+	function queueClickHandler(event: MouseEvent) {
+		if (!event.isTrusted || event.defaultPrevented) return
+		// Append the listener during document bubbling so the page's window listeners run first.
+		window.removeEventListener('click', handleClick)
+		window.addEventListener('click', handleClick)
+	}
+
+	function syncListener() {
+		if (optionClickEnabled || plainClickEnabled) {
+			document.addEventListener('click', queueClickHandler)
 		} else {
+			document.removeEventListener('click', queueClickHandler)
 			window.removeEventListener('click', handleClick)
 			clickSequence++
 			clearFeedback()
@@ -67,11 +88,23 @@
 	}
 
 	browser.storage.onChanged.addListener((changes, area) => {
-		if (area !== 'local' || !changes.optionClickDownload) return
-		settingsChanged = true
-		setEnabled(changes.optionClickDownload.newValue === true)
+		if (area !== 'local') return
+		let updated = false
+		if (changes.optionClickDownload) {
+			optionClickChanged = true
+			optionClickEnabled = changes.optionClickDownload.newValue === true
+			updated = true
+		}
+		if (changes.plainClickDownload) {
+			plainClickChanged = true
+			plainClickEnabled = changes.plainClickDownload.newValue === true
+			updated = true
+		}
+		if (updated) syncListener()
 	})
-	void browser.storage.local.get('optionClickDownload').then(settings => {
-		if (!settingsChanged) setEnabled(settings.optionClickDownload === true)
+	void browser.storage.local.get(['optionClickDownload', 'plainClickDownload']).then(settings => {
+		if (!optionClickChanged) optionClickEnabled = settings.optionClickDownload === true
+		if (!plainClickChanged) plainClickEnabled = settings.plainClickDownload === true
+		syncListener()
 	})
 })()

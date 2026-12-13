@@ -345,10 +345,18 @@ dynamicMinChunkSize:
 contextMenuIconColor:
 	message: 'Icona menù contestuale menu icon:'
 
+plainClickDownload:
+	message: "Scarica senza finestra di dialogo con un semplice clic sinistro"
+plainClickFilenameMode:
+	message: "Preimpostazione del nome file per lo scaricamento silenzioso"
+plainClickFilenameGlobal:
+	message: "Usa il modello globale del nome file"
+plainClickDownloadNote:
+	message: "Dopo aver modificato questa impostazione, ricarica le pagine aperte. Un semplice clic sinistro su un link HTTP(S) avvia il download senza aprire una finestra di dialogo."
 optionClickDownload:
-	message: "Scarica i link con Opzione-clic"
+	message: "Apri le opzioni di download con Opzione-clic"
 optionClickDownloadNote:
-	message: "Dopo l’attivazione, ricarica le pagine aperte. Sui link supportati, questa scorciatoia ha la precedenza sull’azione facoltativa di Firefox per salvare il link con Opzione-clic."
+	message: "Dopo aver modificato questa impostazione, ricarica le pagine aperte. Sui link supportati, questa scorciatoia ha la precedenza sull’azione facoltativa di Firefox per salvare il link con Opzione-clic."
 optionClickDownloadAdded:
 	message: "Aggiunto al gestore dei download"
 optionClickDownloadDuplicate:

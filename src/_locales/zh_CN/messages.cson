@@ -583,10 +583,18 @@ filenameSuggestions:
 filenameSuggestionCustom:
 	message: '自定义 / 手动输入'
 
+plainClickDownload:
+	message: "直接左键单击链接时静默下载"
+plainClickFilenameMode:
+	message: "静默下载的文件名预设"
+plainClickFilenameGlobal:
+	message: "使用全局文件名模板"
+plainClickDownloadNote:
+	message: "更改此设置后，请重新加载已打开的页面。直接左键单击 HTTP(S) 链接会立即开始下载，无需打开对话框。"
 optionClickDownload:
-	message: "按住 Option 单击链接即可下载"
+	message: "按住 Option 单击链接时打开下载选项"
 optionClickDownloadNote:
-	message: "启用后请重新加载已打开的页面。对此功能支持的链接，此快捷操作优先于 Firefox 可选的 Option 单击保存链接操作。"
+	message: "更改此设置后，请重新加载已打开的页面。对支持的链接，此快捷操作优先于 Firefox 可选的 Option 单击保存链接操作。"
 optionClickDownloadAdded:
 	message: "已添加到下载管理器"
 optionClickDownloadDuplicate:

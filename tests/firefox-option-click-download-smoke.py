@@ -5,6 +5,7 @@ import platform
 import shutil
 import tempfile
 import threading
+from urllib.parse import parse_qs, urlsplit
 
 from selenium import webdriver
 from selenium.webdriver.common.action_chains import ActionChains
@@ -25,6 +26,9 @@ PAGE = b'''<!doctype html><title>Option-click fixture</title>
 <p><a id="fail" href="/fail.bin">Fail admission</a></p>
 <p><a id="page" href="/ordinary.html">Ordinary link</a></p>
 <p><a id="cancelled" href="/cancelled.bin" onclick="event.preventDefault()">Cancelled by page</a></p>
+<p><a id="cancelled-at-window" href="/cancelled.bin">Cancelled by a window handler</a></p>
+<p><a id="fragment" href="#text">Jump to plain text</a></p>
+<p><a id="empty-fragment" href="/fixture#">Jump to top</a></p>
 <p><a id="unsupported" href="javascript:void(0)">Unsupported URL</a></p>
 <p id="text">Plain text</p>
 '''
@@ -86,8 +90,13 @@ def verify(driver, extension, destination, server):
     driver.get(f'moz-extension://{uuid}/options/options.html')
     options_tab = driver.current_window_handle
     driver.find_element(By.CSS_SELECTOR, 'x-tab:has([data-i18n="interface"])').click()
+    plain_checkbox = wait.until(lambda d: d.find_element(By.CSS_SELECTOR, '[data-key="plainClickDownload"]'))
+    plain_filename_select = wait.until(lambda d: d.find_element(By.CSS_SELECTOR, 'select[data-key="plainClickFilenameMode"]'))
     checkbox = wait.until(lambda d: d.find_element(By.CSS_SELECTOR, '[data-key="optionClickDownload"]'))
-    wait.until(lambda _: checkbox.is_displayed())
+    wait.until(lambda _: checkbox.is_displayed() and plain_checkbox.is_displayed())
+    assert not plain_checkbox.is_selected()
+    assert plain_filename_select.get_attribute('value') == 'titlePrefix'
+    assert plain_filename_select.accessible_name == 'Silent download filename preset'
     assert not checkbox.is_selected()
     assert 'Save Link' in driver.find_element(By.ID, 'option-click-download-note').text
 
@@ -117,7 +126,7 @@ def verify(driver, extension, destination, server):
     call('settings', {
         'destinationMode': 'explicitFolder',
         'destinationPath': str(destination),
-        'filenameTemplate': '%title - *name*',
+        'filenameTemplate': '*name*',
         'maxThreads': 1,
         'monitorDownload': False,
     })
@@ -131,14 +140,14 @@ def verify(driver, extension, destination, server):
             actions.key_up(key)
         actions.perform()
 
-    def set_shortcut(enabled):
+    def set_setting(key, target_checkbox, enabled):
         driver.switch_to.window(options_tab)
-        assert checkbox.is_selected() != enabled
-        checkbox.click()
+        assert target_checkbox.is_selected() != enabled
+        target_checkbox.click()
         wait.until(lambda d: d.execute_async_script('''
-            const done = arguments[0];
-            browser.storage.local.get('optionClickDownload').then(value => done(value.optionClickDownload));
-        ''') is enabled)
+            const [key, done] = arguments;
+            browser.storage.local.get(key).then(value => done(value[key]));
+        ''', key) is enabled)
         driver.switch_to.window(page_tab)
 
     def feedback():
@@ -146,6 +155,18 @@ def verify(driver, extension, destination, server):
 
     def expect_feedback(expected):
         wait.until(lambda _: feedback() == expected, message=f'Expected status: {expected}')
+
+    def expect_options(selector, link_url):
+        existing_windows = set(driver.window_handles)
+        click(selector, Keys.ALT)
+        assert feedback() is None
+        new_windows = wait.until(lambda d: set(d.window_handles) - existing_windows)
+        assert len(new_windows) == 1
+        driver.switch_to.window(new_windows.pop())
+        wait.until(lambda d: urlsplit(d.current_url).path == '/dialog/edit.html')
+        assert parse_qs(urlsplit(driver.current_url).query)['url'] == [link_url]
+        driver.close()
+        driver.switch_to.window(page_tab)
 
     driver.switch_to.new_window('tab')
     page_tab = driver.current_window_handle
@@ -155,12 +176,13 @@ def verify(driver, extension, destination, server):
     assert not any(path == '/file.bin' for _, path in server.requests), server.requests
     assert driver.current_url == fixture
 
-    set_shortcut(True)
+    set_setting('plainClickDownload', plain_checkbox, True)
+    set_setting('optionClickDownload', checkbox, True)
     driver.refresh()
     with driver.context('chrome'):
         driver.execute_script("Services.prefs.setBoolPref('browser.altClickSave', true)")
 
-    click('#file span', Keys.ALT)
+    click('#file span')
     expect_feedback(ADDED)
     assert driver.current_url == fixture
     assert len(driver.window_handles) == 2
@@ -168,21 +190,53 @@ def verify(driver, extension, destination, server):
     wait.until(lambda _: published.is_file())
     assert published.read_bytes() == PAYLOAD
 
-    click('#file span', Keys.ALT)
+    click('#file span')
     expect_feedback(DUPLICATE)
     assert [request for request in server.requests if request[1] == '/file.bin'] == [('GET', '/file.bin')]
 
-    click('#fail', Keys.ALT)
+    click('#fail')
     expect_feedback(FAILED)
     assert not any(path == '/fail.bin' for _, path in server.requests), server.requests
     wait.until(lambda _: feedback() is None)
 
+    expect_options('#file span', base + '/file.bin')
+    expect_options('#fragment', fixture + '#text')
+    expect_options('#empty-fragment', fixture + '#')
+    assert driver.current_url == fixture
+
     with driver.context('chrome'):
         driver.execute_script("Services.prefs.setBoolPref('browser.altClickSave', false)")
     for selector in ['#cancelled', '#unsupported', '#text']:
+        click(selector)
         click(selector, Keys.ALT)
         assert feedback() is None
+
+    # Register after the content script to exercise a later window bubble listener.
+    driver.execute_script("""
+        window.cancelledClickStates = [];
+        window.addEventListener('click', event => {
+            if (event.target.id !== 'cancelled-at-window') return;
+            window.cancelledClickStates.push(event.defaultPrevented);
+            event.preventDefault();
+        });
+    """)
+    click('#cancelled-at-window')
+    click('#cancelled-at-window', Keys.ALT)
+    assert driver.execute_script('return window.cancelledClickStates') == [False, False]
+    assert len(driver.window_handles) == 2
+    assert feedback() is None
     assert not any(path == '/cancelled.bin' for _, path in server.requests), server.requests
+
+    fixture_requests = server.requests.count(('GET', '/fixture'))
+    click('#fragment')
+    wait.until(lambda d: d.current_url == fixture + '#text')
+    click('#empty-fragment')
+    wait.until(lambda d: d.current_url == fixture + '#')
+    assert server.requests.count(('GET', '/fixture')) == fixture_requests
+    assert feedback() is None
+    driver.back()
+    driver.back()
+    wait.until(lambda d: d.current_url == fixture)
 
     driver.execute_script('''
         document.querySelector('#file span').dispatchEvent(new MouseEvent('click', {
@@ -202,16 +256,20 @@ def verify(driver, extension, destination, server):
     driver.close()
     driver.switch_to.window(page_tab)
 
-    set_shortcut(False)
+    set_setting('optionClickDownload', checkbox, False)
     driver.execute_script('''
         window.addEventListener('click', event => {
-            window.shortcutPreventedClick = event.defaultPrevented;
+            // Sample after dispatch so the extension's window listener has already run.
+            setTimeout(() => { window.shortcutPreventedClick = event.defaultPrevented; }, 0);
         }, {once: true});
     ''')
     click('#file span', Keys.ALT)
+    wait.until(lambda d: d.execute_script("return typeof window.shortcutPreventedClick === 'boolean'"))
     assert driver.execute_script('return window.shortcutPreventedClick') is False
+    assert len(driver.window_handles) == 2
     assert feedback() is None
-    assert [request for request in server.requests if request[1] == '/file.bin'] == [('GET', '/file.bin')]
+
+    set_setting('plainClickDownload', plain_checkbox, False)
     click('#page')
     wait.until(lambda d: d.current_url == base + '/ordinary.html')
 
