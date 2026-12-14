@@ -34,7 +34,7 @@ async function startMultiHostServer() {
 		const url = req.url || '/'
 		requests.push({ host: hostHeader, url })
 		const handler = routes.get(url)
-		if (!handler) {
+		if (typeof handler !== 'function') {
 			res.writeHead(404)
 			res.end('Not found')
 			return

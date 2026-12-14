@@ -172,7 +172,13 @@ function updateManifestVersion(newVersion, manifestPath = DEFAULT_MANIFEST_PATH)
 }
 
 function stripHtmlComments(markdown) {
-	return markdown.replace(/<!--[\s\S]*?-->/g, '')
+	let previous
+	let current = markdown
+	do {
+		previous = current
+		current = current.replace(/<!--[\s\S]*?-->/g, '')
+	} while (current !== previous)
+	return current
 }
 
 function parseChangelog(markdown) {

@@ -13,6 +13,11 @@ Format conventions for build-time parsing (`scripts/release-meta.cjs`):
 
 ## [Unreleased]
 
+## [3.8.4] - 2026-12-14
+
+### Fixed
+- Resolved GitHub Code Scanning alerts: used unbiased rejection sampling in `cryptoRandomString`, anchored and escaped the Google Docs hostname regex in site handlers, replaced all CR/LF characters in link text extraction, looped HTML comment stripping in release metadata parsing, and tightened test assertions and mock route handler type checks.
+
 ## [3.8.3] - 2026-12-12
 
 ### Changed

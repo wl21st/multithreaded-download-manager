@@ -10,7 +10,7 @@
 			if (v.tagName === 'area') {
 				text = (v as HTMLAreaElement).alt
 			} else {
-				text = (v.textContent || '').replace(/[\r\n]/, ' ').trim()
+				text = (v.textContent || '').replace(/[\r\n]/g, ' ').trim()
 				if (!text && v.children.length === 1 &&
 					['img', 'svg'].includes(v.children[0].tagName.toLowerCase())) {
 					text = (v.children[0] as HTMLImageElement).alt

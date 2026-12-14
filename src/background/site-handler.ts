@@ -9,7 +9,7 @@ const siteHandlerMap = new Map<string, SiteHandler>([
 	// Google Drive
 	['.googleusercontent.com.', async (url, signal) => {
 		const { hostname, pathname } = new URL(url)
-		if (!/doc-[-\w]+-docs.googleusercontent.com/.test(hostname)) return {}
+		if (!/^doc-[-\w]+-docs\.googleusercontent\.com$/.test(hostname)) return {}
 		const id = pathname.replace(new URL('.', url).pathname, '')
 		const response = await fetch(`https://drive.google.com/file/d/${id}/view`,
 			{ credentials: "include", signal })

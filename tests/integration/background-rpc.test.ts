@@ -175,7 +175,9 @@ describe('BackgroundRemote & registerRemoteHandler / remoteProxy integration', (
 		assert.deepEqual(mixed.map(v => v.outcome), ['duplicate', 'created', 'duplicate', 'created'])
 		assert.equal(recorded.notificationsCreateCalls.length, 1)
 		assert.match(recorded.notificationsCreateCalls[0].message, /2/)
-		assert.equal(recorded.notificationsCreateCalls[0].message.includes('example.com'), false)
+		assert.equal(/https?:\/\//.test(recorded.notificationsCreateCalls[0].message), false)
+		assert.equal(recorded.notificationsCreateCalls[0].message.includes('already-added'), false)
+		assert.equal(recorded.notificationsCreateCalls[0].message.includes('repeated'), false)
 
 		const allDuplicates = await Task.createAdmittedBatch([
 			{ ...TaskData.default(), url: existingURL, state: 'paused' },

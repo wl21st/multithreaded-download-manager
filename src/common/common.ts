@@ -95,8 +95,19 @@ export function getBuiltinActionContentType(type: 'open' | 'save') {
 }
 
 export function cryptoRandomString(n = 12) {
-	return [...window.crypto.getRandomValues(new Uint8Array(n))].map(
-		v => 'abcdefghijklmnopqrstuvwxyz'[v % 26]).join('')
+	const alphabet = 'abcdefghijklmnopqrstuvwxyz'
+	const maxValid = Math.floor(256 / alphabet.length) * alphabet.length
+	const chars: string[] = []
+	const buf = new Uint8Array(n)
+	while (chars.length < n) {
+		window.crypto.getRandomValues(buf)
+		for (const v of buf) {
+			if (v >= maxValid) continue
+			chars.push(alphabet[v % alphabet.length])
+			if (chars.length === n) break
+		}
+	}
+	return chars.join('')
 }
 
 export const backgroundRemote =
