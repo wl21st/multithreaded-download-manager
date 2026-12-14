@@ -1,6 +1,6 @@
 export const PROTOCOL_VERSION = 1
 export const HOST_NAME = 'multithreaded_download_manager_host'
-export const ALLOWED_EXTENSION_ID = 'multithreaded-download-manager@qw.linux-2g64.local'
+export const ALLOWED_EXTENSION_ID = '{832f2e61-eeb8-427e-9d2c-fb2f31460026}'
 
 export const MAX_WRITE_CHUNK_BYTES = 256 * 1024
 export const MAX_MESSAGE_BYTES = 950 * 1024

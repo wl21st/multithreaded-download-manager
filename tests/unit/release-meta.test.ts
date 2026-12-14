@@ -21,6 +21,14 @@ describe('scripts/release-meta.cjs', () => {
 				releaseMeta.getXpiFilename('3.3.0'),
 				'multithreaded-download-manager-3.3.0.unsigned.xpi'
 			)
+			assert.equal(
+				releaseMeta.getSignedXpiFilename('3.3.0'),
+				'multithreaded-download-manager-3.3.0-signed.xpi'
+			)
+			assert.equal(
+				releaseMeta.getSourceArchiveFilename('3.3.0'),
+				'multithreaded-download-manager-3.3.0-source.zip'
+			)
 		})
 
 		it('rejects non-numeric, pre-release, leading-zero, over-long, and malformed versions', () => {
@@ -167,6 +175,92 @@ describe('scripts/release-meta.cjs', () => {
 			const version = releaseMeta.readManifestVersion()
 			const notes = releaseMeta.extractReleaseNotesFromFile(version)
 			assert.ok(notes.length > 0)
+		})
+	})
+
+	describe('Firefox distribution metadata and updates.json generation', () => {
+		it('reads repository manifest metadata with UUID id, update_url, and data_collection_permissions', () => {
+			const meta = releaseMeta.readManifestMetadata()
+			assert.match(meta.id, /^\{[0-9a-f-]{36}\}$/)
+			assert.equal(meta.strictMinVersion, '140.0')
+			assert.equal(meta.androidStrictMinVersion, '142.0')
+			assert.match(meta.updateUrl, /^https:\/\/github\.com\/.+\/releases\/latest\/download\/updates\.json$/)
+			assert.deepEqual(meta.dataCollectionPermissions, { required: ['none'] })
+		})
+
+		it('builds and writes Firefox updates.json preserving prior versions and deduplicating repeats', () => {
+			const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mdm-updates-'))
+			try {
+				const fakeXpi = path.join(tmpDir, 'addon.xpi')
+				fs.writeFileSync(fakeXpi, Buffer.from('signed-xpi-bytes'))
+				const existingPath = path.join(tmpDir, 'prev-updates.json')
+				const meta = releaseMeta.readManifestMetadata()
+				fs.writeFileSync(
+					existingPath,
+					JSON.stringify({
+						addons: {
+							[meta.id]: {
+								updates: [
+									{
+										version: '3.8.2',
+										update_link: 'https://github.com/wl21st/multithreaded-download-manager/releases/download/v3.8.2/old.xpi',
+										update_hash: 'sha256:' + 'a'.repeat(64),
+									},
+									{
+										version: meta.version,
+										update_link: 'https://github.com/wl21st/multithreaded-download-manager/releases/download/v0/stale.xpi',
+										update_hash: 'sha256:' + 'b'.repeat(64),
+									},
+								],
+							},
+						},
+					}),
+					'utf-8'
+				)
+
+				const outPath = path.join(tmpDir, 'updates.json')
+				const link = `https://github.com/wl21st/multithreaded-download-manager/releases/download/v${meta.version}/multithreaded-download-manager-${meta.version}-signed.xpi`
+				const written = releaseMeta.writeUpdatesManifest({
+					xpiPath: fakeXpi,
+					updateLink: link,
+					outPath,
+					existingPath,
+				})
+
+				const updates = written.addons[meta.id].updates
+				assert.equal(updates.length, 2)
+				assert.equal(updates[0].version, '3.8.2')
+				assert.equal(updates[1].version, meta.version)
+				assert.equal(updates[1].update_link, link)
+				assert.equal(updates[1].update_hash, releaseMeta.computeFileSha256(fakeXpi))
+				assert.deepEqual(updates[1].applications, {
+					gecko: { strict_min_version: meta.strictMinVersion },
+				})
+				assert.deepEqual(JSON.parse(fs.readFileSync(outPath, 'utf-8')), written)
+			} finally {
+				fs.rmSync(tmpDir, { recursive: true, force: true })
+			}
+		})
+
+		it('rejects non-HTTPS update_link and malformed update_hash', () => {
+			assert.throws(
+				() => releaseMeta.buildUpdatesManifest({
+					addonId: '{832f2e61-eeb8-427e-9d2c-fb2f31460026}',
+					version: '3.8.3',
+					updateLink: 'http://example.com/a.xpi',
+					updateHash: 'sha256:' + '0'.repeat(64),
+				}),
+				/https:\/\//
+			)
+			assert.throws(
+				() => releaseMeta.buildUpdatesManifest({
+					addonId: '{832f2e61-eeb8-427e-9d2c-fb2f31460026}',
+					version: '3.8.3',
+					updateLink: 'https://example.com/a.xpi',
+					updateHash: 'md5:1234',
+				}),
+				/Invalid updateHash/
+			)
 		})
 	})
 })

@@ -6,6 +6,10 @@
 
 dist
 *.unsigned.xpi
+*-signed.xpi
+*-source.zip
+updates.json
+web-ext-artifacts
 .test-dist
 
 typings/generated

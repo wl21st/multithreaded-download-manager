@@ -22,14 +22,44 @@ jobs:
       - run: npm test
       - run: node scripts/release-meta.cjs check-changelog
       - run: npm run package:7z
+      - run: npm run package:source
+      - run: npm install -g web-ext
+      - run: npm run lint:ext
       - id: meta
         run: |
           VERSION=$(node scripts/release-meta.cjs version)
           XPI_NAME=$(node scripts/release-meta.cjs xpi-name "${VERSION}")
+          SIGNED_XPI_NAME=$(node scripts/release-meta.cjs signed-xpi-name "${VERSION}")
+          SOURCE_ZIP_NAME=$(node scripts/release-meta.cjs source-zip-name "${VERSION}")
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
           echo "xpi_name=${XPI_NAME}" >> "$GITHUB_OUTPUT"
-      - name: Upload XPI release asset
+          echo "signed_xpi_name=${SIGNED_XPI_NAME}" >> "$GITHUB_OUTPUT"
+          echo "source_zip_name=${SOURCE_ZIP_NAME}" >> "$GITHUB_OUTPUT"
+      - name: Upload unsigned XPI and source archive
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG_NAME: ${{ github.event.release.tag_name }}
           XPI_NAME: ${{ steps.meta.outputs.xpi_name }}
-        run: gh release upload "$TAG_NAME" "$XPI_NAME" --clobber
+          SOURCE_ZIP_NAME: ${{ steps.meta.outputs.source_zip_name }}
+        run: gh release upload "$TAG_NAME" "$XPI_NAME" "$SOURCE_ZIP_NAME" --clobber
+      - name: Sign unlisted XPI via AMO and publish updates.json
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          AMO_JWT_ISSUER: ${{ secrets.AMO_JWT_ISSUER }}
+          AMO_JWT_SECRET: ${{ secrets.AMO_JWT_SECRET }}
+          TAG_NAME: ${{ github.event.release.tag_name }}
+          SIGNED_XPI_NAME: ${{ steps.meta.outputs.signed_xpi_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          if [ -z "$AMO_JWT_ISSUER" ] || [ -z "$AMO_JWT_SECRET" ]; then
+            echo "::notice::AMO_JWT_ISSUER/AMO_JWT_SECRET not configured; skipping Mozilla signing and updates.json generation."
+            exit 0
+          fi
+          npm run sign:unlisted
+          PREV_UPDATES=""
+          if curl -fsSL "https://github.com/${REPO}/releases/latest/download/updates.json" -o prev-updates.json; then
+            PREV_UPDATES="prev-updates.json"
+          fi
+          UPDATE_LINK="https://github.com/${REPO}/releases/download/${TAG_NAME}/${SIGNED_XPI_NAME}"
+          node scripts/release-meta.cjs build-updates "$SIGNED_XPI_NAME" "$UPDATE_LINK" updates.json "$PREV_UPDATES"
+          gh release upload "$TAG_NAME" "$SIGNED_XPI_NAME" updates.json --clobber

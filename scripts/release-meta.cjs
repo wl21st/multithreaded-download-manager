@@ -1,7 +1,9 @@
 'use strict'
 
+const crypto = require('crypto')
 const fs = require('fs')
 const path = require('path')
+const CSON = require('cson')
 
 const ROOT = path.resolve(__dirname, '..')
 const DEFAULT_MANIFEST_PATH = path.join(ROOT, 'src/manifest.cson')
@@ -17,6 +19,8 @@ const CONTINUATION_RE = /^\s{2,}(\S.*)$/
 
 const ARTIFACT_PREFIX = 'multithreaded-download-manager-'
 const ARTIFACT_SUFFIX = '.unsigned.xpi'
+const SIGNED_ARTIFACT_SUFFIX = '-signed.xpi'
+const SOURCE_ARCHIVE_SUFFIX = '-source.zip'
 
 function isValidVersion(version) {
 	return typeof version === 'string' && VERSION_RE.test(version)
@@ -34,6 +38,117 @@ function assertValidVersion(version) {
 function getXpiFilename(version) {
 	assertValidVersion(version)
 	return `${ARTIFACT_PREFIX}${version}${ARTIFACT_SUFFIX}`
+}
+
+function getSignedXpiFilename(version) {
+	assertValidVersion(version)
+	return `${ARTIFACT_PREFIX}${version}${SIGNED_ARTIFACT_SUFFIX}`
+}
+
+function getSourceArchiveFilename(version) {
+	assertValidVersion(version)
+	return `${ARTIFACT_PREFIX}${version}${SOURCE_ARCHIVE_SUFFIX}`
+}
+
+function readManifestMetadata(manifestPath = DEFAULT_MANIFEST_PATH) {
+	const raw = fs.readFileSync(manifestPath, 'utf-8')
+	const parsed = CSON.parseCSONString(raw, { filename: manifestPath })
+	if (parsed instanceof Error || !parsed || typeof parsed !== 'object') {
+		throw new Error(`Failed to parse manifest "${manifestPath}"${parsed instanceof Error ? `: ${parsed.message}` : ''}`)
+	}
+	const gecko = (parsed.browser_specific_settings && parsed.browser_specific_settings.gecko) || {}
+	const geckoAndroid = (parsed.browser_specific_settings && parsed.browser_specific_settings.gecko_android) || {}
+	const version = assertValidVersion(parsed.version)
+	if (typeof gecko.id !== 'string' || !gecko.id.trim()) {
+		throw new Error(`Missing browser_specific_settings.gecko.id in ${manifestPath}.`)
+	}
+	return {
+		version,
+		id: gecko.id.trim(),
+		strictMinVersion: typeof gecko.strict_min_version === 'string' ? gecko.strict_min_version.trim() : null,
+		androidStrictMinVersion: typeof geckoAndroid.strict_min_version === 'string' ? geckoAndroid.strict_min_version.trim() : null,
+		updateUrl: typeof gecko.update_url === 'string' ? gecko.update_url.trim() : null,
+		dataCollectionPermissions: gecko.data_collection_permissions || null,
+	}
+}
+
+function computeFileSha256(filePath) {
+	const buf = fs.readFileSync(filePath)
+	return `sha256:${crypto.createHash('sha256').update(buf).digest('hex')}`
+}
+
+function buildUpdatesManifest({
+	addonId,
+	version,
+	updateLink,
+	updateHash,
+	strictMinVersion,
+	existingManifest = null,
+}) {
+	if (typeof addonId !== 'string' || !addonId.trim()) {
+		throw new Error('addonId must be a non-empty string.')
+	}
+	assertValidVersion(version)
+	if (typeof updateLink !== 'string' || !updateLink.startsWith('https://')) {
+		throw new Error(`updateLink must be an https:// URL (received "${updateLink}").`)
+	}
+	if (typeof updateHash !== 'string' || !/^sha(?:256|512):[0-9a-f]{64,128}$/i.test(updateHash)) {
+		throw new Error(`Invalid updateHash "${updateHash}". Expected "sha256:<hex>" or "sha512:<hex>".`)
+	}
+
+	const entry = {
+		version,
+		update_link: updateLink,
+		update_hash: updateHash.toLowerCase(),
+	}
+	if (strictMinVersion) {
+		entry.applications = {
+			gecko: {
+				strict_min_version: strictMinVersion,
+			},
+		}
+	}
+
+	const prevUpdates = Array.isArray(existingManifest?.addons?.[addonId]?.updates)
+		? existingManifest.addons[addonId].updates.filter(item => item && item.version !== version)
+		: []
+
+	return {
+		addons: {
+			[addonId]: {
+				updates: [...prevUpdates, entry],
+			},
+		},
+	}
+}
+
+function writeUpdatesManifest({
+	xpiPath,
+	updateLink,
+	outPath = path.join(ROOT, 'updates.json'),
+	existingPath = null,
+	manifestPath = DEFAULT_MANIFEST_PATH,
+}) {
+	const meta = readManifestMetadata(manifestPath)
+	let existingManifest = null
+	if (existingPath && fs.existsSync(existingPath)) {
+		try {
+			existingManifest = JSON.parse(fs.readFileSync(existingPath, 'utf-8'))
+		} catch {
+			existingManifest = null
+		}
+	}
+	const manifest = buildUpdatesManifest({
+		addonId: meta.id,
+		version: meta.version,
+		updateLink,
+		updateHash: computeFileSha256(xpiPath),
+		strictMinVersion: meta.strictMinVersion,
+		existingManifest,
+	})
+	fs.mkdirSync(path.dirname(path.resolve(outPath)), { recursive: true })
+	fs.writeFileSync(outPath, JSON.stringify(manifest, null, 2) + '\n', 'utf-8')
+	return manifest
 }
 
 function readManifestVersion(manifestPath = DEFAULT_MANIFEST_PATH) {
@@ -194,6 +309,37 @@ function main(argv) {
 			console.log(getXpiFilename(version))
 			return
 		}
+		case 'signed-xpi-name': {
+			const version = args[0] ? assertValidVersion(args[0]) : readManifestVersion()
+			console.log(getSignedXpiFilename(version))
+			return
+		}
+		case 'source-zip-name': {
+			const version = args[0] ? assertValidVersion(args[0]) : readManifestVersion()
+			console.log(getSourceArchiveFilename(version))
+			return
+		}
+		case 'addon-id': {
+			console.log(readManifestMetadata(args[0] || DEFAULT_MANIFEST_PATH).id)
+			return
+		}
+		case 'min-version': {
+			console.log(readManifestMetadata(args[0] || DEFAULT_MANIFEST_PATH).strictMinVersion || '')
+			return
+		}
+		case 'build-updates': {
+			const [xpiPath, updateLink, outPath, existingPath] = args
+			if (!xpiPath || !updateLink) {
+				throw new Error('Usage: release-meta.cjs build-updates <signedXpiPath> <httpsUpdateLink> [outPath] [existingUpdatesJson]')
+			}
+			writeUpdatesManifest({
+				xpiPath,
+				updateLink,
+				outPath: outPath || path.join(ROOT, 'updates.json'),
+				existingPath: existingPath || null,
+			})
+			return
+		}
 		case 'set-version': {
 			if (!args[0]) throw new Error('Usage: release-meta.cjs set-version <X.Y.Z>')
 			const version = updateManifestVersion(args[0], args[1] || DEFAULT_MANIFEST_PATH)
@@ -218,7 +364,7 @@ function main(argv) {
 		}
 		default:
 			throw new Error(
-				'Unknown command. Expected one of: version, xpi-name, set-version, check-changelog, notes, build-changelog'
+				'Unknown command. Expected one of: version, xpi-name, signed-xpi-name, source-zip-name, addon-id, min-version, set-version, check-changelog, notes, build-changelog, build-updates'
 			)
 	}
 }
@@ -236,11 +382,19 @@ module.exports = {
 	VERSION_RE,
 	ARTIFACT_PREFIX,
 	ARTIFACT_SUFFIX,
+	SIGNED_ARTIFACT_SUFFIX,
+	SOURCE_ARCHIVE_SUFFIX,
 	isValidVersion,
 	assertValidVersion,
 	getXpiFilename,
+	getSignedXpiFilename,
+	getSourceArchiveFilename,
 	readManifestVersion,
+	readManifestMetadata,
 	updateManifestVersion,
+	computeFileSha256,
+	buildUpdatesManifest,
+	writeUpdatesManifest,
 	parseChangelog,
 	parseChangelogFile,
 	writeChangelogJson,

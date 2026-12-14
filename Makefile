@@ -5,7 +5,7 @@ UV ?= uv
 
 .DEFAULT_GOAL := help
 
-.PHONY: help install build watch xpi xpi-7z typecheck \
+.PHONY: help install build watch xpi xpi-7z source-zip lint-ext sign-unlisted typecheck \
 	test-build test test-unit test-integration test-smoke \
 	helper-install helper-verify helper-uninstall \
 	generate-unicode check release github-release clean distclean
@@ -28,6 +28,15 @@ xpi: ## Build and package unsigned XPI (requires zip)
 
 xpi-7z: ## Build and package unsigned XPI using 7z
 	$(NPM) run package:7z
+
+source-zip: ## Package reproducible source archive for AMO reviewers
+	$(NPM) run package:source
+
+lint-ext: build ## Lint built extension with web-ext (self-hosted, warnings as errors)
+	$(NPM) run lint:ext
+
+sign-unlisted: ## Sign unlisted XPI via AMO (requires AMO_JWT_ISSUER & AMO_JWT_SECRET)
+	$(NPM) run sign:unlisted
 
 typecheck: ## Type-check extension and test TypeScript sources
 	$(NPM) run typecheck
@@ -88,7 +97,7 @@ github-release: ## Tag v<version> and publish GitHub Release with extracted chan
 	printf '%s\n' "$$NOTES" | gh release create "v$$VER" "$$XPI" --title "v$$VER" --notes-file -
 
 clean: ## Remove generated build and test artifacts
-	rm -rf dist *.unsigned.xpi .test-dist typings/generated
+	rm -rf dist *.unsigned.xpi *-signed.xpi *-source.zip updates.json web-ext-artifacts .test-dist typings/generated
 
 distclean: clean ## Remove generated artifacts and node_modules
 	rm -rf node_modules

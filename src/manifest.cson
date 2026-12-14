@@ -1,8 +1,13 @@
 manifest_version: 2
 browser_specific_settings:
 	gecko:
-		id: 'multithreaded-download-manager@qw.linux-2g64.local'
-		strict_min_version: '67.0'
+		id: '{832f2e61-eeb8-427e-9d2c-fb2f31460026}'
+		strict_min_version: '140.0'
+		update_url: 'https://github.com/wl21st/multithreaded-download-manager/releases/latest/download/updates.json'
+		data_collection_permissions:
+			required: ['none']
+	gecko_android:
+		strict_min_version: '142.0'
 name: '__MSG_extensionName__'
 version: '3.8.3'
 description: '__MSG_extensionDescription__'

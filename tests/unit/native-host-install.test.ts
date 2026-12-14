@@ -56,7 +56,9 @@ describe('native-host installer CLI', () => {
 		assert.equal(manifest.name, 'multithreaded_download_manager_host')
 		assert.equal(manifest.type, 'stdio')
 		assert.equal(manifest.path, installed.launcherPath)
-		assert.deepEqual(manifest.allowed_extensions, ['multithreaded-download-manager@qw.linux-2g64.local'])
+		assert.deepEqual(manifest.allowed_extensions, ['{832f2e61-eeb8-427e-9d2c-fb2f31460026}'])
+		const manifestCson = fs.readFileSync(path.join(REPO_ROOT, 'src/manifest.cson'), 'utf-8')
+		assert.ok(manifestCson.includes(`id: '${manifest.allowed_extensions[0]}'`))
 
 		const launcherText = fs.readFileSync(installed.launcherPath, 'utf-8')
 		assert.ok(launcherText.includes('host.mjs'))

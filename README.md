@@ -1,8 +1,8 @@
-[![Mozilla Add-on](https://img.shields.io/amo/v/multithreaded-download-manager.svg?style=flat-square)](https://addons.mozilla.org/firefox/addon/multithreaded-download-manager/) [![Mozilla Add-on](https://img.shields.io/amo/d/multithreaded-download-manager.svg?style=flat-square)](https://addons.mozilla.org/firefox/addon/multithreaded-download-manager/)
-
 # Multithreaded Download Manager
 
 Download manager extension for Firefox, with multithreading support.
+
+> Independent fork of [jingyu9575/multithreaded-download-manager](https://github.com/jingyu9575/multithreaded-download-manager) using its own Firefox add-on ID (`{832f2e61-eeb8-427e-9d2c-fb2f31460026}`).
 
 ## Build
 
@@ -52,6 +52,23 @@ make release VERSION=3.3.0
 ```
 
 `make release` validates the `X.Y.Z` version format, verifies a non-empty `CHANGELOG.md` entry exists, runs `npm test`, and packages `multithreaded-download-manager-<version>.unsigned.xpi`. To tag and upload the package to GitHub Releases manually (requires `gh` and a clean git worktree), run `make github-release`.
+
+### Self-Distributed Firefox Signing & Auto-Updates
+
+Standard Firefox Release/ESR requires extensions to be signed by Mozilla. This repository supports self-distributed (unlisted) signing via AMO and GitHub-hosted auto-updates (`updates.json`):
+
+1. **Add-on identity & update URL:** `src/manifest.cson` declares add-on ID `{832f2e61-eeb8-427e-9d2c-fb2f31460026}`, `data_collection_permissions.required: ["none"]`, and `update_url: https://github.com/wl21st/multithreaded-download-manager/releases/latest/download/updates.json`.
+2. **GitHub Actions secrets:** Add `AMO_JWT_ISSUER` and `AMO_JWT_SECRET` (from [AMO Developer Hub API Keys](https://addons.mozilla.org/developers/addon/api/key/)) to repository secrets.
+3. **Automated release signing:** Publishing a GitHub Release triggers `.github/workflows/release.yml`, which lints `dist/` (`npm run lint:ext`), builds the AMO source archive (`npm run package:source`), signs an unlisted XPI (`npm run sign:unlisted`), generates `updates.json` with the signed XPI's SHA-256 hash, and uploads `multithreaded-download-manager-<version>-signed.xpi`, `updates.json`, and the source archive to the release.
+4. **Local lint, source archive, and signing:**
+
+```sh
+npm run lint:ext        # or: make lint-ext
+npm run package:source  # or: make source-zip
+AMO_JWT_ISSUER=... AMO_JWT_SECRET=... npm run sign:unlisted
+```
+
+See `REVIEWER_GUIDE.md` for reproducible build instructions and AMO reviewer notes.
 
 ## Webpage Context Menu
 
@@ -134,7 +151,7 @@ node native-host/install.mjs --uninstall --manifest-dir /tmp/mdm-manifest
 
 | Axis | Supported Scope | Verification & Notes |
 | :--- | :--- | :--- |
-| **Browser** | Firefox `67.0+` (Manifest V2, `src/manifest.cson`) | Chromium-based browsers are unsupported. TypeScript compilation (`npm run typecheck`) verifies static types only and does **not** establish browser runtime compatibility. |
+| **Browser** | Firefox `140.0+` Desktop (ESR 140+) / `142.0+` Android (Manifest V2, `src/manifest.cson`) | Chromium-based browsers are unsupported. CI runs `web-ext lint --self-hosted --warnings-as-errors` in addition to `npm run typecheck`. |
 | **Platform** | Desktop Windows, macOS, and Linux (primary); Firefox for Android (no native host) | CI verifies typecheck, Node unit/integration tests, and XPI packaging on Ubuntu Linux (Node 22). Android behavior is not exercised in automated CI. |
 | **Connection backends** | `Streams` (`fetch` / `ReadableStream`) and `StreamFilter` (`browser.webRequest.filterResponseData`) | Exercised in unit/integration tests with `tests/helpers/range-server.ts` with bounded backpressure caps. |
 | **Storage & export backends** | `DirectFile` (Native Messaging direct-to-disk `.part` + `.meta.json`, default for new tasks); `SegmentedFile` & `MutableFile` (legacy IndexedDB tasks preserved read-only for explicit migration/export) | `DirectFile` is verified end-to-end against `native-host/host.mjs` and temporary filesystems; legacy IndexedDB paths remain tested with `fake-indexeddb`. |

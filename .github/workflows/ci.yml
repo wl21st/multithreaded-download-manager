@@ -24,4 +24,7 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run package
+      - run: npm run package:source
+      - run: npm install -g web-ext
+      - run: npm run lint:ext
       - run: npm audit --audit-level=moderate
