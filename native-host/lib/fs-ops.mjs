@@ -365,6 +365,7 @@ export function createHostOperations(deps = {}) {
 			metaPath,
 			committedRanges,
 			partialSize,
+			maxWriteChunkBytes: MAX_WRITE_CHUNK_BYTES,
 		}
 	}
 

@@ -1,7 +1,7 @@
 import { describe, it, afterEach } from 'node:test'
 import assert from 'node:assert/strict'
 import { webextEnv, MockWebExtEvent, MockNativePort } from '../helpers/webext-env.js'
-import { NativeHostClient, NativeHostError, isNativeHostError, PROTOCOL_VERSION } from '../../src/background/native-host-client.js'
+import { MAX_WRITE_CHUNK_BYTES, NativeHostClient, NativeHostError, isNativeHostError, PROTOCOL_VERSION, uint8ArrayToBase64 } from '../../src/background/native-host-client.js'
 
 function makeFakePort(onPost: (msg: any, port: MockNativePort) => void): MockNativePort {
 	const onMessage = new MockWebExtEvent<(msg: any) => void>()
@@ -25,6 +25,47 @@ describe('NativeHostClient', () => {
 		webextEnv.setConnectNativeHandler(undefined)
 		webextEnv.enableRealNativeHostBridge(false)
 		await webextEnv.closeRealNativeHosts()
+	})
+
+	it('encodes the browser fallback for offset views and all Base64 padding lengths', () => {
+		const bytes = Uint8Array.from({ length: MAX_WRITE_CHUNK_BYTES + 1 }, (_, i) => (i * 31 + 157) & 255)
+		for (const length of [0, 1, 2, 3, MAX_WRITE_CHUNK_BYTES - 2, MAX_WRITE_CHUNK_BYTES - 1, MAX_WRITE_CHUNK_BYTES]) {
+			const view = bytes.subarray(1, 1 + length)
+			Object.defineProperty(view, 'toBase64', { value: undefined })
+			assert.equal(uint8ArrayToBase64(view), Buffer.from(view).toString('base64'))
+		}
+	})
+
+	it('honors the installed helper frame limit and falls back after reconnecting to a legacy helper', async () => {
+		const client = new NativeHostClient()
+		const writes: number[] = []
+		let advertisedLimit: number | undefined = MAX_WRITE_CHUNK_BYTES
+		webextEnv.setConnectNativeHandler(() => makeFakePort((msg, port) => {
+			let result: object
+			if (msg.command === 'openTask') {
+				result = advertisedLimit === undefined ? {} : { maxWriteChunkBytes: advertisedLimit }
+			} else {
+				const bytesWritten = Buffer.from(msg.params.dataBase64, 'base64').length
+				writes.push(bytesWritten)
+				result = { bytesWritten }
+			}
+			port.onMessage.dispatch({ protocolVersion: PROTOCOL_VERSION, reqId: msg.reqId, ok: true, result })
+		}))
+		const taskUuid = 'test-task'
+		const open = () => client.openTask({ taskUuid, rootPath: '/tmp', isResume: false })
+		const write = (size: number) => client.writeChunk({ taskUuid, offset: 0, data: new Uint8Array(size) })
+		try {
+			await open()
+			await write(MAX_WRITE_CHUNK_BYTES)
+			client.disconnect()
+			advertisedLimit = undefined
+			await open()
+			await assert.rejects(write(256 * 1024 + 1), (err: any) => isNativeHostError(err, 'INVALID_REQUEST'))
+			await write(256 * 1024)
+			assert.deepEqual(writes, [MAX_WRITE_CHUNK_BYTES, 256 * 1024])
+		} finally {
+			client.disconnect()
+		}
 	})
 
 	it('correlates concurrent requests and reconstructs typed NativeHostError', async () => {

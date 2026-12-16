@@ -27,7 +27,7 @@ async function main() {
 
 	await server.start()
 	await import('../../src/background/background.js')
-	const { Task, taskSyncRemote } = await import('../../src/background/task.js')
+	const { Task } = await import('../../src/background/task.js')
 	await Task.initialization
 
 	webextEnv.enableRealNativeHostBridge(true)
@@ -38,10 +38,17 @@ async function main() {
 	})
 
 	// Instrument Task.prototype.syncProgress
-	let progressCalls = 0
+	const progressTimes = new Map<number, number[]>()
+	let transitionProgressCalls = 0
 	const origSyncProgress = (Task.prototype as any).syncProgress
-	;(Task.prototype as any).syncProgress = function (value: any) {
-		progressCalls++
+	;(Task.prototype as any).syncProgress = function (this: InstanceType<typeof Task>, value: any) {
+		if (this.data.state === 'downloading') {
+			let times = progressTimes.get(this.id)
+			if (!times) progressTimes.set(this.id, times = [])
+			times.push(performance.now())
+		} else {
+			transitionProgressCalls++
+		}
 		return origSyncProgress.call(this, value)
 	}
 
@@ -73,7 +80,8 @@ async function main() {
 
 	try {
 		const TASK_COUNT = 3
-		const PAYLOAD_BYTES = 8 * 1024 * 1024 // 8 MiB per task = 24 MiB total
+		const threads = Number(nodeProcess.env.MDM_BENCH_THREADS ?? 4)
+		const PAYLOAD_BYTES = Number(nodeProcess.env.MDM_BENCH_MIB ?? 8) * 1024 * 1024
 		const payload = makeTestPayload(PAYLOAD_BYTES)
 		server.setRoute('/bench.bin', {
 			data: payload,
@@ -81,12 +89,6 @@ async function main() {
 			chunkSize: 32 * 1024, // simulate 32 KiB network chunks
 			chunkDelayMs: 1,
 		})
-
-		progressCalls = 0
-		writeChunkCalls = 0
-		writeChunkTotalBytes = 0
-		writeChunkLargeFrames = 0
-		pauseToggles = 0
 
 		const cpuBefore = nodeProcess.cpuUsage()
 		const startNs = nodeProcess.hrtime.bigint()
@@ -97,7 +99,7 @@ async function main() {
 					...TaskData.default(),
 					url: server.url('/bench.bin'),
 					filenameTemplate: `bench-${idx}.bin`,
-					maxThreads: 4,
+					maxThreads: threads,
 					minChunkSize: 64,
 					maxRetries: 2,
 				} as MultithreadedTaskData)
@@ -108,18 +110,25 @@ async function main() {
 
 		const elapsedMs = Number(nodeProcess.hrtime.bigint() - startNs) / 1e6
 		const cpuDelta = nodeProcess.cpuUsage(cpuBefore)
-		const jsCpuMs = (cpuDelta.user + cpuDelta.system) / 1000
+		const parentCpuMs = (cpuDelta.user + cpuDelta.system) / 1000
 		const totalMb = (TASK_COUNT * PAYLOAD_BYTES) / (1024 * 1024)
 		const avgFrameBytes = writeChunkCalls ? writeChunkTotalBytes / writeChunkCalls : 0
 		const largeFramePct = writeChunkCalls ? (writeChunkLargeFrames / writeChunkCalls) * 100 : 0
-		const progressPerSecPerTask = elapsedMs > 0 ? progressCalls / (elapsedMs / 1000) / TASK_COUNT : 0
+		let progressCalls = 0
+		let minProgressGap = Infinity
+		for (const times of progressTimes.values()) {
+			progressCalls += times.length
+			for (let i = 1; i < times.length; i++) {
+				minProgressGap = Math.min(minProgressGap, times[i] - times[i - 1])
+			}
+		}
 
 		console.log(`=== Extension Transfer Pipeline Benchmark (MAX_WRITE_CHUNK_BYTES=${MAX_WRITE_CHUNK_BYTES}) ===`)
-		console.log(`  Tasks: ${TASK_COUNT} x ${PAYLOAD_BYTES / (1024 * 1024)} MiB (${totalMb.toFixed(1)} MiB total, 32 KiB net chunks)`)
-		console.log(`  Elapsed: ${elapsedMs.toFixed(1)} ms | Throughput: ${(totalMb / (elapsedMs / 1000)).toFixed(2)} MB/s`)
-		console.log(`  Extension+Host JS CPU (in-process): ${jsCpuMs.toFixed(1)} ms (${((jsCpuMs / elapsedMs) * 100).toFixed(1)}%)`)
-		console.log(`  progress() calls: ${progressCalls} (${progressPerSecPerTask.toFixed(1)}/sec per task)`)
-		console.log(`  writeChunk() calls: ${writeChunkCalls} | Avg size: ${avgFrameBytes.toFixed(0)} B | >=80% target: ${largeFramePct.toFixed(1)}%`)
+		console.log(`  Tasks: ${TASK_COUNT} x ${PAYLOAD_BYTES / (1024 * 1024)} MiB (${threads} connections/task, 32 KiB server chunks)`)
+		console.log(`  Elapsed: ${elapsedMs.toFixed(1)} ms | Throughput: ${(totalMb / (elapsedMs / 1000)).toFixed(2)} MiB/s`)
+		console.log(`  Parent Node CPU (pipeline, mock browser and local range server): ${parentCpuMs.toFixed(1)} ms (${((parentCpuMs / elapsedMs) * 100).toFixed(1)}% of one core)`)
+		console.log(`  Transfer progress calls: ${progressCalls} | Shortest same-task interval: ${Number.isFinite(minProgressGap) ? minProgressGap.toFixed(1) + ' ms' : 'n/a'} | Transition calls: ${transitionProgressCalls}`)
+		console.log(`  writeChunk() calls: ${writeChunkCalls} | Avg size: ${avgFrameBytes.toFixed(0)} B (${(avgFrameBytes / MAX_WRITE_CHUNK_BYTES * 100).toFixed(1)}% utilization) | Frames at least 80% full: ${largeFramePct.toFixed(1)}%`)
 		console.log(`  Backpressure pause/resume toggles: ${pauseToggles}`)
 
 		for (const t of tasks) {

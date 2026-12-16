@@ -5,6 +5,7 @@ import { SimpleEventListener } from "../util/event.js";
 export const NATIVE_HOST_NAME = 'multithreaded_download_manager_host'
 export const PROTOCOL_VERSION = 1
 export const MAX_WRITE_CHUNK_BYTES = 512 * 1024
+const LEGACY_WRITE_CHUNK_BYTES = 256 * 1024
 
 export type NativeHostErrorCode =
 	| 'DISK_FULL'
@@ -42,15 +43,11 @@ const BASE64_ALPHABET = new TextEncoder().encode(
 	'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
 )
 const ASCII_DECODER = new TextDecoder('ascii')
-declare const Buffer: { from(buf: ArrayBufferLike, offset?: number, length?: number): { toString(enc: string): string } } | undefined
 
 export function uint8ArrayToBase64(data: Uint8Array): string {
 	const toBase64 = (data as Uint8Array & { toBase64?: () => string }).toBase64
 	if (typeof toBase64 === 'function') {
 		return toBase64.call(data)
-	}
-	if (typeof Buffer !== 'undefined') {
-		return Buffer.from(data.buffer, data.byteOffset, data.byteLength).toString('base64')
 	}
 	const len = data.length
 	if (len === 0) return ''
@@ -113,6 +110,7 @@ export interface ValidateDestinationResult {
 }
 
 export interface OpenTaskResult {
+	maxWriteChunkBytes?: number
 	taskUuid: string
 	realRoot: string
 	deviceId: string
@@ -163,6 +161,10 @@ function classifyDisconnectError(port: browser.runtime.Port | undefined, fallbac
 
 export class NativeHostClient {
 	private port?: browser.runtime.Port
+	private advertisedWriteLimit = LEGACY_WRITE_CHUNK_BYTES
+	get maxWriteChunkBytes() {
+		return this.port ? this.advertisedWriteLimit : LEGACY_WRITE_CHUNK_BYTES
+	}
 	private nextReqId = 1
 	private readonly pending = new Map<string, PendingRequest>()
 	readonly onDisconnect = new SimpleEventListener<[NativeHostError]>()
@@ -238,6 +240,7 @@ export class NativeHostClient {
 		}
 		port.onMessage.addListener(this.messageListener)
 		port.onDisconnect.addListener(this.disconnectListener)
+		this.advertisedWriteLimit = LEGACY_WRITE_CHUNK_BYTES
 		this.port = port
 		return port
 	}
@@ -304,21 +307,31 @@ export class NativeHostClient {
 		return this.request<ValidateDestinationResult>('validateDestination', params)
 	}
 
-	openTask(params: {
+	async openTask(params: {
 		taskUuid: string
 		taskId?: number
 		rootPath: string
 		isResume: boolean
 		expectedTotalSize?: number
 	}) {
-		return this.request<OpenTaskResult>('openTask', params)
+		const opening = this.request<OpenTaskResult>('openTask', params)
+		const port = this.port
+		const result = await opening
+		const limit = result.maxWriteChunkBytes
+		if (this.port === port) {
+			this.advertisedWriteLimit = typeof limit === 'number' && Number.isSafeInteger(limit) && limit > 0
+				? Math.min(limit, MAX_WRITE_CHUNK_BYTES)
+				: LEGACY_WRITE_CHUNK_BYTES
+		}
+		return result
 	}
 
 	writeChunk(params: { taskUuid: string; offset: number; data: Uint8Array }) {
-		if (params.data.byteLength > MAX_WRITE_CHUNK_BYTES) {
+		const limit = this.maxWriteChunkBytes
+		if (params.data.byteLength > limit) {
 			return Promise.reject(new NativeHostError(
 				'INVALID_REQUEST',
-				`Write chunk (${params.data.byteLength} bytes) exceeds ${MAX_WRITE_CHUNK_BYTES}-byte frame limit`
+				`Write chunk (${params.data.byteLength} bytes) exceeds ${limit}-byte frame limit`
 			))
 		}
 		return this.request<{ bytesWritten: number }>('writeChunk', {

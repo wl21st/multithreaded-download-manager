@@ -9,13 +9,11 @@ import {
 } from "./destination.js";
 import {
 	FinalizeTaskResult,
-	MAX_WRITE_CHUNK_BYTES,
 	NativeHostClient,
 	NativeHostError,
 	nativeHostClient,
 } from "./native-host-client.js";
 
-export const DIRECT_MAX_WRITE_FRAME_BYTES = MAX_WRITE_CHUNK_BYTES // 512 KiB
 export const DIRECT_MAX_INFLIGHT_BYTES = 4 * 1024 * 1024 // 4 MiB
 export const DIRECT_MAX_INFLIGHT_FRAMES = 16
 export const DIRECT_CHECKPOINT_INTERVAL_BYTES = 4 * 1024 * 1024 // 4 MiB
@@ -65,25 +63,15 @@ export class DirectFileChunkStorage extends ChunkStorage {
 		return this.inflightFrames
 	}
 
-	hasWriteBudget(nextBytes = 1) {
-		if (this.terminalError || this.disposed) return false
-		return this.inflightFrames < DIRECT_MAX_INFLIGHT_FRAMES &&
-			this.inflightBytes + Math.min(nextBytes, DIRECT_MAX_WRITE_FRAME_BYTES) <= DIRECT_MAX_INFLIGHT_BYTES
+	get maxWriteFrameBytes() {
+		return this.client.maxWriteChunkBytes
 	}
 
 	availableWriteBudget() {
-		if (this.terminalError || this.disposed || this.inflightFrames >= DIRECT_MAX_INFLIGHT_FRAMES) {
+		if (!this.isOpen || this.terminalError || this.disposed || this.inflightFrames >= DIRECT_MAX_INFLIGHT_FRAMES) {
 			return 0
 		}
 		return Math.max(0, DIRECT_MAX_INFLIGHT_BYTES - this.inflightBytes)
-	}
-
-	waitForWriteCredit() {
-		if (this.hasWriteBudget()) return Promise.resolve()
-		if (this.terminalError) return Promise.reject(this.terminalError)
-		return new Promise<void>(resolve => {
-			this.creditWaiters.push(resolve)
-		})
 	}
 
 	private notifyCreditWaiters() {
@@ -179,8 +167,11 @@ export class DirectFileChunkStorage extends ChunkStorage {
 			throw new NativeHostError('VOLUME_UNAVAILABLE', 'Direct storage partial file is not open')
 		}
 
-		while (!this.hasWriteBudget(slice.byteLength)) {
-			await this.waitForWriteCredit()
+		if (slice.byteLength > this.maxWriteFrameBytes) {
+			throw new NativeHostError('INVALID_REQUEST', 'Direct storage write exceeds the negotiated frame limit')
+		}
+		while (this.availableWriteBudget() < slice.byteLength) {
+			await new Promise<void>(resolve => this.creditWaiters.push(resolve))
 			if (this.terminalError) throw this.terminalError
 			if (!this.isOpen) {
 				throw new NativeHostError('HELPER_DISCONNECTED', 'Direct storage handle closed while waiting for write budget')
@@ -336,8 +327,9 @@ export namespace DirectFileChunkStorage {
 
 		protected async doWrite(data: Uint8Array) {
 			if (!data.length) return
-			for (let offset = 0; offset < data.length; offset += DIRECT_MAX_WRITE_FRAME_BYTES) {
-				const slice = data.subarray(offset, Math.min(data.length, offset + DIRECT_MAX_WRITE_FRAME_BYTES))
+			const frameBytes = this.parent.maxWriteFrameBytes
+			for (let offset = 0; offset < data.length; offset += frameBytes) {
+				const slice = data.subarray(offset, offset + frameBytes)
 				await this.parent.writeFrame(this.startPosition + this.writtenSize, slice)
 				this.writtenSize += slice.byteLength
 			}

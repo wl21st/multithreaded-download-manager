@@ -2,7 +2,7 @@ import {
 	DownloadState, MultithreadedTaskData, TaskProgressItems
 } from "../common/task-data.js";
 import { ChunkStorage, ChunkStorageClass, ChunkStorageWriter } from "./chunk-storage.js";
-import { DIRECT_MAX_INFLIGHT_BYTES, DIRECT_MAX_WRITE_FRAME_BYTES, DirectFileChunkStorage } from "./direct-chunk-storage.js";
+import { DIRECT_MAX_INFLIGHT_BYTES, DirectFileChunkStorage } from "./direct-chunk-storage.js";
 import { Connection, ConnectionClass, StreamFilterConnection } from "./connection.js";
 import { Task } from "./task.js";
 import { assert, ReportedError, isAbortError, abortError } from "../util/error.js";
@@ -73,9 +73,11 @@ export class MultithreadedTask extends Task<MultithreadedTaskData> {
 	private directPumpQueued = false
 	private directQueuedBytes = 0
 	private directBackpressurePaused = false
+	private directCoalescing = false
 	private directCoalesceTimer?: ReturnType<typeof setTimeout>
 	private directCoalesceFlushDue = false
-	private lastDirectProgressSync = 0
+	private lastDirectProgressSync = -Infinity
+	private directProgressTimer?: ReturnType<typeof setTimeout>
 	private readonly directWrites = new Set<Promise<void>>()
 
 	private static readonly MAX_DIRECT_TASK_BUFFERED_BYTES = 4 * 1024 * 1024
@@ -705,9 +707,7 @@ export class MultithreadedTask extends Task<MultithreadedTaskData> {
 
 	private updateDirectBackpressure(directStorage: DirectFileChunkStorage) {
 		let totalConnBuffered = 0
-		for (const conn of this.connections.keys()) {
-			totalConnBuffered += conn.bufferedBytes
-		}
+		for (const conn of this.connections.keys()) totalConnBuffered += conn.bufferedBytes
 		const totalBuffered = totalConnBuffered + this.directQueuedBytes
 		const budget = this.directWriteBudget(directStorage)
 		if (this.directBackpressurePaused) {
@@ -717,30 +717,49 @@ export class MultithreadedTask extends Task<MultithreadedTaskData> {
 		} else if (totalBuffered >= MultithreadedTask.MAX_DIRECT_TASK_BUFFERED_BYTES || budget <= 0) {
 			this.directBackpressurePaused = true
 		}
-		const shouldPause = this.directBackpressurePaused
+		// Allow the fullest readers to coalesce while reserving space for data
+		// already in flight from the other connections.
+		const frameBytes = directStorage.maxWriteFrameBytes
+		const manyReaders = this.connections.size * frameBytes > MultithreadedTask.MAX_DIRECT_TASK_BUFFERED_BYTES
+		const coalescingThreshold = MultithreadedTask.DIRECT_TASK_LOW_WATER_BYTES -
+			frameBytes * (this.directCoalescing ? 2 : 1)
+		this.directCoalescing = manyReaders && totalConnBuffered >= coalescingThreshold && !this.directBackpressurePaused
+		let fullest: Connection | undefined
+		let secondFullest: Connection | undefined
+		if (this.directCoalescing) {
+			for (const [conn, chunk] of this.connections) {
+				const buffered = conn.bufferedBytes
+				if (conn.isDone || !buffered || buffered >= chunk.remainingSize) continue
+				if (buffered > (fullest?.bufferedBytes ?? 0)) {
+					secondFullest = fullest
+					fullest = conn
+				} else if (buffered > (secondFullest?.bufferedBytes ?? 0)) {
+					secondFullest = conn
+				}
+			}
+		}
 		for (const conn of this.connections.keys()) {
 			const wasPaused = conn.isPaused
-			conn.setPaused(shouldPause)
+			const heldForCoalescing = fullest && conn !== fullest && conn !== secondFullest
+			conn.setPaused(this.directBackpressurePaused || Boolean(heldForCoalescing))
 			if (wasPaused && !conn.isPaused && conn.lastTransferTime !== undefined) {
 				conn.lastTransferTime = performance.now()
 			}
 		}
-		return !shouldPause
 	}
 
 	private directWriteBudget(storage: DirectFileChunkStorage) {
-		return Math.min(DIRECT_MAX_WRITE_FRAME_BYTES, DIRECT_MAX_INFLIGHT_BYTES - this.directQueuedBytes,
+		return Math.min(storage.maxWriteFrameBytes, DIRECT_MAX_INFLIGHT_BYTES - this.directQueuedBytes,
 			storage.availableWriteBudget())
 	}
 
-	private queueDirectWrite(storage: DirectFileChunkStorage, chunk: Chunk, data: Uint8Array) {
+	private queueDirectWrite(chunk: Chunk, data: Uint8Array) {
 		if (!data.byteLength) return Promise.resolve()
 		this.directQueuedBytes += data.byteLength
 		const write = chunk.writer.write(data).finally(() => {
 			this.directQueuedBytes -= data.byteLength
 			this.directWrites.delete(write)
 			if (this.data.state === 'downloading') {
-				this.updateDirectBackpressure(storage)
 				this.scheduleDirectPump()
 			}
 		})
@@ -764,6 +783,44 @@ export class MultithreadedTask extends Task<MultithreadedTaskData> {
 		}
 	}
 
+	private syncDirectProgress(immediate = false) {
+		if (this.directProgressTimer !== undefined) {
+			if (!immediate) return
+			clearTimeout(this.directProgressTimer)
+			this.directProgressTimer = undefined
+		}
+		if (!this.updatedChunks.size) return
+		const now = performance.now()
+		const delay = MultithreadedTask.DIRECT_PROGRESS_INTERVAL_MS - (now - this.lastDirectProgressSync)
+		if (!immediate && delay > 0) {
+			this.directProgressTimer = setTimeout(() => {
+				this.directProgressTimer = undefined
+				this.syncDirectProgress()
+			}, Math.ceil(delay))
+			return
+		}
+		const chunks = [...this.updatedChunks]
+		this.updatedChunks.clear()
+		this.lastDirectProgressSync = now
+		this.syncProgress(this.getProgress(chunks))
+	}
+
+	private pumpDirectConnection(connection: Connection, chunk: Chunk, budget: number) {
+		const receivedData = connection.read(budget)
+		if (!receivedData?.byteLength) return false
+		connection.lastTransferTime = performance.now()
+		let writtenData = receivedData
+		if (receivedData.byteLength > chunk.remainingSize) {
+			writtenData = receivedData.subarray(0, chunk.remainingSize)
+			connection.abort()
+		}
+		chunk.currentSize += writtenData.byteLength
+		this.currentSize += writtenData.byteLength
+		this.updatedChunks.add(chunk)
+		void this.queueDirectWrite(chunk, writtenData).catch(() => { })
+		return true
+	}
+
 	private runDirectPump() {
 		const directStorage = this.getDirectStorage()
 		if (!directStorage || this.directPumpActive) return
@@ -776,44 +833,34 @@ export class MultithreadedTask extends Task<MultithreadedTaskData> {
 				const flushDue = this.directCoalesceFlushDue
 				this.directCoalesceFlushDue = false
 
-				const now = performance.now()
+				const frameBytes = directStorage.maxWriteFrameBytes
 				let pumpedAny = false
+				let fullest: Connection | undefined
 				for (const [connection, chunk] of this.connections) {
 					if (this.data.state !== 'downloading') break
 					const budget = this.directWriteBudget(directStorage)
 					if (budget <= 0) break
 
 					const buffered = connection.bufferedBytes
-					const readyFullFrame = buffered >= DIRECT_MAX_WRITE_FRAME_BYTES && budget >= DIRECT_MAX_WRITE_FRAME_BYTES
-					const readyFinal = connection.isDone || (buffered > 0 && buffered >= chunk.remainingSize)
-					if (!readyFullFrame && !readyFinal && !(flushDue && buffered > 0)) {
+					if (!buffered) continue
+					const frameSize = Math.min(frameBytes, chunk.remainingSize, connection.isDone ? buffered : Infinity)
+					const ready = buffered >= frameSize && budget >= frameSize
+					if (!ready && !flushDue) {
+						if (buffered > (fullest?.bufferedBytes ?? 0)) fullest = connection
 						continue
 					}
-
-					const receivedData = connection.read(budget)
-					if (!receivedData || !receivedData.byteLength) continue
-
-					pumpedAny = true
-					connection.lastTransferTime = now
-
-					let writtenData = receivedData
-					if (receivedData.byteLength > chunk.remainingSize) {
-						writtenData = receivedData.slice(0, chunk.remainingSize)
-						connection.abort()
-					}
-					chunk.currentSize += writtenData.byteLength
-					this.currentSize += writtenData.byteLength
-					this.updatedChunks.add(chunk)
-					void this.queueDirectWrite(directStorage, chunk, writtenData).catch(() => { })
+					pumpedAny = this.pumpDirectConnection(connection, chunk, budget) || pumpedAny
 				}
 
-				if (this.updatedChunks.size && now - this.lastDirectProgressSync >= MultithreadedTask.DIRECT_PROGRESS_INTERVAL_MS) {
-					const chunks = [...this.updatedChunks]
-					this.updatedChunks.clear()
-					this.lastDirectProgressSync = now
-					this.syncProgress(this.getProgress(chunks))
-				}
 				this.updateDirectBackpressure(directStorage)
+				// Every reader is paused under backpressure. Use available credit
+				// on the largest partial frame so acknowledgments can resume reads.
+				if (this.directBackpressurePaused && !this.directWrites.size && fullest) {
+					const budget = this.directWriteBudget(directStorage)
+					if (budget > 0) pumpedAny = this.pumpDirectConnection(fullest, this.connections.get(fullest)!, budget)
+				}
+				this.syncDirectProgress()
+				if (pumpedAny) this.clearDirectCoalesceTimer()
 
 				let hasBuffered = false
 				let hasReady = false
@@ -821,7 +868,7 @@ export class MultithreadedTask extends Task<MultithreadedTaskData> {
 				for (const conn of this.connections.keys()) {
 					if (conn.bufferedBytes > 0) {
 						hasBuffered = true
-						if (nextBudget >= DIRECT_MAX_WRITE_FRAME_BYTES && conn.bufferedBytes >= DIRECT_MAX_WRITE_FRAME_BYTES) {
+						if (nextBudget >= frameBytes && conn.bufferedBytes >= frameBytes) {
 							hasReady = true
 							break
 						}
@@ -844,11 +891,6 @@ export class MultithreadedTask extends Task<MultithreadedTaskData> {
 		} finally {
 			if (this.data.state !== 'downloading') {
 				this.clearDirectCoalesceTimer()
-				if (this.updatedChunks.size) {
-					const chunks = [...this.updatedChunks]
-					this.updatedChunks.clear()
-					this.syncProgress(this.getProgress(chunks))
-				}
 			}
 			this.directPumpActive = false
 		}
@@ -883,7 +925,7 @@ export class MultithreadedTask extends Task<MultithreadedTaskData> {
 		chunk.currentSize += writtenData.byteLength
 		this.currentSize += writtenData.byteLength
 		this.updatedChunks.add(chunk)
-		await (directStorage ? this.queueDirectWrite(directStorage, chunk, writtenData) : chunk.writer.write(writtenData))
+		await (directStorage ? this.queueDirectWrite(chunk, writtenData) : chunk.writer.write(writtenData))
 		return false
 	}
 
@@ -939,7 +981,9 @@ export class MultithreadedTask extends Task<MultithreadedTaskData> {
 		// no connection rebinding; assert(connection <=> chunk)
 		if (!error && chunk.remainingSize > 0 && chunk.totalSize < Infinity)
 			error = new ReportedError(M.e_threadStopped)
-		this.syncProgress(this.getProgress([chunk]))
+		const directStorage = this.getDirectStorage()
+		if (directStorage) this.updatedChunks.add(chunk)
+		else this.syncProgress(this.getProgress([chunk]))
 		this.connections.delete(connection) // already aborted
 
 		if (error && !isAbortError(error)) {
@@ -955,6 +999,7 @@ export class MultithreadedTask extends Task<MultithreadedTaskData> {
 		}
 
 		this.adjustThreads()
+		if (directStorage) this.syncDirectProgress()
 	}
 
 	private adjustThreads() {
@@ -1061,6 +1106,7 @@ export class MultithreadedTask extends Task<MultithreadedTaskData> {
 			this.update({ state: 'saving', error: null })
 			const directStorage = this.getDirectStorage()
 			if (directStorage) {
+				this.syncDirectProgress(true)
 				if (!this.data.finalizationReady) {
 					await directStorage.persist(this.currentSize, true)
 					await this.verifyChecksum()
@@ -1307,6 +1353,10 @@ export class MultithreadedTask extends Task<MultithreadedTaskData> {
 		this.siteHandlerInvoker.abortLast()
 		this.checksumSentry = {}
 		this.cachedConnectionTimes.clear()
+		if (this.directProgressTimer !== undefined) {
+			clearTimeout(this.directProgressTimer)
+			this.directProgressTimer = undefined
+		}
 
 		if (this.firstChunk && this.data.state !== 'completed' &&
 			!this.data.finalizationReady && (!this.lastChunk || !this.data.canResume)) {
@@ -1320,37 +1370,42 @@ export class MultithreadedTask extends Task<MultithreadedTaskData> {
 				} else storage.reset()
 			}
 			// no need to flush after reset
+			this.updatedChunks.clear()
 			this.syncProgress({ reset: true, ...this.getProgress() })
 		} else {
 			const directStorage = this.getDirectStorage()
-			if (directStorage) {
-				for (const [connection, chunk] of this.connections) {
-					while (connection.bufferedBytes > 0 && chunk.remainingSize > 0) {
-						const data = connection.read(Math.min(DIRECT_MAX_WRITE_FRAME_BYTES, chunk.remainingSize))
-						if (!data || !data.byteLength) break
-						let writtenData = data
-						if (data.byteLength > chunk.remainingSize) {
-							writtenData = data.slice(0, chunk.remainingSize)
-						}
-						chunk.currentSize += writtenData.byteLength
-						this.currentSize += writtenData.byteLength
-						void this.queueDirectWrite(directStorage, chunk, writtenData).catch(() => { })
-					}
-				}
-			}
 			const firstChunkSentry = this.firstChunk
 			// (async) flush all active chunks; syncProgress
 			const chunks = [...this.connections.values()]
-			this.flushBeforeRemove.sync(() => Promise.all(
-				chunks.map(chunk => chunk.writer.flush())
-			)).then(() => {
+			const draining = directStorage ? [...this.connections] : []
+			const progressChunks = directStorage ? [...new Set([...this.updatedChunks, ...chunks])] : chunks
+			if (directStorage) this.updatedChunks.clear()
+			this.flushBeforeRemove.sync(async () => {
+				if (directStorage) {
+					// Acknowledge already queued writes before moving more data out of
+					// the stopped readers. Drain one frame at a time before checkpointing.
+					await Promise.all(this.directWrites)
+					for (const [connection, chunk] of draining) {
+						while (connection.bufferedBytes > 0 && chunk.remainingSize > 0) {
+							const data = connection.read(Math.min(directStorage.maxWriteFrameBytes, chunk.remainingSize))
+							if (!data?.byteLength) break
+							await this.queueDirectWrite(chunk, data)
+							chunk.currentSize += data.byteLength
+							this.currentSize += data.byteLength
+						}
+					}
+				}
+				await Promise.all(chunks.map(chunk => chunk.writer.flush()))
+			}).then(() => {
 				if (firstChunkSentry !== this.firstChunk) return
-				this.syncProgress(this.getProgress(chunks))
+				this.syncProgress(this.getProgress(progressChunks))
 			}, () => { })
 		}
 
 		this.clearDirectCoalesceTimer()
+		this.directCoalesceFlushDue = false
 		this.directBackpressurePaused = false
+		this.directCoalescing = false
 		this.connections.clear()
 		this.timer.stop()
 		this.startTime = undefined
