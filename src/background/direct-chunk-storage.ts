@@ -15,7 +15,7 @@ import {
 	nativeHostClient,
 } from "./native-host-client.js";
 
-export const DIRECT_MAX_WRITE_FRAME_BYTES = MAX_WRITE_CHUNK_BYTES // 256 KiB
+export const DIRECT_MAX_WRITE_FRAME_BYTES = MAX_WRITE_CHUNK_BYTES // 512 KiB
 export const DIRECT_MAX_INFLIGHT_BYTES = 4 * 1024 * 1024 // 4 MiB
 export const DIRECT_MAX_INFLIGHT_FRAMES = 16
 export const DIRECT_CHECKPOINT_INTERVAL_BYTES = 4 * 1024 * 1024 // 4 MiB

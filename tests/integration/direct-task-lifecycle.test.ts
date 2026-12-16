@@ -390,7 +390,7 @@ describe('DirectFile MultithreadedTask lifecycle & backpressure integration', ()
 	})
 
 	it('handles mid-transfer VOLUME_UNAVAILABLE cleanly and requires destination revalidation on resume', async () => {
-		const payload = makeTestPayload(256 * 1024)
+		const payload = makeTestPayload(1024 * 1024)
 		server.setRoute('/volume-drop.bin', { data: payload, acceptRanges: true, chunkSize: 32 * 1024 })
 		const destDir = mkTmp()
 		await webextEnv.setStorage({

@@ -2,7 +2,7 @@ export const PROTOCOL_VERSION = 1
 export const HOST_NAME = 'multithreaded_download_manager_host'
 export const ALLOWED_EXTENSION_ID = '{832f2e61-eeb8-427e-9d2c-fb2f31460026}'
 
-export const MAX_WRITE_CHUNK_BYTES = 256 * 1024
+export const MAX_WRITE_CHUNK_BYTES = 512 * 1024
 export const MAX_MESSAGE_BYTES = 950 * 1024
 export const MAX_PATH_COMPONENTS = 64
 
@@ -141,29 +141,93 @@ export function encodeFrame(payload) {
 export class FrameDecoder {
 	constructor(maxMessageBytes = MAX_MESSAGE_BYTES) {
 		this.maxMessageBytes = maxMessageBytes
-		this.buffer = Buffer.alloc(0)
+		this.chunks = []
+		this.totalBytes = 0
+	}
+
+	readHeaderLength() {
+		const first = this.chunks[0]
+		if (first.length >= 4) {
+			return first.readUInt32LE(0)
+		}
+		const hdr = Buffer.allocUnsafe(4)
+		let filled = 0
+		for (let i = 0; i < this.chunks.length && filled < 4; i++) {
+			const c = this.chunks[i]
+			const take = Math.min(4 - filled, c.length)
+			c.copy(hdr, filled, 0, take)
+			filled += take
+		}
+		return hdr.readUInt32LE(0)
+	}
+
+	consumePayload(msgLength) {
+		const frameBytes = 4 + msgLength
+		const first = this.chunks[0]
+		if (first.length >= frameBytes) {
+			const payloadBuf = first.subarray(4, frameBytes)
+			if (first.length === frameBytes) {
+				this.chunks.shift()
+			} else {
+				this.chunks[0] = first.subarray(frameBytes)
+			}
+			this.totalBytes -= frameBytes
+			return payloadBuf
+		}
+
+		// Skip 4-byte header across chunks
+		let skip = 4
+		while (skip > 0) {
+			const head = this.chunks[0]
+			if (head.length <= skip) {
+				skip -= head.length
+				this.chunks.shift()
+			} else {
+				this.chunks[0] = head.subarray(skip)
+				skip = 0
+			}
+		}
+
+		const payloadBuf = Buffer.allocUnsafe(msgLength)
+		let offset = 0
+		while (offset < msgLength) {
+			const head = this.chunks[0]
+			const need = msgLength - offset
+			if (head.length <= need) {
+				head.copy(payloadBuf, offset)
+				offset += head.length
+				this.chunks.shift()
+			} else {
+				head.copy(payloadBuf, offset, 0, need)
+				this.chunks[0] = head.subarray(need)
+				offset += need
+			}
+		}
+		this.totalBytes -= frameBytes
+		return payloadBuf
 	}
 
 	push(chunk) {
 		if (!chunk || !chunk.length) return []
 		const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
-		this.buffer = this.buffer.length ? Buffer.concat([this.buffer, buf]) : buf
+		this.chunks.push(buf)
+		this.totalBytes += buf.length
 		const messages = []
 
-		while (this.buffer.length >= 4) {
-			const msgLength = this.buffer.readUInt32LE(0)
+		while (this.totalBytes >= 4) {
+			const msgLength = this.readHeaderLength()
 			if (msgLength === 0 || msgLength > this.maxMessageBytes) {
-				this.buffer = Buffer.alloc(0)
+				this.chunks = []
+				this.totalBytes = 0
 				throw new HostError(
 					ERROR_CODES.INVALID_REQUEST,
 					`Invalid frame length ${msgLength} (max ${this.maxMessageBytes})`
 				)
 			}
-			if (this.buffer.length < 4 + msgLength) {
+			if (this.totalBytes < 4 + msgLength) {
 				break
 			}
-			const payloadBuf = this.buffer.subarray(4, 4 + msgLength)
-			this.buffer = this.buffer.subarray(4 + msgLength)
+			const payloadBuf = this.consumePayload(msgLength)
 			const text = payloadBuf.toString('utf8')
 			let parsed
 			try {
@@ -253,7 +317,9 @@ export function validateRequest(msg) {
 		case 'writeChunk': {
 			assertTaskUuid(params.taskUuid)
 			assertNonNegativeSafeInt(params.offset, 'params.offset')
-			assertValidString(params.dataBase64, 'params.dataBase64', { allowEmpty: true })
+			if (typeof params.dataBase64 !== 'string') {
+				throw new HostError(ERROR_CODES.INVALID_REQUEST, 'params.dataBase64 must be a string')
+			}
 			const raw = Buffer.from(params.dataBase64, 'base64')
 			if (raw.length > MAX_WRITE_CHUNK_BYTES) {
 				throw new HostError(
@@ -261,6 +327,7 @@ export function validateRequest(msg) {
 					`Chunk size ${raw.length} exceeds limit of ${MAX_WRITE_CHUNK_BYTES} bytes`
 				)
 			}
+			params.dataBuffer = raw
 			break
 		}
 		case 'checkpoint':

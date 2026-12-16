@@ -128,6 +128,7 @@ export abstract class Connection {
 
 	get bufferedBytes() { return this._bufferedBytes }
 	get isPaused() { return this.paused }
+	get isDone() { return this.done }
 
 	setPaused(paused: boolean) {
 		this.externalPaused = paused
@@ -157,28 +158,51 @@ export abstract class Connection {
 	prepare(): void | Promise<void> { }
 
 	read(maxBytes?: number) {
-		const result = concatTypedArray(this.pendingData)
-		if (result && result.length) {
-			if (maxBytes !== undefined && maxBytes > 0 && result.length > maxBytes) {
-				const slice = result.slice(0, maxBytes)
-				const remainder = result.subarray(maxBytes)
-				this.pendingData = [remainder]
-				this._bufferedBytes = remainder.byteLength
-				if (this._bufferedBytes <= CONNECTION_LOW_WATER_BYTES && this.bufferPaused) {
-					this.bufferPaused = false
-					this.applyPauseState()
-				}
-				return slice
-			}
+		if (!this._bufferedBytes || !this.pendingData.length) {
+			return this.done ? undefined : new Uint8Array()
+		}
+		let result: Uint8Array
+		if (maxBytes === undefined || maxBytes <= 0 || maxBytes >= this._bufferedBytes) {
+			result = this.pendingData.length === 1
+				? this.pendingData[0]
+				: concatTypedArray(this.pendingData)!
 			this.pendingData = []
 			this._bufferedBytes = 0
-			if (this.bufferPaused) {
-				this.bufferPaused = false
-				this.applyPauseState()
+		} else if (this.pendingData[0].byteLength === maxBytes) {
+			result = this.pendingData.shift()!
+			this._bufferedBytes -= maxBytes
+		} else if (this.pendingData[0].byteLength > maxBytes) {
+			const head = this.pendingData[0]
+			result = head.subarray(0, maxBytes)
+			this.pendingData[0] = head.subarray(maxBytes)
+			this._bufferedBytes -= maxBytes
+		} else {
+			result = new Uint8Array(maxBytes)
+			let offset = 0
+			let consumed = 0
+			while (offset < maxBytes && consumed < this.pendingData.length) {
+				const head = this.pendingData[consumed]
+				const need = maxBytes - offset
+				if (head.byteLength <= need) {
+					result.set(head, offset)
+					offset += head.byteLength
+					consumed++
+				} else {
+					result.set(head.subarray(0, need), offset)
+					this.pendingData[consumed] = head.subarray(need)
+					offset += need
+				}
 			}
-			return result
+			if (consumed > 0) {
+				this.pendingData.splice(0, consumed)
+			}
+			this._bufferedBytes -= offset
 		}
-		return this.done ? undefined : new Uint8Array()
+		if (this.bufferPaused && this._bufferedBytes <= CONNECTION_LOW_WATER_BYTES) {
+			this.bufferPaused = false
+			this.applyPauseState()
+		}
+		return result
 	}
 
 	abort() { this.controller.abort() }

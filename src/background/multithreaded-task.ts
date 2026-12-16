@@ -72,9 +72,16 @@ export class MultithreadedTask extends Task<MultithreadedTaskData> {
 	private directPumpActive = false
 	private directPumpQueued = false
 	private directQueuedBytes = 0
+	private directBackpressurePaused = false
+	private directCoalesceTimer?: ReturnType<typeof setTimeout>
+	private directCoalesceFlushDue = false
+	private lastDirectProgressSync = 0
 	private readonly directWrites = new Set<Promise<void>>()
 
-	private static readonly MAX_DIRECT_TASK_BUFFERED_BYTES = 8 * 1024 * 1024
+	private static readonly MAX_DIRECT_TASK_BUFFERED_BYTES = 4 * 1024 * 1024
+	private static readonly DIRECT_TASK_LOW_WATER_BYTES = 2 * 1024 * 1024
+	private static readonly DIRECT_COALESCE_FLUSH_MS = 150
+	private static readonly DIRECT_PROGRESS_INTERVAL_MS = 250
 
 	private currentSize = 0
 	private startTime?: number
@@ -702,9 +709,15 @@ export class MultithreadedTask extends Task<MultithreadedTaskData> {
 			totalConnBuffered += conn.bufferedBytes
 		}
 		const totalBuffered = totalConnBuffered + this.directQueuedBytes
-		const shouldPause =
-			totalBuffered >= MultithreadedTask.MAX_DIRECT_TASK_BUFFERED_BYTES ||
-			this.directWriteBudget(directStorage) <= 0
+		const budget = this.directWriteBudget(directStorage)
+		if (this.directBackpressurePaused) {
+			if (totalBuffered <= MultithreadedTask.DIRECT_TASK_LOW_WATER_BYTES && budget > 0) {
+				this.directBackpressurePaused = false
+			}
+		} else if (totalBuffered >= MultithreadedTask.MAX_DIRECT_TASK_BUFFERED_BYTES || budget <= 0) {
+			this.directBackpressurePaused = true
+		}
+		const shouldPause = this.directBackpressurePaused
 		for (const conn of this.connections.keys()) {
 			const wasPaused = conn.isPaused
 			conn.setPaused(shouldPause)
@@ -744,6 +757,13 @@ export class MultithreadedTask extends Task<MultithreadedTaskData> {
 		this.runDirectPump()
 	}
 
+	private clearDirectCoalesceTimer() {
+		if (this.directCoalesceTimer !== undefined) {
+			clearTimeout(this.directCoalesceTimer)
+			this.directCoalesceTimer = undefined
+		}
+	}
+
 	private runDirectPump() {
 		const directStorage = this.getDirectStorage()
 		if (!directStorage || this.directPumpActive) return
@@ -753,6 +773,8 @@ export class MultithreadedTask extends Task<MultithreadedTaskData> {
 				this.directPumpQueued = false
 				if (this.data.state !== 'downloading') break
 
+				const flushDue = this.directCoalesceFlushDue
+				this.directCoalesceFlushDue = false
 				this.updateDirectBackpressure(directStorage)
 
 				const now = performance.now()
@@ -761,11 +783,19 @@ export class MultithreadedTask extends Task<MultithreadedTaskData> {
 					if (this.data.state !== 'downloading') break
 					const budget = this.directWriteBudget(directStorage)
 					if (budget <= 0) break
+					const chunk = this.connections.get(connection)
+					if (!chunk) continue
+
+					const buffered = connection.bufferedBytes
+					const readyFullFrame = buffered >= DIRECT_MAX_WRITE_FRAME_BYTES && budget >= DIRECT_MAX_WRITE_FRAME_BYTES
+					const readyFinal = connection.isDone || (buffered > 0 && buffered >= chunk.remainingSize)
+					if (!readyFullFrame && !readyFinal && !(flushDue && buffered > 0)) {
+						continue
+					}
+
 					const receivedData = connection.read(budget)
 					if (!receivedData || !receivedData.byteLength) continue
 
-					const chunk = this.connections.get(connection)
-					if (!chunk) continue
 					pumpedAny = true
 					connection.lastTransferTime = now
 
@@ -780,27 +810,49 @@ export class MultithreadedTask extends Task<MultithreadedTaskData> {
 					void this.queueDirectWrite(directStorage, chunk, writtenData).catch(() => { })
 				}
 
+				if (this.updatedChunks.size && now - this.lastDirectProgressSync >= MultithreadedTask.DIRECT_PROGRESS_INTERVAL_MS) {
+					const chunks = [...this.updatedChunks]
+					this.updatedChunks.clear()
+					this.lastDirectProgressSync = now
+					this.syncProgress(this.getProgress(chunks))
+				}
+				this.updateDirectBackpressure(directStorage)
+
+				let hasBuffered = false
+				let hasReady = false
+				const nextBudget = this.directWriteBudget(directStorage)
+				for (const conn of this.connections.keys()) {
+					if (conn.bufferedBytes > 0) {
+						hasBuffered = true
+						if (nextBudget >= DIRECT_MAX_WRITE_FRAME_BYTES && conn.bufferedBytes >= DIRECT_MAX_WRITE_FRAME_BYTES) {
+							hasReady = true
+							break
+						}
+					}
+				}
+				if (pumpedAny && hasReady) {
+					this.directPumpQueued = true
+				} else if (hasBuffered) {
+					if (this.directCoalesceTimer === undefined) {
+						this.directCoalesceTimer = setTimeout(() => {
+							this.directCoalesceTimer = undefined
+							this.directCoalesceFlushDue = true
+							this.scheduleDirectPump()
+						}, MultithreadedTask.DIRECT_COALESCE_FLUSH_MS)
+					}
+				} else {
+					this.clearDirectCoalesceTimer()
+				}
+			} while (this.directPumpQueued && this.data.state === 'downloading')
+		} finally {
+			if (this.data.state !== 'downloading') {
+				this.clearDirectCoalesceTimer()
 				if (this.updatedChunks.size) {
 					const chunks = [...this.updatedChunks]
 					this.updatedChunks.clear()
 					this.syncProgress(this.getProgress(chunks))
 				}
-				const canRead = this.updateDirectBackpressure(directStorage)
-				if (canRead) {
-					for (const conn of this.connections.keys()) {
-						void conn.prepare()
-					}
-				}
-				if (pumpedAny && this.directWriteBudget(directStorage) > 0) {
-					for (const conn of this.connections.keys()) {
-						if (conn.bufferedBytes > 0) {
-							this.directPumpQueued = true
-							break
-						}
-					}
-				}
-			} while (this.directPumpQueued && this.data.state === 'downloading')
-		} finally {
+			}
 			this.directPumpActive = false
 		}
 	}
@@ -1273,6 +1325,22 @@ export class MultithreadedTask extends Task<MultithreadedTaskData> {
 			// no need to flush after reset
 			this.syncProgress({ reset: true, ...this.getProgress() })
 		} else {
+			const directStorage = this.getDirectStorage()
+			if (directStorage) {
+				for (const [connection, chunk] of this.connections) {
+					while (connection.bufferedBytes > 0 && chunk.remainingSize > 0) {
+						const data = connection.read(Math.min(DIRECT_MAX_WRITE_FRAME_BYTES, chunk.remainingSize))
+						if (!data || !data.byteLength) break
+						let writtenData = data
+						if (data.byteLength > chunk.remainingSize) {
+							writtenData = data.slice(0, chunk.remainingSize)
+						}
+						chunk.currentSize += writtenData.byteLength
+						this.currentSize += writtenData.byteLength
+						void this.queueDirectWrite(directStorage, chunk, writtenData).catch(() => { })
+					}
+				}
+			}
 			const firstChunkSentry = this.firstChunk
 			// (async) flush all active chunks; syncProgress
 			const chunks = [...this.connections.values()]
@@ -1284,6 +1352,8 @@ export class MultithreadedTask extends Task<MultithreadedTaskData> {
 			}, () => { })
 		}
 
+		this.clearDirectCoalesceTimer()
+		this.directBackpressurePaused = false
 		this.connections.clear()
 		this.timer.stop()
 		this.startTime = undefined

@@ -4,7 +4,7 @@ import { SimpleEventListener } from "../util/event.js";
 
 export const NATIVE_HOST_NAME = 'multithreaded_download_manager_host'
 export const PROTOCOL_VERSION = 1
-export const MAX_WRITE_CHUNK_BYTES = 256 * 1024
+export const MAX_WRITE_CHUNK_BYTES = 512 * 1024
 
 export type NativeHostErrorCode =
 	| 'DISK_FULL'
@@ -39,12 +39,21 @@ export function isNativeHostError(err: unknown, code?: NativeHostErrorCode): err
 }
 
 export function uint8ArrayToBase64(data: Uint8Array): string {
-	const CHUNK = 0x8000
-	let binary = ''
-	for (let i = 0; i < data.length; i += CHUNK) {
-		binary += String.fromCharCode(...data.subarray(i, i + CHUNK))
+	const toBase64 = (data as Uint8Array & { toBase64?: () => string }).toBase64
+	if (typeof toBase64 === 'function') {
+		return toBase64.call(data)
 	}
-	return btoa(binary)
+	const parts: string[] = []
+	const CHUNK = 0x8000
+	for (let i = 0; i < data.length; i += CHUNK) {
+		const end = Math.min(i + CHUNK, data.length)
+		let binary = ''
+		for (let j = i; j < end; j++) {
+			binary += String.fromCharCode(data[j])
+		}
+		parts.push(binary)
+	}
+	return btoa(parts.join(''))
 }
 
 export interface PingResult {

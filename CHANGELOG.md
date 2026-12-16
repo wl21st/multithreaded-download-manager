@@ -6,12 +6,32 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 <!--
 Format conventions for build-time parsing (`scripts/release-meta.cjs`):
-- Release headings: `## [X.Y.Z] - YYYY-MM-DD` (or `## [Unreleased]`)
+- Release headings: `## [X.Y.Z] - YYYY-MM-DD` (or `## [Unreleased]
+
+## [3.8.5] - 2026-12-16
+
+### Changed
+- Coalesced small network chunks in `MultithreadedTask.runDirectPump()` toward the write frame limit (raised from `256 KiB` to `512 KiB`) with a 150 ms flush timer, added 4 MiB / 2 MiB backpressure hysteresis, and modernized `uint8ArrayToBase64()` to prefer `Uint8Array.prototype.toBase64()`.
+
+### Fixed
+- Throttled direct-storage `syncProgress()` updates to at most every 250 ms during active pumping and removed redundant per-pump `conn.prepare()` calls to eliminate UI/IPC flooding.
+- Replaced quadratic (`O(N²)`) buffer copying in `Connection.read(maxBytes)` and `native-host` `FrameDecoder.push()` with head-first chunk consumption and chunk-list frame assembly.
+- Eliminated duplicate Base64 decoding and character-by-character UTF-16 validation scans on `writeChunk` payloads in `native-host`.`)
 - Category headings: `### Added`, `### Changed`, `### Fixed`, `### Removed`
 - Entries: `- Single-line summary of the change`
 -->
 
 ## [Unreleased]
+
+## [3.8.5] - 2026-12-16
+
+### Changed
+- Coalesced small network chunks in `MultithreadedTask.runDirectPump()` toward the write frame limit (raised from `256 KiB` to `512 KiB`) with a 150 ms flush timer, added 4 MiB / 2 MiB backpressure hysteresis, and modernized `uint8ArrayToBase64()` to prefer `Uint8Array.prototype.toBase64()`.
+
+### Fixed
+- Throttled direct-storage `syncProgress()` updates to at most every 250 ms during active pumping and removed redundant per-pump `conn.prepare()` calls to eliminate UI/IPC flooding.
+- Replaced quadratic (`O(N²)`) buffer copying in `Connection.read(maxBytes)` and `native-host` `FrameDecoder.push()` with head-first chunk consumption and chunk-list frame assembly.
+- Eliminated duplicate Base64 decoding and character-by-character UTF-16 validation scans on `writeChunk` payloads in `native-host`.
 
 ## [3.8.4] - 2026-12-14
 
