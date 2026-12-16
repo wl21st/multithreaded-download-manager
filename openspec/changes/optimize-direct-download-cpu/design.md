@@ -2,13 +2,14 @@
 
 ## Context
 
-Under concurrent multi-connection downloads (`MultithreadedTask` + `DirectFileChunkStorage` + `StreamsConnection`/`StreamFilterConnection` + `native-host`), profiling the codebase reveals five compounding CPU hotspots:
+Under concurrent multi-connection downloads (`MultithreadedTask` + `DirectFileChunkStorage` + `StreamsConnection`/`StreamFilterConnection` + `native-host`), codebase inspection identified six concrete bugs and CPU hotspots:
 
-1. **Unthrottled UI/IPC progress updates**: `runDirectPump()` calls `this.syncProgress(this.getProgress(chunks))` on every network chunk, flooding `browser.runtime.sendMessage` and `<canvas>`/DOM repaints hundreds of times per second.
-2. **Uncoalesced small `writeChunk` frames**: `runDirectPump()` drains `connection.read(budget)` immediately on each 16–64 KiB network chunk instead of coalescing toward `DIRECT_MAX_WRITE_FRAME_BYTES`.
-3. **O(N²) buffer copying on both ends**: `Connection.read(maxBytes)` calls `concatTypedArray(this.pendingData)` (up to 2 MiB) on every slice; `FrameDecoder.push()` in `native-host/lib/protocol.mjs` calls `Buffer.concat([this.buffer, buf])` on every ~64 KiB `stdin` read.
-4. **Double Base64 decode + 350K-char scan in `native-host`**: `validateRequest()` scans `params.dataBase64` with `hasInvalidUnicodeOrNul()` and decodes `Buffer.from(dataBase64, 'base64')` only to check length, then `writeChunk()` decodes `dataBase64` a second time.
-5. **Backpressure thrashing & Base64 encoding overhead**: `updateDirectBackpressure()` pauses/resumes all connections at the exact 4 MiB ceiling with no hysteresis, `runDirectPump()` invokes `conn.prepare()` redundantly on every pump, and `uint8ArrayToBase64()` spreads 32 KiB arrays into `String.fromCharCode(...)` before `btoa()`.
+1. **Bug — Unthrottled UI/IPC progress flood (`src/background/multithreaded-task.ts`, `src/panel/panel.ts`)**: `runDirectPump()` calls `this.syncProgress(this.getProgress(chunks))` on every network chunk (unlike the 1s `Timer` in the legacy path), flooding `browser.runtime.sendMessage` and `<canvas>`/DOM repaints hundreds of times per second.
+2. **Bug — Double Base64 decode + 350K-char scan in `native-host` (`native-host/lib/protocol.mjs`, `native-host/lib/fs-ops.mjs`)**: `validateRequest()` runs `hasInvalidUnicodeOrNul()` over every Base64 character and calls `Buffer.from(params.dataBase64, 'base64')` solely to check byte length, then `writeChunk()` decodes `dataBase64` a second time.
+3. **Bug — Uncoalesced small `writeChunk` frames (`src/background/multithreaded-task.ts`)**: `StreamsConnection.prepare()` / `StreamFilter.ondata` deliver ~16–64 KiB network chunks and `runDirectPump()` immediately ships each one as its own `writeChunk` IPC instead of coalescing toward `DIRECT_MAX_WRITE_FRAME_BYTES`.
+4. **Bug — O(N²) buffer copying on both sides (`src/background/connection.ts`, `native-host/lib/protocol.mjs`)**: `Connection.read(maxBytes)` calls `concatTypedArray(this.pendingData)` (up to 2 MiB) on every slice; `FrameDecoder.push()` calls `Buffer.concat([this.buffer, buf])` on every ~64 KiB `stdin` read.
+5. **Bug — Backpressure suspend/resume thrashing & redundant `prepare()` (`src/background/multithreaded-task.ts`)**: `updateDirectBackpressure()` toggles `setPaused(true/false)` at the exact 4 MiB ceiling with no hysteresis, and `runDirectPump()` calls `conn.prepare()` on all connections on every pump.
+6. **Low-hanging fruit — Base64 stack-spread & conservative `256 KiB` frame cap (`src/background/native-host-client.ts`, `native-host/lib/protocol.mjs`)**: `uint8ArrayToBase64()` spreads 32,768 integers into `String.fromCharCode(...data.subarray(...))` before `btoa()`, and `MAX_WRITE_CHUNK_BYTES = 256 KiB` leaves ~2/3 of Firefox's 1 MiB Native Messaging limit unused.
 
 ## Goals / Non-Goals
 
