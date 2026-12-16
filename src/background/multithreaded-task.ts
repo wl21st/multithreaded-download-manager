@@ -775,16 +775,13 @@ export class MultithreadedTask extends Task<MultithreadedTaskData> {
 
 				const flushDue = this.directCoalesceFlushDue
 				this.directCoalesceFlushDue = false
-				this.updateDirectBackpressure(directStorage)
 
 				const now = performance.now()
 				let pumpedAny = false
-				for (const connection of [...this.connections.keys()]) {
+				for (const [connection, chunk] of this.connections) {
 					if (this.data.state !== 'downloading') break
 					const budget = this.directWriteBudget(directStorage)
 					if (budget <= 0) break
-					const chunk = this.connections.get(connection)
-					if (!chunk) continue
 
 					const buffered = connection.bufferedBytes
 					const readyFullFrame = buffered >= DIRECT_MAX_WRITE_FRAME_BYTES && budget >= DIRECT_MAX_WRITE_FRAME_BYTES

@@ -38,22 +38,49 @@ export function isNativeHostError(err: unknown, code?: NativeHostErrorCode): err
 	return err instanceof NativeHostError && (!code || err.code === code)
 }
 
+const BASE64_ALPHABET = new TextEncoder().encode(
+	'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
+)
+const ASCII_DECODER = new TextDecoder('ascii')
+declare const Buffer: { from(buf: ArrayBufferLike, offset?: number, length?: number): { toString(enc: string): string } } | undefined
+
 export function uint8ArrayToBase64(data: Uint8Array): string {
 	const toBase64 = (data as Uint8Array & { toBase64?: () => string }).toBase64
 	if (typeof toBase64 === 'function') {
 		return toBase64.call(data)
 	}
-	const parts: string[] = []
-	const CHUNK = 0x8000
-	for (let i = 0; i < data.length; i += CHUNK) {
-		const end = Math.min(i + CHUNK, data.length)
-		let binary = ''
-		for (let j = i; j < end; j++) {
-			binary += String.fromCharCode(data[j])
-		}
-		parts.push(binary)
+	if (typeof Buffer !== 'undefined') {
+		return Buffer.from(data.buffer, data.byteOffset, data.byteLength).toString('base64')
 	}
-	return btoa(parts.join(''))
+	const len = data.length
+	if (len === 0) return ''
+	const out = new Uint8Array(Math.ceil(len / 3) * 4)
+	let outIdx = 0
+	let i = 0
+	const fullEnd = len - (len % 3)
+	while (i < fullEnd) {
+		const n = (data[i] << 16) | (data[i + 1] << 8) | data[i + 2]
+		out[outIdx++] = BASE64_ALPHABET[(n >>> 18) & 63]
+		out[outIdx++] = BASE64_ALPHABET[(n >>> 12) & 63]
+		out[outIdx++] = BASE64_ALPHABET[(n >>> 6) & 63]
+		out[outIdx++] = BASE64_ALPHABET[n & 63]
+		i += 3
+	}
+	const rem = len - fullEnd
+	if (rem === 1) {
+		const n = data[i]
+		out[outIdx++] = BASE64_ALPHABET[n >>> 2]
+		out[outIdx++] = BASE64_ALPHABET[(n << 4) & 63]
+		out[outIdx++] = 61 // '='
+		out[outIdx++] = 61
+	} else if (rem === 2) {
+		const n = (data[i] << 8) | data[i + 1]
+		out[outIdx++] = BASE64_ALPHABET[n >>> 10]
+		out[outIdx++] = BASE64_ALPHABET[(n >>> 4) & 63]
+		out[outIdx++] = BASE64_ALPHABET[(n << 2) & 63]
+		out[outIdx++] = 61
+	}
+	return ASCII_DECODER.decode(out)
 }
 
 export interface PingResult {
