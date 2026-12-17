@@ -7,7 +7,7 @@ import * as path from 'node:path'
 import { webextEnv, recorded, MockWebExtEvent, MockNativePort } from '../helpers/webext-env.js'
 import { RangeServer, makeTestPayload } from '../helpers/range-server.js'
 import { TaskData, MultithreadedTaskData } from '../../src/common/task-data.js'
-import { nativeHostClient, PROTOCOL_VERSION } from '../../src/background/native-host-client.js'
+import { MAX_WRITE_CHUNK_BYTES, nativeHostClient, PROTOCOL_VERSION } from '../../src/background/native-host-client.js'
 
 webextEnv.enableWebRequestFetchBridge(true)
 
@@ -326,6 +326,113 @@ describe('DirectFile MultithreadedTask lifecycle & backpressure integration', ()
 		assert.equal(server.requests.length, 1)
 	})
 
+	it('discards pause-drain progress when reset happens during a write', async () => {
+		webextEnv.enableRealNativeHostBridge(true)
+		await webextEnv.setStorage({ destinationMode: 'explicitFolder', destinationPath: mkTmp() })
+		const payload = makeTestPayload(1024 * 1024)
+		server.setRoute('/reset-drain.bin', {
+			onRequest(_req, res) {
+				res.writeHead(200, { 'Content-Length': payload.length, 'Accept-Ranges': 'bytes' })
+				res.write(payload.subarray(0, 32 * 1024))
+				return true
+			},
+		})
+
+		let releaseWrite!: () => void
+		const writeGate = new Promise<void>(resolve => { releaseWrite = resolve })
+		let writeStarted = false
+		const originalWrite = nativeHostClient.writeChunk
+		nativeHostClient.writeChunk = async function (params) {
+			writeStarted = true
+			await writeGate
+			return originalWrite.call(this, params)
+		}
+		try {
+			const task = await Task.create({
+				...TaskData.default(), state: 'paused', url: server.url('/reset-drain.bin'),
+				filenameTemplate: 'reset-drain.bin', maxThreads: 1,
+			} as MultithreadedTaskData)
+			await task.start()
+			await waitUntil(() => [...(task as any).connections.keys()].some(conn => conn.bufferedBytes > 0))
+			task.pause()
+			await waitUntil(() => writeStarted)
+			task.reset()
+			releaseWrite()
+			await (task as any).flushBeforeRemove.sync(() => { })
+			assert.equal((task as any).currentSize, 0)
+
+			server.setRoute('/reset-drain.bin', { data: payload })
+			await task.start()
+			await waitUntil(() => task.data.state === 'completed' || task.data.state === 'failed')
+			assert.equal(task.data.state, 'completed', task.data.error ?? undefined)
+			assert.deepEqual(new Uint8Array(fs.readFileSync(task.data.completedFilePath!)), payload)
+		} finally {
+			releaseWrite()
+			nativeHostClient.writeChunk = originalWrite
+		}
+	})
+
+	it('keeps a slow range flush scheduled when a faster range fills a frame', async () => {
+		webextEnv.enableRealNativeHostBridge(true)
+		await webextEnv.setStorage({ destinationMode: 'explicitFolder', destinationPath: mkTmp() })
+		const frameSize = MAX_WRITE_CHUNK_BYTES
+		const payload = makeTestPayload(4 * frameSize)
+		let sendSlow!: () => void
+		let sendFast!: () => void
+		let finishSlow!: () => void
+		let finishFast!: () => void
+		let closedRanges = 0
+		server.setRoute('/mixed-speeds.bin', {
+			onRequest(req, res) {
+				const range = /^bytes=(\d+)-(\d+)$/.exec(String(req.headers.range))
+				if (!range) {
+					res.writeHead(200, { 'Content-Length': payload.length, 'Accept-Ranges': 'bytes' })
+					res.flushHeaders()
+					return true
+				}
+				const start = Number(range[1])
+				const end = Number(range[2]) + 1
+				res.writeHead(206, {
+					'Content-Range': `bytes ${start}-${end - 1}/${payload.length}`,
+				})
+				res.flushHeaders()
+				res.on('close', () => { closedRanges++ })
+				if (start) {
+					sendFast = () => res.write(payload.subarray(start, start + frameSize))
+					finishFast = () => res.write(payload.subarray(start + frameSize, end))
+				} else {
+					sendSlow = () => res.write(payload.subarray(0, 8 * 1024))
+					finishSlow = () => res.write(payload.subarray(8 * 1024, end))
+				}
+				return true
+			},
+		})
+		const task = await Task.create({
+			...TaskData.default(), state: 'paused', url: server.url('/mixed-speeds.bin'), maxThreads: 2,
+			minChunkSize: 1,
+		} as MultithreadedTaskData)
+		await task.start()
+		await waitUntil(() => Boolean(sendSlow) && Boolean(sendFast))
+		const slow = (task as any).connections.keys().next().value
+		const connectedAt = slow.lastTransferTime
+		sendSlow()
+		await waitUntil(() => slow.bufferedBytes > 0)
+		const timer = (task as any).directCoalesceTimer
+		assert.ok(timer)
+
+		sendFast()
+		const firstChunk = (task as any).firstChunk
+		await waitUntil(() => firstChunk.next.currentSize >= frameSize)
+		if (!firstChunk.currentSize) assert.equal((task as any).directCoalesceTimer, timer)
+		assert.ok(slow.lastTransferTime > connectedAt)
+		await waitUntil(() => firstChunk.currentSize === 8 * 1024)
+		// Leave both responses open after their final assigned byte.
+		finishSlow()
+		finishFast()
+		await waitUntil(() => closedRanges === 2 && task.data.state === 'completed')
+		assert.deepEqual(new Uint8Array(fs.readFileSync(task.data.completedFilePath!)), payload)
+	})
+
 	it('handles checksum mismatch and finalization failure recoverably and retries finalization after filename edit', async () => {
 		webextEnv.enableRealNativeHostBridge(true)
 		const destDir = mkTmp()
@@ -390,7 +497,7 @@ describe('DirectFile MultithreadedTask lifecycle & backpressure integration', ()
 	})
 
 	it('handles mid-transfer VOLUME_UNAVAILABLE cleanly and requires destination revalidation on resume', async () => {
-		const payload = makeTestPayload(256 * 1024)
+		const payload = makeTestPayload(1024 * 1024)
 		server.setRoute('/volume-drop.bin', { data: payload, acceptRanges: true, chunkSize: 32 * 1024 })
 		const destDir = mkTmp()
 		await webextEnv.setStorage({

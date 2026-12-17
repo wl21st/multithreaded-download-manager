@@ -1,14 +1,18 @@
 import { FilenameMetadata } from "../common/task-data.js";
 import { CriticalSection } from "../util/promise.js";
-import { concatTypedArray } from "../util/util.js";
 import { abortError, ReportedError } from "../util/error.js";
 import { parseContentDispositionFilename } from "./content-disposition.js";
 import { M } from "../util/webext/i18n.js";
 import { cryptoRandomString } from "../common/common.js";
 
+type ConnectionOptions = {
+	expectedSize?: number
+	expectedRange?: { start: number, end: number, totalSize: number }
+	requestSubstituteFilename?: boolean
+}
+
 type TypeOfConnection = {
-	new(request: Request, onFinish: () => void, options?:
-		{ expectedSize?: number, requestSubstituteFilename?: boolean }): Connection
+	new(request: Request, onFinish: () => void, options?: ConnectionOptions): Connection
 } & typeof Connection
 export interface ConnectionClass extends TypeOfConnection { }
 
@@ -60,9 +64,10 @@ export abstract class Connection {
 	private readonly referrer: string
 
 	constructor(request: Request, private readonly onFinish: () => void, {
-		expectedSize = undefined as number | undefined,
+		expectedSize,
+		expectedRange,
 		requestSubstituteFilename = false,
-	} = {}) {
+	}: ConnectionOptions = {}) {
 		const initId = Connection.nextInitId++
 		request.headers.set(connectionHeader, '' + initId)
 		connectionInitIdMap.set(initId, this)
@@ -103,7 +108,22 @@ export abstract class Connection {
 					contentDisposition = value
 				}
 			}
-			if (expectedSize !== undefined && (info.totalSize !== expectedSize)) {
+			const expectedBodySize = expectedRange ? expectedRange.end - expectedRange.start + 1 : expectedSize
+			if (expectedRange) {
+				const contentRange = response.headers.get('Content-Range')
+				const range = /^bytes (\d+)-(\d+)\/(\d+|\*)$/i.exec(contentRange ?? '')
+				const encoding = response.headers.get('Content-Encoding')
+				if (response.status !== 206 || !range ||
+					Number(range[1]) !== expectedRange.start || Number(range[2]) !== expectedRange.end ||
+					(range[3] !== '*' && Number(range[3]) !== expectedRange.totalSize) ||
+					(encoding && encoding.toLowerCase() !== 'identity')) {
+					throw Connection.toFatal(new ReportedError(M.e_sizeError, contentRange ?? response.status))
+				}
+				if (!response.headers.has('Content-Length')) {
+					info.totalSize = expectedBodySize
+				}
+			}
+			if (expectedBodySize !== undefined && info.totalSize !== expectedBodySize) {
 				throw Connection.toFatal(new ReportedError(M.e_sizeError, info.totalSize))
 			}
 			if (requestSubstituteFilename) {
@@ -118,7 +138,7 @@ export abstract class Connection {
 
 	protected onResponse(_response: Response) { }
 
-	protected pendingData: Uint8Array[] = []
+	private readonly pendingData: { data: Uint8Array, receivedAt: number }[] = []
 	protected done = false
 	private _bufferedBytes = 0
 	private bufferPaused = false
@@ -127,7 +147,9 @@ export abstract class Connection {
 	onDataAvailable?: () => void
 
 	get bufferedBytes() { return this._bufferedBytes }
+	get bufferedSince() { return this.pendingData[0]?.receivedAt ?? Infinity }
 	get isPaused() { return this.paused }
+	get isDone() { return this.done }
 
 	setPaused(paused: boolean) {
 		this.externalPaused = paused
@@ -138,6 +160,7 @@ export abstract class Connection {
 		const next = this.externalPaused || this.bufferPaused
 		if (next === this.paused) return
 		this.paused = next
+		if (!next && this.lastTransferTime !== undefined) this.lastTransferTime = performance.now()
 		this.onPauseChanged(next)
 	}
 
@@ -145,7 +168,8 @@ export abstract class Connection {
 
 	protected enqueuePendingData(chunk: Uint8Array) {
 		if (!chunk.byteLength) return
-		this.pendingData.push(chunk)
+		const receivedAt = this.lastTransferTime = performance.now()
+		this.pendingData.push({ data: chunk, receivedAt })
 		this._bufferedBytes += chunk.byteLength
 		if (this._bufferedBytes >= MAX_CONNECTION_BUFFER_BYTES) {
 			this.bufferPaused = true
@@ -157,28 +181,45 @@ export abstract class Connection {
 	prepare(): void | Promise<void> { }
 
 	read(maxBytes?: number) {
-		const result = concatTypedArray(this.pendingData)
-		if (result && result.length) {
-			if (maxBytes !== undefined && maxBytes > 0 && result.length > maxBytes) {
-				const slice = result.slice(0, maxBytes)
-				const remainder = result.subarray(maxBytes)
-				this.pendingData = [remainder]
-				this._bufferedBytes = remainder.byteLength
-				if (this._bufferedBytes <= CONNECTION_LOW_WATER_BYTES && this.bufferPaused) {
-					this.bufferPaused = false
-					this.applyPauseState()
-				}
-				return slice
-			}
-			this.pendingData = []
-			this._bufferedBytes = 0
-			if (this.bufferPaused) {
-				this.bufferPaused = false
-				this.applyPauseState()
-			}
-			return result
+		if (!this._bufferedBytes) {
+			return this.done ? undefined : new Uint8Array()
 		}
-		return this.done ? undefined : new Uint8Array()
+		const size = maxBytes !== undefined && maxBytes > 0 ? Math.min(maxBytes, this._bufferedBytes) : this._bufferedBytes
+		const first = this.pendingData[0]
+		let result: Uint8Array
+		if (first.data.byteLength === size) {
+			result = first.data
+			this.pendingData.shift()
+		} else if (first.data.byteLength > size) {
+			result = first.data.subarray(0, size)
+			first.data = first.data.subarray(size)
+		} else {
+			result = new Uint8Array(size)
+			let offset = 0
+			let consumed = 0
+			while (offset < size) {
+				const entry = this.pendingData[consumed]
+				const { data } = entry
+				const need = size - offset
+				if (data.byteLength <= need) {
+					result.set(data, offset)
+					offset += data.byteLength
+					consumed++
+				} else {
+					result.set(data.subarray(0, need), offset)
+					entry.data = data.subarray(need)
+					offset += need
+				}
+			}
+			if (consumed === this.pendingData.length) this.pendingData.length = 0
+			else this.pendingData.splice(0, consumed)
+		}
+		this._bufferedBytes -= size
+		if (this.bufferPaused && this._bufferedBytes <= CONNECTION_LOW_WATER_BYTES) {
+			this.bufferPaused = false
+			this.applyPauseState()
+		}
+		return result
 	}
 
 	abort() { this.controller.abort() }
@@ -239,7 +280,7 @@ browser.webRequest.onCompleted.addListener(onRequestStopped, connectionRequestFi
 export class StreamsConnection extends Connection {
 	static readonly isAvailable = 'ReadableStream' in window && 'body' in Response.prototype
 
-	private reader?: ReadableStreamReader<Uint8Array>
+	private reader?: ReadableStreamDefaultReader<Uint8Array>
 	private readonly criticalSection = new CriticalSection
 
 	protected onResponse({ body }: Response) {

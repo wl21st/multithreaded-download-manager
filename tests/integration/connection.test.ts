@@ -66,29 +66,50 @@ describe('Connection / StreamsConnection integration', () => {
 		assert.equal(finished, false) // onFinish runs on webRequest stop event
 	})
 
-	it('performs 206 Partial Content range reads cleanly', async () => {
+	it('reads a bounded 206 response without a Content-Length header', async () => {
 		const payload = makeTestPayload(4096)
 		server.setRoute('/range.bin', {
 			data: payload,
 			acceptRanges: true,
 			chunkSize: 256,
+			omitContentLength: true,
 		})
 
 		const conn = new StreamsConnection(
 			new Request(server.url('/range.bin'), {
-				headers: { Range: 'bytes=1000-' },
+				headers: { Range: 'bytes=1000-1999' },
 			}),
 			() => { },
-			{ expectedSize: 3096 }
+			{ expectedRange: { start: 1000, end: 1999, totalSize: payload.length } }
 		)
 		const info = await conn.info
 		assert.ok(info)
-		assert.equal(info.totalSize, 3096)
+		assert.equal(info.totalSize, 1000)
 		assert.equal(info.acceptRanges, true)
 
 		const received = await readAllFromConnection(conn)
-		assert.deepEqual(received, payload.subarray(1000))
-		assert.equal(server.requests[0].headers.range, 'bytes=1000-')
+		assert.deepEqual(received, payload.subarray(1000, 2000))
+		assert.equal(server.requests[0].headers.range, 'bytes=1000-1999')
+	})
+
+	it('rejects a partial response whose offsets differ from the request', async () => {
+		server.setRoute('/wrong-range.bin', {
+			onRequest(_req, res) {
+				res.writeHead(206, { 'Content-Range': 'bytes 1001-2000/4096', 'Content-Length': 1000 })
+				res.end(makeTestPayload(1000))
+				return true
+			},
+		})
+
+		const conn = new StreamsConnection(
+			new Request(server.url('/wrong-range.bin'), { headers: { Range: 'bytes=1000-1999' } }),
+			() => { },
+			{ expectedRange: { start: 1000, end: 1999, totalSize: 4096 } }
+		)
+		assert.equal(await conn.info, undefined)
+		assert.ok(conn.error)
+		assert.equal(Connection.isFatal(conn.error), true)
+		assert.equal(conn.bufferedBytes, 0)
 	})
 
 	it('treats expectedSize mismatch as a fatal ReportedError', async () => {

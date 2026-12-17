@@ -724,10 +724,14 @@ describe('Background queue limits & lifecycle integration', () => {
 
 	it('rechecks queued URL edits in-place and drains or drains-on-release on live settings updates while ignoring invalid updates (3.3, 3.4)', async () => {
 		const payload = makeTestPayload(512)
-		const deferredResponses: (() => void)[] = []
+		const deferredResponses = new Map<string, () => void>()
+		const respond = (p: string) => {
+			deferredResponses.get(p)!()
+			deferredResponses.delete(p)
+		}
 		for (const p of ['/h1.bin', '/h2.bin', '/edit.bin', '/c1.bin', '/c2.bin', '/c3.bin', '/c4.bin']) {
 			multiServer.routes.set(p, (_req, res) => {
-				deferredResponses.push(() => {
+				deferredResponses.set(p, () => {
 					res.writeHead(200, { 'Content-Length': String(payload.length), 'Accept-Ranges': 'none' })
 					res.end(payload)
 				})
@@ -764,9 +768,9 @@ describe('Background queue limits & lifecycle integration', () => {
 		await waitUntil(() => tQueuedEdit.data.state === 'downloading')
 
 		// Drain those two
-		await waitUntil(() => deferredResponses.length === 2)
-		deferredResponses.shift()!()
-		deferredResponses.shift()!()
+		await waitUntil(() => deferredResponses.has('/h1.bin') && deferredResponses.has('/edit.bin'))
+		respond('/h1.bin')
+		respond('/edit.bin')
 		await waitUntil(() => tHostA.data.state === 'completed' && tQueuedEdit.data.state === 'completed')
 
 		// Live settings updates: invalid update rejected, raising/removing starts queued, lowering drains existing work
@@ -834,22 +838,22 @@ describe('Background queue limits & lifecycle integration', () => {
 		assert.equal(c3.data.state, 'downloading')
 
 		// Complete c1 (active drops 3 -> 2): still >= 1, c4 stays queued
-		await waitUntil(() => deferredResponses.length >= 3)
-		deferredResponses.shift()!()
+		await waitUntil(() => deferredResponses.has('/c1.bin') && deferredResponses.has('/c2.bin') && deferredResponses.has('/c3.bin'))
+		respond('/c1.bin')
 		await waitUntil(() => c1.data.state === 'completed')
 		assert.equal(c4.data.state, 'queued')
 
 		// Complete c2 (active drops 2 -> 1): still >= 1, c4 stays queued
-		deferredResponses.shift()!()
+		respond('/c2.bin')
 		await waitUntil(() => c2.data.state === 'completed')
 		assert.equal(c4.data.state, 'queued')
 
 		// Complete c3 (active drops 1 -> 0 < 1): c4 starts!
-		deferredResponses.shift()!()
+		respond('/c3.bin')
 		await waitUntil(() => c3.data.state === 'completed')
 		await waitUntil(() => c4.data.state === 'downloading')
-		await waitUntil(() => deferredResponses.length === 1)
-		deferredResponses.shift()!()
+		await waitUntil(() => deferredResponses.has('/c4.bin'))
+		respond('/c4.bin')
 		await waitUntil(() => c4.data.state === 'completed')
 	})
 })

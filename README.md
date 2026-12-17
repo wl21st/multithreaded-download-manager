@@ -18,13 +18,16 @@ Build the unpacked extension into `dist/`:
 npm run build   # or: make build
 ```
 
-Run type-checking, the unit and integration test suite, or all checks together:
+Run type-checking, source lint, the unit and integration tests, or all checks together:
 
 ```sh
 npm run typecheck   # or: make typecheck
+npm run lint
 npm test            # or: make test
-npm run check       # or: make check (typecheck + test + build)
+npm run check       # or: make check (typecheck + lint + test + build)
 ```
+
+Source lint checks TypeScript promise handling against a checked-in baseline. After fixing existing violations, run `npm run lint -- --prune-suppressions` to shrink the baseline.
 
 Create and verify a versioned unsigned XPI package (`multithreaded-download-manager-<version>.unsigned.xpi`, requires `zip` or `7z`):
 

@@ -17,6 +17,8 @@ const SOURCE_FILES = [
 	'README.md',
 	'REVIEWER_GUIDE.md',
 	'build.js',
+	'eslint.config.mjs',
+	'eslint-suppressions.json',
 	'package.json',
 	'package-lock.json',
 	'tsconfig.json',

@@ -2,7 +2,7 @@ import { SimpleStorage } from "../util/storage.js";
 import { ReportedError } from "../util/error.js";
 import { ChunkStorage } from "./chunk-storage-base.js";
 import { MutableFileChunkStorage } from "./chunk-storage.js";
-import { DIRECT_MAX_WRITE_FRAME_BYTES, DirectFileChunkStorage } from "./direct-chunk-storage.js";
+import { DirectFileChunkStorage } from "./direct-chunk-storage.js";
 import { createTaskDestinationSnapshot, resolveGlobalDestination } from "./destination.js";
 import { NativeHostClient, NativeHostError, nativeHostClient } from "./native-host-client.js";
 
@@ -81,10 +81,11 @@ export async function streamLegacyTaskToDirectStorage(params: {
 	let copiedBytes = 0
 	try {
 		await directStorage.openForTransfer({ isResume: false, expectedTotalSize: params.totalSize })
+		const frameBytes = directStorage.maxWriteFrameBytes
 		if (params.storageAPI === 'SegmentedFile') {
 			for await (const seg of iterateSegmentedLegacySlices(params.taskId)) {
-				for (let pos = 0; pos < seg.size; pos += DIRECT_MAX_WRITE_FRAME_BYTES) {
-					const end = Math.min(seg.size, pos + DIRECT_MAX_WRITE_FRAME_BYTES)
+				for (let pos = 0; pos < seg.size; pos += frameBytes) {
+					const end = Math.min(seg.size, pos + frameBytes)
 					const bytes = await seg.readBytes(pos, end)
 					await directStorage.writeFrame(seg.offset + pos, bytes)
 					copiedBytes += bytes.byteLength
@@ -105,8 +106,8 @@ export async function streamLegacyTaskToDirectStorage(params: {
 				let offset = start
 				for await (const buf of legacyStorage.readSlices(start + length, start)) {
 					const arr = new Uint8Array(buf)
-					for (let pos = 0; pos < arr.byteLength; pos += DIRECT_MAX_WRITE_FRAME_BYTES) {
-						const slice = arr.subarray(pos, pos + DIRECT_MAX_WRITE_FRAME_BYTES)
+					for (let pos = 0; pos < arr.byteLength; pos += frameBytes) {
+						const slice = arr.subarray(pos, pos + frameBytes)
 						await directStorage.writeFrame(offset, slice)
 						offset += slice.byteLength
 						copiedBytes += slice.byteLength

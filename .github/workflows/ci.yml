@@ -22,6 +22,8 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run typecheck
+      - name: Lint TypeScript
+        run: npm run lint
       - run: npm test
       - run: npm run package
       - run: npm run package:source

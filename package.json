@@ -6,12 +6,13 @@
 		"package": "node build.js --xpi",
 		"package:7z": "node build.js --xpi --7z",
 		"package:source": "node scripts/package-source.cjs",
+		"lint": "node -e \"require('./build.js').buildMessages()\" && eslint \"src/**/*.ts\" --max-warnings=0",
 		"lint:ext": "web-ext lint -s dist --self-hosted --warnings-as-errors",
 		"sign:unlisted": "node scripts/sign-firefox.cjs",
 		"typecheck": "node tests/prepare-test.cjs && tsc --noEmit && tsc -p tsconfig.test.json --noEmit",
 		"test:build": "node tests/prepare-test.cjs && tsc -p tsconfig.test.json && node tests/prepare-test.cjs --post",
 		"test": "npm run test:build && node --test \".test-dist/tests/**/*.test.js\"",
-		"check": "npm run typecheck && npm test && npm run build",
+		"check": "npm run typecheck && npm run lint && npm test && npm run build",
 		"helper:install": "node native-host/install.mjs --install",
 		"helper:verify": "node native-host/install.mjs --verify",
 		"helper:uninstall": "node native-host/install.mjs --uninstall"
@@ -21,10 +22,12 @@
 	},
 	"devDependencies": {
 		"cson": "^7.20.0",
+		"eslint": "^10.17.0",
 		"fake-indexeddb": "^6.2.8",
 		"pug": "^3.0.4",
 		"stylus": "^0.63.0",
-		"typescript": "^4.7.4"
+		"typescript": "^4.9.5",
+		"typescript-eslint": "^8.76.0"
 	},
 	"overrides": {
 		"stylus": {

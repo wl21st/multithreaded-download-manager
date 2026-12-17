@@ -99,6 +99,12 @@ describe('End-to-end direct-to-disk download lifecycle (real native-host/host.mj
 
 		// Let threads download part of the file, then pause and wait for durable checkpoint
 		await waitUntil(() => task.data.totalSize === payload.length && task.data.destination !== undefined)
+		const ranges = () => server.requests.flatMap(request =>
+			typeof request.headers.range === 'string' ? [request.headers.range] : [])
+		await waitUntil(() => ranges().length === 4)
+		const segmentSize = payload.length / 4
+		assert.deepEqual(ranges().sort(), Array.from({ length: 4 }, (_, i) =>
+			`bytes=${i * segmentSize}-${(i + 1) * segmentSize - 1}`).sort())
 		await new Promise(r => setTimeout(r, 40))
 		task.pause()
 		assert.equal(task.data.state, 'paused')
@@ -135,6 +141,9 @@ describe('End-to-end direct-to-disk download lifecycle (real native-host/host.mj
 		reloaded.start()
 
 		await waitUntil(() => reloaded.data.state === 'completed')
+		const resumedRanges = ranges().slice(4)
+		assert.ok(resumedRanges.length > 0)
+		assert.ok(resumedRanges.every(range => /^bytes=\d+-\d+$/.test(range)))
 		assert.ok(reloaded.data.completedFilePath)
 		assert.equal(path.basename(reloaded.data.completedFilePath!), '测试视频_🚀_001.bin')
 		assert.equal(fs.readFileSync(existingCollision, 'utf8'), 'original-user-file')

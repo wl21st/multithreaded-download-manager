@@ -365,6 +365,7 @@ export function createHostOperations(deps = {}) {
 			metaPath,
 			committedRanges,
 			partialSize,
+			maxWriteChunkBytes: MAX_WRITE_CHUNK_BYTES,
 		}
 	}
 
@@ -377,9 +378,9 @@ export function createHostOperations(deps = {}) {
 	}
 
 	async function writeChunk(params) {
-		const { taskUuid, offset, dataBase64 } = params
+		const { taskUuid, offset, dataBase64, dataBuffer } = params
 		const session = getActiveSession(taskUuid)
-		const buf = Buffer.from(dataBase64, 'base64')
+		const buf = Buffer.isBuffer(dataBuffer) ? dataBuffer : Buffer.from(dataBase64, 'base64')
 		if (buf.length > MAX_WRITE_CHUNK_BYTES) {
 			throw new HostError(ERROR_CODES.INVALID_REQUEST, `Chunk size ${buf.length} exceeds ${MAX_WRITE_CHUNK_BYTES} bytes`)
 		}
