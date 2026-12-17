@@ -872,7 +872,9 @@ export class MultithreadedTask extends Task<MultithreadedTaskData> {
 				// on the largest partial frame so acknowledgments can resume reads.
 				if (this.directBackpressurePaused && !this.directWrites.size && fullest) {
 					const budget = this.directWriteBudget(directStorage)
-					if (budget > 0) pumpedAny = this.pumpDirectConnection(fullest, this.connections.get(fullest)!, budget)
+					if (budget > 0) {
+						pumpedAny = this.pumpDirectConnection(fullest, this.connections.get(fullest)!, budget) || pumpedAny
+					}
 				}
 				this.syncDirectProgress()
 
