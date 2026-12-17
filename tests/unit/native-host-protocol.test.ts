@@ -46,6 +46,23 @@ describe('native-host protocol & framing', () => {
 		assert.deepEqual(decoded[0], payload)
 	})
 
+	it('assembles many fragments and keeps the trailing partial frame for the next push', async () => {
+		const { FrameDecoder, encodeFrame } = await loadProtocol()
+		const decoder = new FrameDecoder()
+		const payload = { data: 'x'.repeat(256 * 1024) }
+		const frame = encodeFrame(payload)
+		const next = encodeFrame({ reqId: 'next' })
+		const last = encodeFrame({ reqId: 'last' })
+		const tailOffset = frame.length - 10
+		for (let i = 0; i < tailOffset; i += 4) {
+			assert.deepEqual(decoder.push(frame.subarray(i, Math.min(i + 4, tailOffset))), [])
+		}
+		assert.deepEqual(decoder.push(Buffer.concat([
+			frame.subarray(tailOffset), next, last.subarray(0, 3),
+		])), [payload, { reqId: 'next' }])
+		assert.deepEqual(decoder.push(last.subarray(3)), [{ reqId: 'last' }])
+	})
+
 	it('rejects oversized frames, protocol mismatches, unsupported commands, oversized chunks, and lone surrogates/NUL', async () => {
 		const {
 			FrameDecoder,

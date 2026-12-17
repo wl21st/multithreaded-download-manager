@@ -1,6 +1,5 @@
 import { FilenameMetadata } from "../common/task-data.js";
 import { CriticalSection } from "../util/promise.js";
-import { concatTypedArray } from "../util/util.js";
 import { abortError, ReportedError } from "../util/error.js";
 import { parseContentDispositionFilename } from "./content-disposition.js";
 import { M } from "../util/webext/i18n.js";
@@ -118,7 +117,7 @@ export abstract class Connection {
 
 	protected onResponse(_response: Response) { }
 
-	protected pendingData: Uint8Array[] = []
+	private readonly pendingData: { data: Uint8Array, receivedAt: number }[] = []
 	protected done = false
 	private _bufferedBytes = 0
 	private bufferPaused = false
@@ -127,6 +126,7 @@ export abstract class Connection {
 	onDataAvailable?: () => void
 
 	get bufferedBytes() { return this._bufferedBytes }
+	get bufferedSince() { return this.pendingData[0]?.receivedAt ?? Infinity }
 	get isPaused() { return this.paused }
 	get isDone() { return this.done }
 
@@ -139,6 +139,7 @@ export abstract class Connection {
 		const next = this.externalPaused || this.bufferPaused
 		if (next === this.paused) return
 		this.paused = next
+		if (!next && this.lastTransferTime !== undefined) this.lastTransferTime = performance.now()
 		this.onPauseChanged(next)
 	}
 
@@ -146,7 +147,8 @@ export abstract class Connection {
 
 	protected enqueuePendingData(chunk: Uint8Array) {
 		if (!chunk.byteLength) return
-		this.pendingData.push(chunk)
+		const receivedAt = this.lastTransferTime = performance.now()
+		this.pendingData.push({ data: chunk, receivedAt })
 		this._bufferedBytes += chunk.byteLength
 		if (this._bufferedBytes >= MAX_CONNECTION_BUFFER_BYTES) {
 			this.bufferPaused = true
@@ -158,46 +160,40 @@ export abstract class Connection {
 	prepare(): void | Promise<void> { }
 
 	read(maxBytes?: number) {
-		if (!this._bufferedBytes || !this.pendingData.length) {
+		if (!this._bufferedBytes) {
 			return this.done ? undefined : new Uint8Array()
 		}
+		const size = maxBytes !== undefined && maxBytes > 0 ? Math.min(maxBytes, this._bufferedBytes) : this._bufferedBytes
+		const first = this.pendingData[0]
 		let result: Uint8Array
-		if (maxBytes === undefined || maxBytes <= 0 || maxBytes >= this._bufferedBytes) {
-			result = this.pendingData.length === 1
-				? this.pendingData[0]
-				: concatTypedArray(this.pendingData)!
-			this.pendingData = []
-			this._bufferedBytes = 0
-		} else if (this.pendingData[0].byteLength === maxBytes) {
-			result = this.pendingData.shift()!
-			this._bufferedBytes -= maxBytes
-		} else if (this.pendingData[0].byteLength > maxBytes) {
-			const head = this.pendingData[0]
-			result = head.subarray(0, maxBytes)
-			this.pendingData[0] = head.subarray(maxBytes)
-			this._bufferedBytes -= maxBytes
+		if (first.data.byteLength === size) {
+			result = first.data
+			this.pendingData.shift()
+		} else if (first.data.byteLength > size) {
+			result = first.data.subarray(0, size)
+			first.data = first.data.subarray(size)
 		} else {
-			result = new Uint8Array(maxBytes)
+			result = new Uint8Array(size)
 			let offset = 0
 			let consumed = 0
-			while (offset < maxBytes && consumed < this.pendingData.length) {
-				const head = this.pendingData[consumed]
-				const need = maxBytes - offset
-				if (head.byteLength <= need) {
-					result.set(head, offset)
-					offset += head.byteLength
+			while (offset < size) {
+				const entry = this.pendingData[consumed]
+				const { data } = entry
+				const need = size - offset
+				if (data.byteLength <= need) {
+					result.set(data, offset)
+					offset += data.byteLength
 					consumed++
 				} else {
-					result.set(head.subarray(0, need), offset)
-					this.pendingData[consumed] = head.subarray(need)
+					result.set(data.subarray(0, need), offset)
+					entry.data = data.subarray(need)
 					offset += need
 				}
 			}
-			if (consumed > 0) {
-				this.pendingData.splice(0, consumed)
-			}
-			this._bufferedBytes -= offset
+			if (consumed === this.pendingData.length) this.pendingData.length = 0
+			else this.pendingData.splice(0, consumed)
 		}
+		this._bufferedBytes -= size
 		if (this.bufferPaused && this._bufferedBytes <= CONNECTION_LOW_WATER_BYTES) {
 			this.bufferPaused = false
 			this.applyPauseState()

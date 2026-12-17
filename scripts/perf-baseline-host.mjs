@@ -18,19 +18,17 @@ function encodeFrame(obj) {
 
 function getChildCpuMs(pid) {
 	try {
-		const out = execFileSync('ps', ['-p', String(pid), '-o', 'time='], { encoding: 'utf8' }).trim()
-		// macOS / BSD ps `time=` format: MM:SS.ss or HH:MM:SS
-		const parts = out.split(':')
-		if (parts.length === 2) {
-			return (Number(parts[0]) * 60 + Number(parts[1])) * 1000
-		}
-		if (parts.length === 3) {
-			return (Number(parts[0]) * 3600 + Number(parts[1]) * 60 + Number(parts[2])) * 1000
-		}
+		const out = execFileSync('ps', ['-p', String(pid), '-o', 'time='], {
+			encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'],
+		}).trim()
+		// Whole-second counters cannot measure these short scenarios reliably.
+		const match = /^(?:(\d+):)?(\d+):(\d+\.\d+)$/.exec(out)
+		if (!match) return undefined
+		const [, hours = '0', minutes, seconds] = match
+		return (Number(hours) * 3600 + Number(minutes) * 60 + Number(seconds)) * 1000
 	} catch {
-		// Process may have exited
+		return undefined
 	}
-	return 0
 }
 
 async function runScenario({ name, chunkBytes, totalBytesPerTask, concurrency }) {
@@ -126,8 +124,6 @@ async function runScenario({ name, chunkBytes, totalBytesPerTask, concurrency })
 
 		const elapsedMs = Number(process.hrtime.bigint() - startNs) / 1e6
 		const cpuAfterMs = getChildCpuMs(child.pid)
-		const cpuDeltaMs = Math.max(0, cpuAfterMs - cpuBeforeMs)
-		const cpuPct = elapsedMs > 0 ? (cpuDeltaMs / elapsedMs) * 100 : 0
 
 		for (let t = 0; t < taskUuids.length; t++) {
 			await request('finalizeTask', {
@@ -146,7 +142,13 @@ async function runScenario({ name, chunkBytes, totalBytesPerTask, concurrency })
 		console.log(`  Concurrency: ${concurrency} | Total: ${mb.toFixed(1)} MiB | Chunk: ${(chunkBytes / 1024).toFixed(0)} KiB`)
 		console.log(`  Elapsed: ${elapsedMs.toFixed(1)} ms | Throughput: ${mbPerSec.toFixed(2)} MB/s`)
 		console.log(`  Frames: ${totalFrames} (${framesPerSec.toFixed(1)} frames/s) | Avg bytes/frame: ${avgBytesPerFrame.toFixed(0)}`)
-		console.log(`  Host CPU time: ${cpuDeltaMs.toFixed(0)} ms (${cpuPct.toFixed(1)}% of 1 core)`)
+		if (cpuBeforeMs === undefined || cpuAfterMs === undefined || cpuAfterMs <= cpuBeforeMs || elapsedMs <= 0) {
+			console.log('  Host CPU time: unavailable')
+		} else {
+			const cpuDeltaMs = cpuAfterMs - cpuBeforeMs
+			const cpuPct = (cpuDeltaMs / elapsedMs) * 100
+			console.log(`  Host CPU time: ${cpuDeltaMs.toFixed(0)} ms (${cpuPct.toFixed(1)}% of 1 core)`)
+		}
 	} finally {
 		child.stdin.end()
 		await new Promise((resolve) => child.once('exit', resolve))

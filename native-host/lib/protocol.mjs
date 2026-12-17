@@ -142,17 +142,18 @@ export class FrameDecoder {
 	constructor(maxMessageBytes = MAX_MESSAGE_BYTES) {
 		this.maxMessageBytes = maxMessageBytes
 		this.chunks = []
+		this.head = 0
 		this.totalBytes = 0
 	}
 
 	readHeaderLength() {
-		const first = this.chunks[0]
+		const first = this.chunks[this.head]
 		if (first.length >= 4) {
 			return first.readUInt32LE(0)
 		}
 		const hdr = Buffer.allocUnsafe(4)
 		let filled = 0
-		for (let i = 0; i < this.chunks.length && filled < 4; i++) {
+		for (let i = this.head; i < this.chunks.length && filled < 4; i++) {
 			const c = this.chunks[i]
 			const take = Math.min(4 - filled, c.length)
 			c.copy(hdr, filled, 0, take)
@@ -163,13 +164,13 @@ export class FrameDecoder {
 
 	consumePayload(msgLength) {
 		const frameBytes = 4 + msgLength
-		const first = this.chunks[0]
+		const first = this.chunks[this.head]
 		if (first.length >= frameBytes) {
 			const payloadBuf = first.subarray(4, frameBytes)
 			if (first.length === frameBytes) {
-				this.chunks.shift()
+				this.head++
 			} else {
-				this.chunks[0] = first.subarray(frameBytes)
+				this.chunks[this.head] = first.subarray(frameBytes)
 			}
 			this.totalBytes -= frameBytes
 			return payloadBuf
@@ -178,12 +179,12 @@ export class FrameDecoder {
 		// Skip 4-byte header across chunks
 		let skip = 4
 		while (skip > 0) {
-			const head = this.chunks[0]
+			const head = this.chunks[this.head]
 			if (head.length <= skip) {
 				skip -= head.length
-				this.chunks.shift()
+				this.head++
 			} else {
-				this.chunks[0] = head.subarray(skip)
+				this.chunks[this.head] = head.subarray(skip)
 				skip = 0
 			}
 		}
@@ -191,15 +192,15 @@ export class FrameDecoder {
 		const payloadBuf = Buffer.allocUnsafe(msgLength)
 		let offset = 0
 		while (offset < msgLength) {
-			const head = this.chunks[0]
+			const head = this.chunks[this.head]
 			const need = msgLength - offset
 			if (head.length <= need) {
 				head.copy(payloadBuf, offset)
 				offset += head.length
-				this.chunks.shift()
+				this.head++
 			} else {
 				head.copy(payloadBuf, offset, 0, need)
-				this.chunks[0] = head.subarray(need)
+				this.chunks[this.head] = head.subarray(need)
 				offset += need
 			}
 		}
@@ -214,28 +215,29 @@ export class FrameDecoder {
 		this.totalBytes += buf.length
 		const messages = []
 
-		while (this.totalBytes >= 4) {
-			const msgLength = this.readHeaderLength()
-			if (msgLength === 0 || msgLength > this.maxMessageBytes) {
-				this.chunks = []
-				this.totalBytes = 0
-				throw new HostError(
-					ERROR_CODES.INVALID_REQUEST,
-					`Invalid frame length ${msgLength} (max ${this.maxMessageBytes})`
-				)
+		try {
+			while (this.totalBytes >= 4) {
+				const msgLength = this.readHeaderLength()
+				if (msgLength === 0 || msgLength > this.maxMessageBytes) {
+					this.head = this.chunks.length
+					this.totalBytes = 0
+					throw new HostError(
+						ERROR_CODES.INVALID_REQUEST,
+						`Invalid frame length ${msgLength} (max ${this.maxMessageBytes})`
+					)
+				}
+				if (this.totalBytes < 4 + msgLength) break
+				const payloadBuf = this.consumePayload(msgLength)
+				try {
+					messages.push(JSON.parse(payloadBuf.toString('utf8')))
+				} catch (err) {
+					throw new HostError(ERROR_CODES.INVALID_REQUEST, `Malformed JSON frame: ${err.message}`)
+				}
 			}
-			if (this.totalBytes < 4 + msgLength) {
-				break
-			}
-			const payloadBuf = this.consumePayload(msgLength)
-			const text = payloadBuf.toString('utf8')
-			let parsed
-			try {
-				parsed = JSON.parse(text)
-			} catch (err) {
-				throw new HostError(ERROR_CODES.INVALID_REQUEST, `Malformed JSON frame: ${err.message}`)
-			}
-			messages.push(parsed)
+		} finally {
+			if (this.head === this.chunks.length) this.chunks.length = 0
+			else if (this.head) this.chunks = this.chunks.slice(this.head)
+			this.head = 0
 		}
 		return messages
 	}

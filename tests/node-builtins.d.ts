@@ -56,6 +56,7 @@ declare module 'node:http' {
 		statusCode: number
 		setHeader(name: string, value: string | number | readonly string[]): this
 		writeHead(statusCode: number, headers?: Record<string, string | number>): this
+		flushHeaders(): void
 		write(chunk: string | Uint8Array): boolean
 		end(data?: string | Uint8Array): void
 		destroy(error?: Error): void
