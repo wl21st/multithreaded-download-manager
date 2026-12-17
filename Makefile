@@ -59,7 +59,7 @@ test-smoke: build ## Run live headless Firefox filename smoke test (requires Fir
 generate-unicode: ## Regenerate src/common/filename-unicode.ts from Unicode data
 	$(PYTHON) scripts/generate-filename-unicode.py
 
-check: ## Run typecheck, tests, and extension build
+check: ## Run typecheck, source lint, tests, and extension build
 	$(NPM) run check
 
 helper-install: ## Install Firefox Native Messaging helper manifest

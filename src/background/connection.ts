@@ -263,7 +263,7 @@ browser.webRequest.onCompleted.addListener(onRequestStopped, connectionRequestFi
 export class StreamsConnection extends Connection {
 	static readonly isAvailable = 'ReadableStream' in window && 'body' in Response.prototype
 
-	private reader?: ReadableStreamReader<Uint8Array>
+	private reader?: ReadableStreamDefaultReader<Uint8Array>
 	private readonly criticalSection = new CriticalSection
 
 	protected onResponse({ body }: Response) {
