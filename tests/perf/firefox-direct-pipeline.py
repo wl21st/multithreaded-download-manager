@@ -47,22 +47,33 @@ class RangeHandler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         request_range = self.headers.get("Range")
         start = 0
+        end = len(PAYLOAD)
         if request_range:
-            match = re.fullmatch(r"bytes=(\d+)-", request_range)
-            if not match or int(match[1]) >= len(PAYLOAD):
+            match = re.fullmatch(r"bytes=(\d+)-(\d*)", request_range)
+            if not match:
                 self.send_error(416)
                 return
             start = int(match[1])
+            if match[2]:
+                end = min(end, int(match[2]) + 1)
+            if start >= end:
+                self.send_response(416)
+                self.send_header("Content-Range", f"bytes */{len(PAYLOAD)}")
+                self.end_headers()
+                return
         self.send_response(206 if request_range else 200)
         self.send_header("Content-Type", "application/octet-stream")
         self.send_header("Accept-Ranges", "bytes")
-        self.send_header("Content-Length", str(len(PAYLOAD) - start))
+        self.send_header("Content-Length", str(end - start))
         if request_range:
-            self.send_header("Content-Range", f"bytes {start}-{len(PAYLOAD) - 1}/{len(PAYLOAD)}")
+            self.send_header("Content-Range", f"bytes {start}-{end - 1}/{len(PAYLOAD)}")
         self.end_headers()
         try:
-            for offset in range(start, len(PAYLOAD), 32 * 1024):
-                self.wfile.write(PAYLOAD[offset:offset + 32 * 1024])
+            for offset in range(start, end, 32 * 1024):
+                data = PAYLOAD[offset:min(end, offset + 32 * 1024)]
+                self.wfile.write(data)
+                with self.server.payload_lock:
+                    self.server.payload_bytes += len(data)
                 time.sleep(0.001)
         except (BrokenPipeError, ConnectionResetError):
             pass
@@ -73,6 +84,11 @@ class RangeHandler(http.server.BaseHTTPRequestHandler):
 
 class RangeServer(http.server.ThreadingHTTPServer):
     request_queue_size = 128
+
+    def __init__(self, *args):
+        self.payload_lock = threading.Lock()
+        self.payload_bytes = 0
+        super().__init__(*args)
 
 
 def process_cpu(browser_pid, host_pid):
@@ -168,6 +184,8 @@ def main():
             try:
                 with webdriver.Firefox(options=options, service=service) as driver:
                     benchmark(driver, extension, destination, f"http://127.0.0.1:{server.server_port}")
+                    with server.payload_lock:
+                        print(f"Origin payload sent: {server.payload_bytes / 1024**2:.1f} MiB")
             finally:
                 server.shutdown()
 

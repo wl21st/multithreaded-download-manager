@@ -579,6 +579,7 @@ export class MultithreadedTask extends Task<MultithreadedTaskData> {
 		this.startTime = performance.now()
 		this.startSize = this.currentSize
 
+		let initialConnection: Connection | undefined
 		if (!this.firstChunk) {
 			const siteHandlerResult = this.siteHandlerInvoker.invoke(this.data.url)?.catch(error => {
 				if (!this.removed && this.activeLease === lease) this.fail(error)
@@ -621,7 +622,7 @@ export class MultithreadedTask extends Task<MultithreadedTaskData> {
 				Object.assign(newData, resolveFilename({ ...this.data, ...newData }))
 			this.update(newData)
 
-			this.setChunkConnection(this.firstChunk, conn)
+			initialConnection = conn
 			this.initialConnection = undefined
 
 			// spawn preallocation, to prevent invalid state
@@ -629,7 +630,7 @@ export class MultithreadedTask extends Task<MultithreadedTaskData> {
 			this.persistChunks()
 		}
 
-		this.adjustThreads()
+		this.adjustThreads(initialConnection)
 		this.lastFlushTime = performance.now()
 		this.lastFlushInterval = this.lastFlushIntervalScaled = Infinity
 		this.timer.start()
@@ -642,10 +643,13 @@ export class MultithreadedTask extends Task<MultithreadedTaskData> {
 			.catch(error => this.fail(error))
 	}
 
-	private createConnection(position: number, isInitial: boolean, lease = this.activeLease) {
+	private createConnection(position: number, isInitial: boolean, lease = this.activeLease, endExclusive = this.data.totalSize) {
 		this.logger.i(M('i_createConnection', position))
-		const headers: Record<string, string> =
-			position > 0 ? { Range: `bytes=${position}-`, } : {}
+		const totalSize = this.data.totalSize
+		const expectedRange = endExclusive !== undefined && totalSize !== undefined && (position > 0 || endExclusive < totalSize)
+			? { start: position, end: endExclusive - 1, totalSize } : undefined
+		const headers: Record<string, string> = expectedRange
+			? { Range: `bytes=${expectedRange.start}-${expectedRange.end}` } : {}
 		let { url } = this.data
 		try {
 			const o = new URL(url)
@@ -669,8 +673,8 @@ export class MultithreadedTask extends Task<MultithreadedTaskData> {
 					}
 				})
 			}, {
-			expectedSize: this.data.totalSize !== undefined ?
-				this.data.totalSize - position : undefined,
+			expectedSize: totalSize,
+			expectedRange,
 			requestSubstituteFilename: isInitial,
 		})
 		connection.info.then(() => {
@@ -684,7 +688,7 @@ export class MultithreadedTask extends Task<MultithreadedTaskData> {
 	}
 
 	private setChunkConnection(chunk: Chunk, connection = this.createConnection(
-		chunk.writer.startPosition + chunk.currentSize, false)) {
+		chunk.currentPosition, false, this.activeLease, chunk.next!.writer.startPosition)) {
 		this.connections.set(connection, chunk)
 		if (this.getDirectStorage()) {
 			connection.onDataAvailable = () => this.scheduleDirectPump()
@@ -817,8 +821,8 @@ export class MultithreadedTask extends Task<MultithreadedTaskData> {
 		let writtenData = receivedData
 		if (receivedData.byteLength > chunk.remainingSize) {
 			writtenData = receivedData.subarray(0, chunk.remainingSize)
-			connection.abort()
 		}
+		if (!connection.isDone && writtenData.byteLength === chunk.remainingSize) connection.abort()
 		chunk.currentSize += writtenData.byteLength
 		this.currentSize += writtenData.byteLength
 		this.updatedChunks.add(chunk)
@@ -927,8 +931,8 @@ export class MultithreadedTask extends Task<MultithreadedTaskData> {
 		let writtenData = receivedData
 		if (receivedData.byteLength > chunk.remainingSize) {
 			writtenData = receivedData.slice(0, chunk.remainingSize)
-			connection.abort()
 		}
+		if (!connection.isDone && writtenData.byteLength === chunk.remainingSize) connection.abort()
 		chunk.currentSize += writtenData.byteLength
 		this.currentSize += writtenData.byteLength
 		this.updatedChunks.add(chunk)
@@ -1009,67 +1013,62 @@ export class MultithreadedTask extends Task<MultithreadedTaskData> {
 		if (directStorage) this.syncDirectProgress()
 	}
 
-	private adjustThreads() {
+	private adjustThreads(initialConnection?: Connection) {
 		assert(this.data.state == 'downloading' && this.firstChunk && this.lastChunk)
-		if (this.currentMaxThreads > this.connections.size)
-			this.addThreads()
+		if (initialConnection && (!this.data.canResume || !this.firstChunk.remainingSize)) {
+			this.setChunkConnection(this.firstChunk, initialConnection)
+		} else if (this.data.canResume && this.currentMaxThreads > this.connections.size) {
+			this.addThreads(initialConnection)
+		}
 		if (!this.connections.size) void this.saveFile()
 	}
 
-	private addThreads() {
-		if (!this.data.canResume) return
-		let quota = this.currentMaxThreads - this.connections.size
-		if (quota <= 0) return
-
-		// first fill all the gaps
-		const gaps = [] as { size: number, chunk: Chunk }[]
-		const progressingChunks = new Set(this.connections.values())
-		for (const chunk of this.getChunks())
-			if (!progressingChunks.has(chunk) && chunk.remainingSize)
-				gaps.push({ size: chunk.remainingSize, chunk })
-		for (let i = 0; i < gaps.length && quota; i++)
-			this.setChunkConnection(gaps[i].chunk), quota--
-		if (quota <= 0) return
-
-		// then divide existing chunks
-		const divisibles = [...this.connections.values()].map(chunk =>
-			({ size: chunk.remainingSize, chunk, count: 0 })).filter(v => v.size)
-		if (!divisibles.length) return
-		divisibles.sort((v0, v1) => v1.size - v0.size)
-
-		const totalSize = divisibles.map(v => v.size).reduce((v0, v1) => v0 + v1)
-		// (quota + gaps.length) is the number of the divided spaces
-		// try to evenly distribute totalSize
-		const invertSpaceSize = (quota + divisibles.length) / totalSize
-		for (const divisible of divisibles) {
-			divisible.count = Math.floor(divisible.size * invertSpaceSize - 1)
-			quota -= divisible.count
+	private addThreads(initialConnection?: Connection) {
+		const slots = this.currentMaxThreads - this.connections.size
+		const activeChunks = new Set(this.connections.values())
+		const gaps: { chunk: Chunk, parts: number }[] = []
+		for (const chunk of this.getChunks()) {
+			if (activeChunks.has(chunk) || !chunk.remainingSize) continue
+			gaps.push({ chunk, parts: 1 })
+			if (gaps.length === slots) break
 		}
 
-		// adjust the floored numbers to keep the sum.
-		for (let i = divisibles.length; i-- > 0 && quota > 0;)
-			++divisibles[i].count, --quota
-
-		let minChunkSize = this.data.minChunkSize * 1024
+		let minChunkSize = Math.max(1, this.data.minChunkSize * 1024)
 		if (S.dynamicMinChunkSize) {
 			minChunkSize = Math.max(minChunkSize, (this.averageSpeed || 0) *
 				(this.cachedConnectionTimes.average() / 1000))
 		}
-		for (const divisible of divisibles) {
-			// avoid too small chunks
-			let spaceSize
-			do {
-				spaceSize = Math.floor(divisible.size / (divisible.count + 1))
-				if (spaceSize > 0 && spaceSize >= minChunkSize) break
-				divisible.count--
-			} while (divisible.count > 0)
-			let { chunk } = divisible
-			let position = chunk.currentPosition
-			for (let i = 0; i < divisible.count; i++) {
-				position += spaceSize
-				chunk = new Chunk(chunk, this.chunkStorage.writer(position))
-				this.setChunkConnection(chunk)
+		// Only split gaps. A request that is already in flight owns its full assigned range.
+		for (let slot = gaps.length; slot < slots; slot++) {
+			let largest: typeof gaps[number] | undefined
+			let largestPartSize = minChunkSize
+			for (const gap of gaps) {
+				const partSize = Math.floor(gap.chunk.remainingSize / (gap.parts + 1))
+				if (partSize < largestPartSize) continue
+				largest = gap
+				largestPartSize = partSize
 			}
+			if (!largest) break
+			largest.parts++
+		}
+
+		const chunks: Chunk[] = []
+		for (const { chunk, parts } of gaps) {
+			const partSize = Math.floor(chunk.remainingSize / parts)
+			chunks.push(chunk)
+			let previous = chunk
+			for (let i = 1; i < parts; i++) {
+				previous = new Chunk(previous, this.chunkStorage.writer(chunk.currentPosition + i * partSize))
+				chunks.push(previous)
+			}
+		}
+		// Reuse the first response only when the task will read the entire file from it.
+		const initialChunk = chunks[0]
+		const reuseInitial = initialConnection && initialChunk === this.firstChunk &&
+			initialChunk.remainingSize === this.data.totalSize
+		if (initialConnection && !reuseInitial) initialConnection.abort()
+		for (const chunk of chunks) {
+			this.setChunkConnection(chunk, reuseInitial && chunk === initialChunk ? initialConnection : undefined)
 		}
 	}
 

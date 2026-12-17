@@ -5,9 +5,14 @@ import { parseContentDispositionFilename } from "./content-disposition.js";
 import { M } from "../util/webext/i18n.js";
 import { cryptoRandomString } from "../common/common.js";
 
+type ConnectionOptions = {
+	expectedSize?: number
+	expectedRange?: { start: number, end: number, totalSize: number }
+	requestSubstituteFilename?: boolean
+}
+
 type TypeOfConnection = {
-	new(request: Request, onFinish: () => void, options?:
-		{ expectedSize?: number, requestSubstituteFilename?: boolean }): Connection
+	new(request: Request, onFinish: () => void, options?: ConnectionOptions): Connection
 } & typeof Connection
 export interface ConnectionClass extends TypeOfConnection { }
 
@@ -59,9 +64,10 @@ export abstract class Connection {
 	private readonly referrer: string
 
 	constructor(request: Request, private readonly onFinish: () => void, {
-		expectedSize = undefined as number | undefined,
+		expectedSize,
+		expectedRange,
 		requestSubstituteFilename = false,
-	} = {}) {
+	}: ConnectionOptions = {}) {
 		const initId = Connection.nextInitId++
 		request.headers.set(connectionHeader, '' + initId)
 		connectionInitIdMap.set(initId, this)
@@ -102,7 +108,22 @@ export abstract class Connection {
 					contentDisposition = value
 				}
 			}
-			if (expectedSize !== undefined && (info.totalSize !== expectedSize)) {
+			const expectedBodySize = expectedRange ? expectedRange.end - expectedRange.start + 1 : expectedSize
+			if (expectedRange) {
+				const contentRange = response.headers.get('Content-Range')
+				const range = /^bytes (\d+)-(\d+)\/(\d+|\*)$/i.exec(contentRange ?? '')
+				const encoding = response.headers.get('Content-Encoding')
+				if (response.status !== 206 || !range ||
+					Number(range[1]) !== expectedRange.start || Number(range[2]) !== expectedRange.end ||
+					(range[3] !== '*' && Number(range[3]) !== expectedRange.totalSize) ||
+					(encoding && encoding.toLowerCase() !== 'identity')) {
+					throw Connection.toFatal(new ReportedError(M.e_sizeError, contentRange ?? response.status))
+				}
+				if (!response.headers.has('Content-Length')) {
+					info.totalSize = expectedBodySize
+				}
+			}
+			if (expectedBodySize !== undefined && info.totalSize !== expectedBodySize) {
 				throw Connection.toFatal(new ReportedError(M.e_sizeError, info.totalSize))
 			}
 			if (requestSubstituteFilename) {

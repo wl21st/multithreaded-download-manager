@@ -54,6 +54,7 @@ declare module 'node:http' {
 	}
 	export interface ServerResponse {
 		statusCode: number
+		on(event: 'close', listener: () => void): this
 		setHeader(name: string, value: string | number | readonly string[]): this
 		writeHead(statusCode: number, headers?: Record<string, string | number>): this
 		flushHeaders(): void

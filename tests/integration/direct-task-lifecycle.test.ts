@@ -379,17 +379,31 @@ describe('DirectFile MultithreadedTask lifecycle & backpressure integration', ()
 		const payload = makeTestPayload(4 * frameSize)
 		let sendSlow!: () => void
 		let sendFast!: () => void
+		let finishSlow!: () => void
+		let finishFast!: () => void
+		let closedRanges = 0
 		server.setRoute('/mixed-speeds.bin', {
 			onRequest(req, res) {
-				const range = /^bytes=(\d+)-$/.exec(String(req.headers.range))
-				const start = range ? Number(range[1]) : 0
-				res.writeHead(range ? 206 : 200, {
-					'Content-Length': payload.length - start, 'Accept-Ranges': 'bytes',
-					...(range && { 'Content-Range': `bytes ${start}-${payload.length - 1}/${payload.length}` }),
+				const range = /^bytes=(\d+)-(\d+)$/.exec(String(req.headers.range))
+				if (!range) {
+					res.writeHead(200, { 'Content-Length': payload.length, 'Accept-Ranges': 'bytes' })
+					res.flushHeaders()
+					return true
+				}
+				const start = Number(range[1])
+				const end = Number(range[2]) + 1
+				res.writeHead(206, {
+					'Content-Range': `bytes ${start}-${end - 1}/${payload.length}`,
 				})
 				res.flushHeaders()
-				if (range) sendFast = () => res.write(payload.subarray(start, start + frameSize))
-				else sendSlow = () => res.write(payload.subarray(0, 8 * 1024))
+				res.on('close', () => { closedRanges++ })
+				if (start) {
+					sendFast = () => res.write(payload.subarray(start, start + frameSize))
+					finishFast = () => res.write(payload.subarray(start + frameSize, end))
+				} else {
+					sendSlow = () => res.write(payload.subarray(0, 8 * 1024))
+					finishSlow = () => res.write(payload.subarray(8 * 1024, end))
+				}
 				return true
 			},
 		})
@@ -398,7 +412,7 @@ describe('DirectFile MultithreadedTask lifecycle & backpressure integration', ()
 			minChunkSize: 1,
 		} as MultithreadedTaskData)
 		await task.start()
-		await waitUntil(() => Boolean(sendFast))
+		await waitUntil(() => Boolean(sendSlow) && Boolean(sendFast))
 		const slow = (task as any).connections.keys().next().value
 		const connectedAt = slow.lastTransferTime
 		sendSlow()
@@ -412,6 +426,11 @@ describe('DirectFile MultithreadedTask lifecycle & backpressure integration', ()
 		if (!firstChunk.currentSize) assert.equal((task as any).directCoalesceTimer, timer)
 		assert.ok(slow.lastTransferTime > connectedAt)
 		await waitUntil(() => firstChunk.currentSize === 8 * 1024)
+		// Leave both responses open after their final assigned byte.
+		finishSlow()
+		finishFast()
+		await waitUntil(() => closedRanges === 2 && task.data.state === 'completed')
+		assert.deepEqual(new Uint8Array(fs.readFileSync(task.data.completedFilePath!)), payload)
 	})
 
 	it('handles checksum mismatch and finalization failure recoverably and retries finalization after filename edit', async () => {
