@@ -1,6 +1,6 @@
 import { isValidProtocolURL } from "../common/common.js";
 import { normalizeWebpageContextMenuType, WebpageContextMenuType } from "../common/settings.js";
-import { TaskData } from "../common/task-data.js";
+import { TaskAdmissionOptions, TaskData } from "../common/task-data.js";
 import { TaskFormSubmissionMode } from "../dialog/task-form.js";
 import { M } from "../util/webext/i18n.js";
 
@@ -27,6 +27,7 @@ export interface WebpageMenuClickInfo {
 	linkUrl?: string
 	selectionText?: string
 	filenameTemplate?: string
+	ignoreHistory?: boolean
 }
 
 export interface WebpageMenuTabInfo {
@@ -38,7 +39,7 @@ export interface WebpageMenuTabInfo {
 export interface WebpageMenuDeps {
 	openPanelIn: (position: 'tab' | 'window' | 'sidebar') => Promise<unknown>
 	openPopupWindow: (url: string) => Promise<unknown>
-	createTask: (data: Readonly<TaskData>) => Promise<unknown>
+	createTask: (data: Readonly<TaskData>, options?: TaskAdmissionOptions) => Promise<unknown>
 	getURL: (path: string) => string
 	listenVisibility: (fn: (value?: boolean) => void) => unknown
 	listenMenuType?: (fn: (value?: WebpageContextMenuType | string) => void) => unknown
@@ -70,6 +71,7 @@ export type WebpageMenuOutcome =
 	| { outcome: 'ignored-unsupported-link' }
 	| { outcome: 'options-dialog'; url: string }
 	| { outcome: 'task-created'; task: unknown }
+	| { outcome: 'task-created-history-override'; task: unknown }
 	| { outcome: 'task-duplicate' }
 	| { outcome: 'task-failed'; error: string }
 
@@ -98,7 +100,8 @@ export function buildOptionsDialogUrl(
 	baseUrl: string,
 	linkUrl: string,
 	referrer?: string,
-	tabTitle?: string
+	tabTitle?: string,
+	ignoreHistory?: boolean,
 ): string {
 	const url = new URL(baseUrl)
 	const params = new URLSearchParams({ url: linkUrl })
@@ -108,6 +111,9 @@ export function buildOptionsDialogUrl(
 	const normalizedTitle = (tabTitle || '').trim()
 	if (normalizedTitle) {
 		params.set('tabTitle', normalizedTitle)
+	}
+	if (ignoreHistory) {
+		params.set('ignoreHistory', '1')
 	}
 	url.search = params.toString()
 	return url.href
@@ -144,7 +150,13 @@ export async function handleWebpageMenuAction(
 	const referrer = isValidProtocolURL(tab?.url) ? tab!.url : undefined
 	const tabTitle = (tab?.title || '').trim() || undefined
 	if (action === 'options') {
-		const url = buildOptionsDialogUrl(deps.getURL('/dialog/edit.html'), linkUrl, referrer, tabTitle)
+		const url = buildOptionsDialogUrl(
+			deps.getURL('/dialog/edit.html'),
+			linkUrl,
+			referrer,
+			tabTitle,
+			info.ignoreHistory === true,
+		)
 		await deps.openPopupWindow(url)
 		return { outcome: 'options-dialog', url }
 	}
@@ -157,12 +169,16 @@ export async function handleWebpageMenuAction(
 		...(info.filenameTemplate ? { filenameTemplate: info.filenameTemplate } : {}),
 		...(action === 'paused' ? { state: 'paused' as const } : {}),
 	}
-	const task = await deps.createTask(taskData)
+	const task = info.ignoreHistory === true
+		? await deps.createTask(taskData, { ignoreHistory: true })
+		: await deps.createTask(taskData)
 	if (task && typeof task === 'object' && 'outcome' in task) {
-		const result = task as { outcome: string; error?: string }
+		const result = task as { outcome: string; error?: string; historyOverridden?: boolean }
 		if (result.outcome === 'duplicate') return { outcome: 'task-duplicate' }
 		if (result.outcome === 'failed')
 			return { outcome: 'task-failed', error: result.error || 'Task creation failed' }
+		if (result.outcome === 'created' && result.historyOverridden)
+			return { outcome: 'task-created-history-override', task }
 	}
 	return { outcome: 'task-created', task }
 }

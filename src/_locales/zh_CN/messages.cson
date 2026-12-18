@@ -601,3 +601,86 @@ optionClickDownloadDuplicate:
 	message: "此链接已在下载管理器中"
 optionClickDownloadFailed:
 	message: "无法添加下载任务"
+# 下载历史与覆盖
+ignoreDownloadHistory:
+	message: "忽略下载历史"
+historyOverrideStarted:
+	message: "已通过忽略下载历史重新添加 $1 个下载链接。"
+optionClickDownloadOverrideAdded:
+	message: "已添加到下载管理器（已忽略下载历史）"
+downloadHistory:
+	message: "下载历史"
+historySearchPlaceholder:
+	message: "搜索 URL、主机名或文件名…"
+historyFilterStatus:
+	message: "状态："
+historyFilterSource:
+	message: "来源："
+historyFilterDuplicates:
+	message: "重复项："
+historyFilterAll:
+	message: "全部"
+historyStatusDownloaded:
+	message: "已下载"
+historyStatusQueued:
+	message: "排队中"
+historyStatusDownloading:
+	message: "下载中"
+historyStatusPaused:
+	message: "已暂停"
+historyStatusFailed:
+	message: "失败"
+historySourceNative:
+	message: "原生"
+historySourceImported:
+	message: "已导入"
+historyDuplicatesAll:
+	message: "全部记录"
+historyDuplicatesDeduplicated:
+	message: "去重（每个 URL 一条）"
+historyDuplicatesOnly:
+	message: "仅重复项"
+historyExportCsv:
+	message: "导出 CSV"
+historyImportCsv:
+	message: "导入 CSV"
+historyDeleteFiltered:
+	message: "删除筛选结果"
+historyClearAll:
+	message: "清空全部"
+historyEmpty:
+	message: "没有匹配当前筛选条件的下载历史记录。"
+historyCountSummary:
+	message: "显示 $1 / $2 条"
+historyColFilename:
+	message: "文件名"
+historyColUrl:
+	message: "URL"
+historyColStatus:
+	message: "状态"
+historyColSize:
+	message: "大小"
+historyColSource:
+	message: "来源"
+historyColUpdated:
+	message: "更新时间"
+historyColActions:
+	message: "操作"
+historyDelete:
+	message: "删除"
+historyConfirmDeleteOne:
+	message: "确定删除这条历史记录吗？"
+historyConfirmDeleteFiltered:
+	message: "确定删除筛选出的 $1 条历史记录吗？"
+historyConfirmClearAll:
+	message: "确定清空全部下载历史记录吗？"
+historyImportSummary:
+	message: "导入完成：已导入 $1 条，跳过重复 $2 条，无效 $3 条。"
+historyExportedSummary:
+	message: "已导出 $1 条记录到 CSV。"
+historyPrevPage:
+	message: "上一页"
+historyNextPage:
+	message: "下一页"
+historyPageInfo:
+	message: "第 $1 / $2 页"

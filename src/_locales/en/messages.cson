@@ -601,3 +601,86 @@ optionClickDownloadDuplicate:
 	message: "This link is already in Download Manager"
 optionClickDownloadFailed:
 	message: "Could not add the download"
+# Download history & override
+ignoreDownloadHistory:
+	message: "Ignore download history"
+historyOverrideStarted:
+	message: "Added $1 URL(s) from download history using history override."
+optionClickDownloadOverrideAdded:
+	message: "Added to Download Manager (overrode download history)"
+downloadHistory:
+	message: "Download History"
+historySearchPlaceholder:
+	message: "Search URL, host, or filename…"
+historyFilterStatus:
+	message: "Status:"
+historyFilterSource:
+	message: "Source:"
+historyFilterDuplicates:
+	message: "Duplicates:"
+historyFilterAll:
+	message: "All"
+historyStatusDownloaded:
+	message: "Downloaded"
+historyStatusQueued:
+	message: "Queued"
+historyStatusDownloading:
+	message: "Downloading"
+historyStatusPaused:
+	message: "Paused"
+historyStatusFailed:
+	message: "Failed"
+historySourceNative:
+	message: "Native"
+historySourceImported:
+	message: "Imported"
+historyDuplicatesAll:
+	message: "All records"
+historyDuplicatesDeduplicated:
+	message: "Deduplicated (one per URL)"
+historyDuplicatesOnly:
+	message: "Duplicates only"
+historyExportCsv:
+	message: "Export CSV"
+historyImportCsv:
+	message: "Import CSV"
+historyDeleteFiltered:
+	message: "Delete filtered"
+historyClearAll:
+	message: "Clear all"
+historyEmpty:
+	message: "No download history entries match the current filters."
+historyCountSummary:
+	message: "Showing $1 of $2"
+historyColFilename:
+	message: "Filename"
+historyColUrl:
+	message: "URL"
+historyColStatus:
+	message: "Status"
+historyColSize:
+	message: "Size"
+historyColSource:
+	message: "Source"
+historyColUpdated:
+	message: "Updated"
+historyColActions:
+	message: "Actions"
+historyDelete:
+	message: "Delete"
+historyConfirmDeleteOne:
+	message: "Delete this history record?"
+historyConfirmDeleteFiltered:
+	message: "Delete $1 filtered history record(s)?"
+historyConfirmClearAll:
+	message: "Clear all download history records?"
+historyImportSummary:
+	message: "Import complete: $1 imported, $2 skipped duplicate(s), $3 invalid."
+historyExportedSummary:
+	message: "Exported $1 record(s) to CSV."
+historyPrevPage:
+	message: "Previous"
+historyNextPage:
+	message: "Next"
+historyPageInfo:
+	message: "Page $1 of $2"

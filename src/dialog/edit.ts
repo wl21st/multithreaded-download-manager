@@ -312,6 +312,9 @@ export async function initEditDialog(href = location.href) {
 		if (taskId !== undefined) {
 			populateExistingTaskForm(taskForm, taskId, initData.taskData!, initData, suggestions.update)
 		} else {
+			if (searchParams.get('ignoreHistory') === '1') {
+				taskForm.setIgnoreHistory(true)
+			}
 			await taskForm.loadDefaultNetworkOptions(initData.settings)
 			const initialUrl = urlInput.value
 			suggestions.update({

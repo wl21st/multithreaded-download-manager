@@ -447,3 +447,86 @@ optionClickDownloadDuplicate:
 	message: "Эта ссылка уже есть в менеджере загрузок"
 optionClickDownloadFailed:
 	message: "Не удалось добавить загрузку"
+# История загрузок и игнорирование
+ignoreDownloadHistory:
+	message: "Игнорировать историю загрузок"
+historyOverrideStarted:
+	message: "Добавлено ссылок из истории загрузок с игнорированием истории: $1."
+optionClickDownloadOverrideAdded:
+	message: "Добавлено в менеджер загрузок (история проигнорирована)"
+downloadHistory:
+	message: "История загрузок"
+historySearchPlaceholder:
+	message: "Поиск по URL, хосту или имени файла…"
+historyFilterStatus:
+	message: "Статус:"
+historyFilterSource:
+	message: "Источник:"
+historyFilterDuplicates:
+	message: "Дубликаты:"
+historyFilterAll:
+	message: "Все"
+historyStatusDownloaded:
+	message: "Загружено"
+historyStatusQueued:
+	message: "В очереди"
+historyStatusDownloading:
+	message: "Загрузка"
+historyStatusPaused:
+	message: "Приостановлено"
+historyStatusFailed:
+	message: "Ошибка"
+historySourceNative:
+	message: "Локальные"
+historySourceImported:
+	message: "Импортированные"
+historyDuplicatesAll:
+	message: "Все записи"
+historyDuplicatesDeduplicated:
+	message: "Без дубликатов (по одной на URL)"
+historyDuplicatesOnly:
+	message: "Только дубликаты"
+historyExportCsv:
+	message: "Экспорт CSV"
+historyImportCsv:
+	message: "Импорт CSV"
+historyDeleteFiltered:
+	message: "Удалить отфильтрованные"
+historyClearAll:
+	message: "Очистить всё"
+historyEmpty:
+	message: "Нет записей истории, соответствующих текущим фильтрам."
+historyCountSummary:
+	message: "Показано $1 из $2"
+historyColFilename:
+	message: "Имя файла"
+historyColUrl:
+	message: "URL"
+historyColStatus:
+	message: "Статус"
+historyColSize:
+	message: "Размер"
+historyColSource:
+	message: "Источник"
+historyColUpdated:
+	message: "Обновлено"
+historyColActions:
+	message: "Действия"
+historyDelete:
+	message: "Удалить"
+historyConfirmDeleteOne:
+	message: "Удалить эту запись из истории?"
+historyConfirmDeleteFiltered:
+	message: "Удалить отфильтрованные записи истории ($1)?"
+historyConfirmClearAll:
+	message: "Очистить всю историю загрузок?"
+historyImportSummary:
+	message: "Импорт завершён: импортировано $1, пропущено дубликатов $2, некорректных $3."
+historyExportedSummary:
+	message: "Экспортировано записей в CSV: $1."
+historyPrevPage:
+	message: "Назад"
+historyNextPage:
+	message: "Далее"
+historyPageInfo:
+	message: "Страница $1 из $2"

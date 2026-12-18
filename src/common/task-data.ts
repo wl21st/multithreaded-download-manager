@@ -90,10 +90,15 @@ export interface TaskData {
 	contentAvailable?: boolean
 	finalizationReady?: boolean
 	queueOrder?: number
+	historyId?: number
+}
+
+export interface TaskAdmissionOptions {
+	ignoreHistory?: boolean
 }
 
 export type TaskCreationResult =
-	| { outcome: 'created'; taskId: number }
+	| { outcome: 'created'; taskId: number; historyOverridden?: boolean }
 	| { outcome: 'duplicate' }
 	| { outcome: 'failed'; error: string }
 

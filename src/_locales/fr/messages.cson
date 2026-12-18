@@ -209,3 +209,86 @@ optionClickDownloadDuplicate:
 	message: "Ce lien est déjà dans le gestionnaire de téléchargements"
 optionClickDownloadFailed:
 	message: "Impossible d’ajouter le téléchargement"
+# Historique des téléchargements et contournement
+ignoreDownloadHistory:
+	message: "Ignorer l’historique des téléchargements"
+historyOverrideStarted:
+	message: "$1 URL ajoutée(s) depuis l’historique des téléchargements via le contournement."
+optionClickDownloadOverrideAdded:
+	message: "Ajouté au gestionnaire de téléchargements (historique ignoré)"
+downloadHistory:
+	message: "Historique des téléchargements"
+historySearchPlaceholder:
+	message: "Rechercher une URL, un hôte ou un nom de fichier…"
+historyFilterStatus:
+	message: "Statut :"
+historyFilterSource:
+	message: "Source :"
+historyFilterDuplicates:
+	message: "Doublons :"
+historyFilterAll:
+	message: "Tous"
+historyStatusDownloaded:
+	message: "Téléchargé"
+historyStatusQueued:
+	message: "En file d’attente"
+historyStatusDownloading:
+	message: "Téléchargement"
+historyStatusPaused:
+	message: "En pause"
+historyStatusFailed:
+	message: "Échoué"
+historySourceNative:
+	message: "Natif"
+historySourceImported:
+	message: "Importé"
+historyDuplicatesAll:
+	message: "Tous les enregistrements"
+historyDuplicatesDeduplicated:
+	message: "Dédupliqué (un par URL)"
+historyDuplicatesOnly:
+	message: "Doublons uniquement"
+historyExportCsv:
+	message: "Exporter en CSV"
+historyImportCsv:
+	message: "Importer un CSV"
+historyDeleteFiltered:
+	message: "Supprimer les filtrés"
+historyClearAll:
+	message: "Tout effacer"
+historyEmpty:
+	message: "Aucun élément d’historique ne correspond aux filtres actuels."
+historyCountSummary:
+	message: "Affichage de $1 sur $2"
+historyColFilename:
+	message: "Nom du fichier"
+historyColUrl:
+	message: "URL"
+historyColStatus:
+	message: "Statut"
+historyColSize:
+	message: "Taille"
+historyColSource:
+	message: "Source"
+historyColUpdated:
+	message: "Mis à jour"
+historyColActions:
+	message: "Actions"
+historyDelete:
+	message: "Supprimer"
+historyConfirmDeleteOne:
+	message: "Supprimer cet élément d’historique ?"
+historyConfirmDeleteFiltered:
+	message: "Supprimer $1 élément(s) d’historique filtré(s) ?"
+historyConfirmClearAll:
+	message: "Effacer tout l’historique des téléchargements ?"
+historyImportSummary:
+	message: "Import terminé : $1 importé(s), $2 doublon(s) ignoré(s), $3 invalide(s)."
+historyExportedSummary:
+	message: "$1 enregistrement(s) exporté(s) en CSV."
+historyPrevPage:
+	message: "Précédent"
+historyNextPage:
+	message: "Suivant"
+historyPageInfo:
+	message: "Page $1 sur $2"

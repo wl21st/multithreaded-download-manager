@@ -246,3 +246,86 @@ optionClickDownloadDuplicate:
 	message: "此連結已在下載管理員中"
 optionClickDownloadFailed:
 	message: "無法新增下載任務"
+# 下載歷史與覆寫
+ignoreDownloadHistory:
+	message: "忽略下載歷史"
+historyOverrideStarted:
+	message: "已透過忽略下載歷史重新新增 $1 個下載連結。"
+optionClickDownloadOverrideAdded:
+	message: "已新增至下載管理器（已忽略下載歷史）"
+downloadHistory:
+	message: "下載歷史"
+historySearchPlaceholder:
+	message: "搜尋 URL、主機名稱或檔案名稱…"
+historyFilterStatus:
+	message: "狀態："
+historyFilterSource:
+	message: "來源："
+historyFilterDuplicates:
+	message: "重複項目："
+historyFilterAll:
+	message: "全部"
+historyStatusDownloaded:
+	message: "已下載"
+historyStatusQueued:
+	message: "排隊中"
+historyStatusDownloading:
+	message: "下載中"
+historyStatusPaused:
+	message: "已暫停"
+historyStatusFailed:
+	message: "失敗"
+historySourceNative:
+	message: "原生"
+historySourceImported:
+	message: "已匯入"
+historyDuplicatesAll:
+	message: "全部記錄"
+historyDuplicatesDeduplicated:
+	message: "去重（每個 URL 一筆）"
+historyDuplicatesOnly:
+	message: "僅重複項目"
+historyExportCsv:
+	message: "匯出 CSV"
+historyImportCsv:
+	message: "匯入 CSV"
+historyDeleteFiltered:
+	message: "刪除篩選結果"
+historyClearAll:
+	message: "清空全部"
+historyEmpty:
+	message: "沒有符合目前篩選條件的下載歷史記錄。"
+historyCountSummary:
+	message: "顯示 $1 / $2 筆"
+historyColFilename:
+	message: "檔案名稱"
+historyColUrl:
+	message: "URL"
+historyColStatus:
+	message: "狀態"
+historyColSize:
+	message: "大小"
+historyColSource:
+	message: "來源"
+historyColUpdated:
+	message: "更新時間"
+historyColActions:
+	message: "操作"
+historyDelete:
+	message: "刪除"
+historyConfirmDeleteOne:
+	message: "確定要刪除這筆歷史記錄嗎？"
+historyConfirmDeleteFiltered:
+	message: "確定要刪除篩選出的 $1 筆歷史記錄嗎？"
+historyConfirmClearAll:
+	message: "確定要清空全部下載歷史記錄嗎？"
+historyImportSummary:
+	message: "匯入完成：已匯入 $1 筆，略過重複 $2 筆，無效 $3 筆。"
+historyExportedSummary:
+	message: "已匯出 $1 筆記錄至 CSV。"
+historyPrevPage:
+	message: "上一頁"
+historyNextPage:
+	message: "下一頁"
+historyPageInfo:
+	message: "第 $1 / $2 頁"
