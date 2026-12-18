@@ -1,4 +1,4 @@
-import { MultithreadedTaskData, TaskData, TaskCreationResult } from "../common/task-data.js";
+import { MultithreadedTaskData, TaskData, TaskCreationResult, TaskAdmissionOptions } from "../common/task-data.js";
 import {
 	backgroundRemote, closeWindow, getPlatformOS,
 	movePlatformSubmitButton, movePlatformSubmitButtonWithOS,
@@ -49,6 +49,8 @@ export class TaskFormElement extends HTMLFormElement {
 		const submitButton = this.querySelector('.submit') as HTMLButtonElement
 		const addPausedButton = this.querySelector('.add-paused') as HTMLButtonElement
 		const retryButton = this.querySelector('.retry-failed') as HTMLButtonElement
+		const ignoreHistoryCheckbox = this.querySelector<HTMLInputElement>('[data-ignore-history]')
+		if (ignoreHistoryCheckbox) ignoreHistoryCheckbox.checked = false
 		const failures = this.querySelector<HTMLElement>('.submission-failures')!
 		const errorList = this.querySelector('.submission-errors')!
 		this.addPausedButton = addPausedButton
@@ -77,12 +79,17 @@ export class TaskFormElement extends HTMLFormElement {
 
 		let retryItems: TaskFormItem[] = []
 		let retryOptions: Partial<TaskData> = {}
-		const submit = async (dataList: TaskFormItem[], formObj: Partial<TaskData>) => {
+		let retryAdmissionOptions: TaskAdmissionOptions | undefined
+		const submit = async (
+			dataList: TaskFormItem[],
+			formObj: Partial<TaskData>,
+			admissionOptions?: TaskAdmissionOptions,
+		) => {
 			if (submitButton.disabled) return
 			submitButton.disabled = addPausedButton.disabled = retryButton.disabled = true
 			let results: void | TaskCreationResult[]
 			try {
-				results = await this.submitData(dataList, formObj)
+				results = await this.submitData(dataList, formObj, admissionOptions)
 			} catch (error) {
 				results = dataList.map(() => ({ outcome: 'failed', error: String(error) }))
 			} finally {
@@ -103,12 +110,15 @@ export class TaskFormElement extends HTMLFormElement {
 			failures.hidden = retryItems.length === 0
 			if (retryItems.length) {
 				retryOptions = formObj
+				retryAdmissionOptions = admissionOptions
 				return
 			}
 			this.saveNetworkOptions()
 			void handleClose()
 		}
-		retryButton.addEventListener('click', () => { void submit(retryItems, retryOptions) })
+		retryButton.addEventListener('click', () => {
+			void submit(retryItems, retryOptions, retryAdmissionOptions)
+		})
 
 		this.addEventListener('submit', async event => {
 			event.preventDefault()
@@ -132,7 +142,9 @@ export class TaskFormElement extends HTMLFormElement {
 			if (this.addingPaused || this.submissionMode === 'paused')
 				formObj.state = 'paused'
 
-			await submit(dataList, formObj)
+			const admissionOptions: TaskAdmissionOptions | undefined =
+				this.getIgnoreHistory() ? { ignoreHistory: true } : undefined
+			await submit(dataList, formObj, admissionOptions)
 		})
 
 		this.querySelector('.cancel')!.addEventListener('click', () => { void handleClose() })
@@ -340,6 +352,17 @@ export class TaskFormElement extends HTMLFormElement {
 		return this.submissionMode
 	}
 
+	setIgnoreHistory(value: boolean) {
+		const checkbox = this.querySelector<HTMLInputElement>('[data-ignore-history]')
+		if (checkbox) checkbox.checked = Boolean(value)
+	}
+
+	getIgnoreHistory(): boolean {
+		if (this.classList.contains('editing')) return false
+		const checkbox = this.querySelector<HTMLInputElement>('[data-ignore-history]')
+		return Boolean(checkbox && !checkbox.disabled && checkbox.checked)
+	}
+
 	private willSaveNetworkOptions = false // only if loaded from default
 
 	async loadDefaultNetworkOptions(preloaded?: PreloadedNetworkOptions) {
@@ -387,6 +410,11 @@ export class TaskFormElement extends HTMLFormElement {
 			input.readOnly = false
 			input.disabled = false
 		}
+		const ignoreHistoryCheckbox = this.querySelector<HTMLInputElement>('[data-ignore-history]')
+		if (ignoreHistoryCheckbox) {
+			ignoreHistoryCheckbox.checked = false
+			ignoreHistoryCheckbox.disabled = false
+		}
 		for (const select of this.querySelectorAll(
 			'.filename-template-tools select, .filename-suggestion-select') as NodeListOf<HTMLSelectElement>) {
 			select.disabled = false
@@ -415,8 +443,10 @@ export class TaskFormElement extends HTMLFormElement {
 	getDefaultFilenameTemplate = () => '' // *text* for convert-url-provider
 
 	submitData: (
-		dataList: TaskFormItem[], formObj: Partial<TaskData>
-	) => void | Promise<TaskCreationResult[]> = async (dataList, formObj) => {
+		dataList: TaskFormItem[],
+		formObj: Partial<TaskData>,
+		options?: TaskAdmissionOptions,
+	) => void | Promise<TaskCreationResult[]> = async (dataList, formObj, options) => {
 		const creationDate = new Date()
 		const tasks = dataList.map(({ removeSourceDownloadId, ...data }, index) => ({
 			type: 'MultithreadedTask' as const,
@@ -426,9 +456,17 @@ export class TaskFormElement extends HTMLFormElement {
 			...data, ...formObj,
 		} as MultithreadedTaskData))
 		const sourceDownloadIds = dataList.map(item => item.removeSourceDownloadId ?? null)
-		const results = sourceDownloadIds.some(id => id !== null)
-			? await backgroundRemote.createTasks(tasks, sourceDownloadIds)
-			: await backgroundRemote.createTasks(tasks)
+		const hasSourceIds = sourceDownloadIds.some(id => id !== null)
+		const admissionOptions = options?.ignoreHistory ? { ignoreHistory: true } : undefined
+		const results = admissionOptions
+			? await backgroundRemote.createTasks(
+				tasks,
+				hasSourceIds ? sourceDownloadIds : undefined,
+				admissionOptions,
+			)
+			: hasSourceIds
+				? await backgroundRemote.createTasks(tasks, sourceDownloadIds)
+				: await backgroundRemote.createTasks(tasks)
 		if (results?.length !== tasks.length) throw new Error(M.e_unknownError)
 		return results
 	}

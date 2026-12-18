@@ -1,0 +1,59 @@
+extends ../common/base.i.pug
+append head
+	- subtitle = 'downloadHistory'
+	link(rel="stylesheet" href="history.css")
+append body
+	header.history-header
+		.history-title-row
+			h1.icon-text
+				svg.icon: use(href='../icons/photon-icons.svg#history')
+				span(data-i18n='downloadHistory')
+			span#history-count-summary.history-count
+		.history-header-actions
+			button#history-export-csv.dialog-button(type='button' data-i18n='historyExportCsv')
+			button#history-import-csv.dialog-button(type='button' data-i18n='historyImportCsv')
+			input#history-import-file(type='file' accept='.csv,text/csv' hidden)
+			button#history-delete-filtered.dialog-button(type='button' data-i18n='historyDeleteFiltered')
+			button#history-clear-all.dialog-button(type='button' data-i18n='historyClearAll')
+	section.history-filters
+		input#history-search(type='search' data-i18n-placeholder='historySearchPlaceholder')
+		label.input-label
+			span(data-i18n='historyFilterStatus')
+			select#history-status-filter
+				option(value='all' data-i18n='historyFilterAll')
+				option(value='downloaded' data-i18n='historyStatusDownloaded')
+				option(value='queued' data-i18n='historyStatusQueued')
+				option(value='downloading' data-i18n='historyStatusDownloading')
+				option(value='paused' data-i18n='historyStatusPaused')
+				option(value='failed' data-i18n='historyStatusFailed')
+		label.input-label
+			span(data-i18n='historyFilterSource')
+			select#history-source-filter
+				option(value='all' data-i18n='historyFilterAll')
+				option(value='native' data-i18n='historySourceNative')
+				option(value='imported' data-i18n='historySourceImported')
+		label.input-label
+			span(data-i18n='historyFilterDuplicates')
+			select#history-duplicates-filter
+				option(value='all' data-i18n='historyDuplicatesAll')
+				option(value='deduplicated' data-i18n='historyDuplicatesDeduplicated')
+				option(value='duplicates' data-i18n='historyDuplicatesOnly')
+	#history-status-banner.history-banner(role='status' hidden)
+	main.history-main
+		table.history-table
+			thead
+				tr
+					th(data-i18n='historyColFilename')
+					th(data-i18n='historyColUrl')
+					th(data-i18n='historyColStatus')
+					th(data-i18n='historyColSize')
+					th(data-i18n='historyColSource')
+					th(data-i18n='historyColUpdated')
+					th(data-i18n='historyColActions')
+			tbody#history-table-body
+		#history-empty.history-empty(data-i18n='historyEmpty' hidden)
+	footer.history-pagination
+		button#history-prev-page.dialog-button(type='button' data-i18n='historyPrevPage')
+		span#history-page-info
+		button#history-next-page.dialog-button(type='button' data-i18n='historyNextPage')
+	script(type='module' src='history.js')

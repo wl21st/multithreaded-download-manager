@@ -4,6 +4,7 @@ import { webextEnv, recorded } from '../helpers/webext-env.js'
 import { registerRemoteHandler, remoteProxy } from '../../src/util/webext/remote.js'
 import { backgroundRemote } from '../../src/common/common.js'
 import { TaskData, MultithreadedTaskData } from '../../src/common/task-data.js'
+import { DownloadHistory } from '../../src/background/download-history.js'
 
 describe('BackgroundRemote & registerRemoteHandler / remoteProxy integration', () => {
 	let Task!: typeof import('../../src/background/task.js').Task
@@ -22,10 +23,11 @@ describe('BackgroundRemote & registerRemoteHandler / remoteProxy integration', (
 		}
 	})
 
-	afterEach(() => {
+	afterEach(async () => {
 		for (const t of [...(Task as any).list]) {
 			t.remove()
 		}
+		await DownloadHistory.clear()
 		webextEnv.resetRecorded()
 	})
 
@@ -98,16 +100,87 @@ describe('BackgroundRemote & registerRemoteHandler / remoteProxy integration', (
 		assert.equal(task.data.submittedUrl, originalUrl)
 	})
 
-	it('admits only one retained URL, reserves concurrent creation, and releases failed or removed URLs', async () => {
-		const states = ['paused', 'queued', 'downloading', 'saving', 'failed', 'completed'] as const
-		for (const [index, state] of states.entries()) {
+	it('blocks active tasks and downloaded history, allows re-adding failed URLs, and handles history override', async () => {
+		const activeStates = ['paused', 'queued', 'downloading', 'saving'] as const
+		for (const [index, state] of activeStates.entries()) {
 			const url = `https://example.com/retained-${index}.zip`
 			const existing = await Task.create({ ...TaskData.default(), url, state: 'paused' })
 			;(existing.data as any).state = state
 			assert.deepEqual(await Task.createAdmitted({
 				...TaskData.default(), url: `${url}#different-fragment`, state: 'paused',
 			}), { outcome: 'duplicate' })
+			// Active tasks are blocked even when ignoreHistory is true
+			assert.deepEqual(await Task.createAdmitted({
+				...TaskData.default(), url, state: 'paused',
+			}, { ignoreHistory: true }), { outcome: 'duplicate' })
 		}
+
+		// Failed-only URL can be re-added while keeping existing failed row intact
+		const failedOnlyUrl = 'https://example.com/failed-only.zip'
+		const failedTask = await Task.create({ ...TaskData.default(), url: failedOnlyUrl, state: 'paused' })
+		;(failedTask as any).update({ state: 'failed', error: 'network error' })
+		const retryCreated = await Task.createAdmitted({
+			...TaskData.default(), url: failedOnlyUrl, state: 'paused',
+		})
+		assert.equal(retryCreated.outcome, 'created')
+		assert.ok(Task.get(failedTask.id))
+		assert.equal(Task.get(failedTask.id)?.data.state, 'failed')
+
+		// Completed task removed from panel still blocks non-override re-add via download_history
+		const completedUrl = 'https://example.com/completed-history.zip'
+		const completedTask = await Task.create({ ...TaskData.default(), url: completedUrl, state: 'paused' })
+		;(completedTask as any).update({ state: 'completed', completedDate: new Date() })
+		const completedHistoryId = completedTask.data.historyId!
+		assert.ok(completedHistoryId)
+		completedTask.remove()
+		assert.equal(Task.get(completedTask.id), undefined)
+		assert.equal(await DownloadHistory.hasDownloaded(completedUrl), true)
+		assert.deepEqual(await Task.createAdmitted({
+			...TaskData.default(), url: `${completedUrl}#new-frag`, state: 'paused',
+		}), { outcome: 'duplicate' })
+
+		// Override creates a new task and emits one clear notification without raw URL text
+		webextEnv.resetRecorded()
+		const [overrideResult] = await Task.createAdmittedBatch([{
+			...TaskData.default(), url: completedUrl, state: 'paused',
+		}], { ignoreHistory: true })
+		assert.equal(overrideResult.outcome, 'created')
+		if (overrideResult.outcome === 'created') {
+			assert.equal(overrideResult.historyOverridden, true)
+			const overrideTask = Task.get(overrideResult.taskId)!
+			assert.notEqual(overrideTask.data.historyId, completedHistoryId)
+			// Override failing does NOT erase prior downloaded record
+			;(overrideTask as any).update({ state: 'failed', error: 'override failed' })
+			overrideTask.remove()
+			assert.equal(await DownloadHistory.hasDownloaded(completedUrl), true)
+		}
+		assert.equal(recorded.notificationsCreateCalls.length, 1)
+		assert.match(recorded.notificationsCreateCalls[0].message, /1/)
+		assert.equal(/https?:\/\//.test(recorded.notificationsCreateCalls[0].message), false)
+		assert.equal(recorded.notificationsCreateCalls[0].message.includes('completed-history'), false)
+
+		// Fresh URL with ignoreHistory emits NO override notification
+		webextEnv.resetRecorded()
+		const freshOverride = await Task.createAdmittedBatch([{
+			...TaskData.default(), url: 'https://example.com/brand-new-override.zip', state: 'paused',
+		}], { ignoreHistory: true })
+		assert.equal(freshOverride[0].outcome, 'created')
+		if (freshOverride[0].outcome === 'created') {
+			assert.equal(freshOverride[0].historyOverridden, undefined)
+		}
+		assert.equal(recorded.notificationsCreateCalls.length, 0)
+
+		// Deleting downloaded row from history makes URL eligible again even if completed task stays in panel
+		const retainedCompletedUrl = 'https://example.com/retained-completed.zip'
+		const retainedCompleted = await Task.create({ ...TaskData.default(), url: retainedCompletedUrl, state: 'paused' })
+		;(retainedCompleted as any).update({ state: 'completed', completedDate: new Date() })
+		assert.deepEqual(await Task.createAdmitted({
+			...TaskData.default(), url: retainedCompletedUrl, state: 'paused',
+		}), { outcome: 'duplicate' })
+		await DownloadHistory.deleteItems([retainedCompleted.data.historyId!])
+		assert.equal((await Task.createAdmitted({
+			...TaskData.default(), url: retainedCompletedUrl, state: 'paused',
+		})).outcome, 'created')
 
 		const distinctQuery = await Task.createAdmitted({
 			...TaskData.default(),
@@ -124,6 +197,14 @@ describe('BackgroundRemote & registerRemoteHandler / remoteProxy integration', (
 		assert.equal(concurrent.filter(v => v.outcome === 'created').length, 1)
 		assert.equal(concurrent.filter(v => v.outcome === 'duplicate').length, 1)
 
+		// Concurrent override submissions against downloaded history also create at most one task
+		const concurrentOverride = await Promise.all([
+			Task.createAdmitted({ ...TaskData.default(), url: completedUrl, state: 'paused' }, { ignoreHistory: true }),
+			Task.createAdmitted({ ...TaskData.default(), url: completedUrl, state: 'paused' }, { ignoreHistory: true }),
+		])
+		assert.equal(concurrentOverride.filter(v => v.outcome === 'created').length, 1)
+		assert.equal(concurrentOverride.filter(v => v.outcome === 'duplicate').length, 1)
+
 		const retryURL = 'https://example.com/retry-after-init-failure.zip'
 		const failure = await Task.createAdmitted({
 			...TaskData.default(), url: retryURL, type: 'MissingTaskType', state: 'paused',
@@ -137,7 +218,10 @@ describe('BackgroundRemote & registerRemoteHandler / remoteProxy integration', (
 		const removable = await Task.create({
 			...TaskData.default(), url: removableURL, state: 'paused',
 		})
+		const removableHistoryId = removable.data.historyId!
 		removable.remove()
+		await new Promise(r => setTimeout(r, 10))
+		assert.equal((await DownloadHistory.getEntry(removableHistoryId))?.status, 'failed')
 		assert.equal((await Task.createAdmitted({
 			...TaskData.default(), url: removableURL, state: 'paused',
 		})).outcome, 'created')
@@ -149,6 +233,43 @@ describe('BackgroundRemote & registerRemoteHandler / remoteProxy integration', (
 		assert.equal((await Task.createAdmitted({
 			...TaskData.default(), url: concurrentURL, state: 'paused',
 		})).outcome, 'duplicate')
+	})
+
+	it('exposes download history RPC methods and forwards ignoreHistory via createTasks', async () => {
+		const summary = await backgroundRemote.importDownloadHistoryCsv(
+			'url,status\nhttps://rpc.example/done.zip,downloaded\nhttps://rpc.example/fail.zip,failed',
+		)
+		assert.deepEqual(summary, { imported: 2, skippedDuplicates: 0, invalid: 0 })
+
+		const queried = await backgroundRemote.queryDownloadHistory({ source: 'imported' })
+		assert.equal(queried?.total, 2)
+		const fetched = await backgroundRemote.getDownloadHistoryByIds(queried!.allIds)
+		assert.equal(fetched?.length, 2)
+
+		// Non-override createTasks blocks downloaded URL, admits failed URL
+		const blocked = await backgroundRemote.createTasks([
+			{ ...TaskData.default(), url: 'https://rpc.example/done.zip', state: 'paused' } as MultithreadedTaskData,
+			{ ...TaskData.default(), url: 'https://rpc.example/fail.zip', state: 'paused' } as MultithreadedTaskData,
+		])
+		assert.equal(blocked[0].outcome, 'duplicate')
+		assert.equal(blocked[1].outcome, 'created')
+
+		// Override createTasks admits downloaded URL with historyOverridden: true
+		const overridden = await backgroundRemote.createTasks(
+			[{ ...TaskData.default(), url: 'https://rpc.example/done.zip', state: 'paused' } as MultithreadedTaskData],
+			undefined,
+			{ ignoreHistory: true },
+		)
+		assert.equal(overridden[0].outcome, 'created')
+		if (overridden[0].outcome === 'created') {
+			assert.equal(overridden[0].historyOverridden, true)
+		}
+
+		await backgroundRemote.deleteDownloadHistoryItems([queried!.allIds[0]])
+		assert.equal((await backgroundRemote.queryDownloadHistory({ source: 'imported' }))?.total, 1)
+
+		await backgroundRemote.clearDownloadHistory()
+		assert.equal((await backgroundRemote.queryDownloadHistory())?.total, 0)
 	})
 
 	it('returns per-item outcomes and sends one localized notification for duplicate batches', async () => {

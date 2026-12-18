@@ -498,6 +498,23 @@ document.getElementById('clear-failed-tasks')!.addEventListener('click', () => {
 	tasks().forEach(t => backgroundRemote.callTaskMethod(t.taskId, 'remove'))
 })
 
+document.getElementById('open-history')!.addEventListener('click', () => {
+	void (async () => {
+		const historyUrl = browser.runtime.getURL('/history/history.html')
+		const existingTabs = await browser.tabs.query({ url: historyUrl })
+		const existing = existingTabs[0]
+		if (existing && existing.id !== undefined) {
+			await browser.tabs.update(existing.id, { active: true })
+			if (existing.windowId !== undefined) {
+				await browser.windows.update(existing.windowId, { focused: true })
+			}
+		} else {
+			await browser.tabs.create({ url: historyUrl })
+		}
+		if (!await browser.tabs.getCurrent()) window.close()
+	})()
+})
+
 document.querySelector('#options')!.addEventListener('click', async () => {
 	backgroundRemote.openOptions()
 	if (!await browser.tabs.getCurrent()) window.close() // close browserAction popup

@@ -4,7 +4,9 @@ import './monitor.js'
 
 import { isWebExtOOPDisabled } from './webext-oop.js';
 import { registerRemoteHandler } from "../util/webext/remote.js";
-import { MultithreadedTaskData, TaskData, TaskCreationResult } from "../common/task-data.js";
+import { MultithreadedTaskData, TaskData, TaskCreationResult, TaskAdmissionOptions } from "../common/task-data.js";
+import { DownloadHistoryQuery } from "../common/download-history.js";
+import { DownloadHistory } from "./download-history.js";
 import { removeBrowserDownload } from "../common/common.js";
 import { Task } from "./task.js";
 import { openPopupWindow, openOptions } from "./open-window.js";
@@ -50,20 +52,43 @@ export class BackgroundRemote {
 
 	requestTaskSyncInit() { Task.syncInit(); Task.updateBadge() }
 
-	async createTask(data: MultithreadedTaskData) {
-		return (await this.createTasks([data]))[0]
+	async createTask(data: MultithreadedTaskData, options?: TaskAdmissionOptions) {
+		return (await this.createTasks([data], undefined, options))[0]
 	}
 
 	async createTasks(
-		dataList: MultithreadedTaskData[], sourceDownloadIds?: (number | null)[],
+		dataList: MultithreadedTaskData[],
+		sourceDownloadIds?: (number | null)[],
+		options?: TaskAdmissionOptions,
 	): Promise<TaskCreationResult[]> {
-		const results = await Task.createAdmittedBatch(dataList)
+		const admissionOptions = options?.ignoreHistory ? { ignoreHistory: true } : undefined
+		const results = await Task.createAdmittedBatch(dataList, admissionOptions)
 		if (sourceDownloadIds) await Promise.all(results.map(async (result, index) => {
 			const id = sourceDownloadIds[index]
 			if (result.outcome === 'created' && typeof id === 'number')
 				await removeBrowserDownload(id)
 		}))
 		return results
+	}
+
+	async queryDownloadHistory(query?: DownloadHistoryQuery) {
+		return DownloadHistory.query(query)
+	}
+
+	async getDownloadHistoryByIds(ids: number[]) {
+		return DownloadHistory.getEntriesByIds(ids)
+	}
+
+	async deleteDownloadHistoryItems(ids: number[]) {
+		return DownloadHistory.deleteItems(ids)
+	}
+
+	async clearDownloadHistory() {
+		return DownloadHistory.clear()
+	}
+
+	async importDownloadHistoryCsv(csvText: string) {
+		return DownloadHistory.importCsv(csvText)
 	}
 
 	callTaskMethod(id: number, method: 'start' | 'pause' | 'reset' | 'remove') {

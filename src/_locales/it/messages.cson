@@ -363,3 +363,86 @@ optionClickDownloadDuplicate:
 	message: "Il link è già nel gestore dei download"
 optionClickDownloadFailed:
 	message: "Impossibile aggiungere il download"
+# Cronologia download e sovrascrittura
+ignoreDownloadHistory:
+	message: "Ignora la cronologia dei download"
+historyOverrideStarted:
+	message: "Aggiunti $1 URL dalla cronologia dei download tramite sovrascrittura."
+optionClickDownloadOverrideAdded:
+	message: "Aggiunto al gestore download (cronologia ignorata)"
+downloadHistory:
+	message: "Cronologia download"
+historySearchPlaceholder:
+	message: "Cerca URL, host o nome file…"
+historyFilterStatus:
+	message: "Stato:"
+historyFilterSource:
+	message: "Origine:"
+historyFilterDuplicates:
+	message: "Duplicati:"
+historyFilterAll:
+	message: "Tutti"
+historyStatusDownloaded:
+	message: "Scaricato"
+historyStatusQueued:
+	message: "In coda"
+historyStatusDownloading:
+	message: "In download"
+historyStatusPaused:
+	message: "In pausa"
+historyStatusFailed:
+	message: "Non riuscito"
+historySourceNative:
+	message: "Nativo"
+historySourceImported:
+	message: "Importato"
+historyDuplicatesAll:
+	message: "Tutti i record"
+historyDuplicatesDeduplicated:
+	message: "Deduplicati (uno per URL)"
+historyDuplicatesOnly:
+	message: "Solo duplicati"
+historyExportCsv:
+	message: "Esporta CSV"
+historyImportCsv:
+	message: "Importa CSV"
+historyDeleteFiltered:
+	message: "Elimina filtrati"
+historyClearAll:
+	message: "Cancella tutto"
+historyEmpty:
+	message: "Nessuna voce nella cronologia corrisponde ai filtri attuali."
+historyCountSummary:
+	message: "Visualizzati $1 di $2"
+historyColFilename:
+	message: "Nome file"
+historyColUrl:
+	message: "URL"
+historyColStatus:
+	message: "Stato"
+historyColSize:
+	message: "Dimensione"
+historyColSource:
+	message: "Origine"
+historyColUpdated:
+	message: "Aggiornato"
+historyColActions:
+	message: "Azioni"
+historyDelete:
+	message: "Elimina"
+historyConfirmDeleteOne:
+	message: "Eliminare questa voce della cronologia?"
+historyConfirmDeleteFiltered:
+	message: "Eliminare $1 voci filtrate della cronologia?"
+historyConfirmClearAll:
+	message: "Cancellare tutta la cronologia dei download?"
+historyImportSummary:
+	message: "Importazione completata: $1 importati, $2 duplicati ignorati, $3 non validi."
+historyExportedSummary:
+	message: "Esportati $1 record in CSV."
+historyPrevPage:
+	message: "Precedente"
+historyNextPage:
+	message: "Successivo"
+historyPageInfo:
+	message: "Pagina $1 di $2"

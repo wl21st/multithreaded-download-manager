@@ -196,6 +196,11 @@ declare module 'node:module' {
 	export function createRequire(filename: string): (id: string) => any
 }
 
+declare module 'node:vm' {
+	export function createContext(sandbox?: Record<string, any>): Record<string, any>
+	export function runInContext(code: string, contextifiedObject: Record<string, any>): any
+}
+
 declare module 'fake-indexeddb' {
 	export const indexedDB: IDBFactory
 	export const IDBKeyRange: typeof globalThis.IDBKeyRange

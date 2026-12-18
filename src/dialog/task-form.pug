@@ -76,6 +76,9 @@ form.task-form(is='task-form' class=taskFormStartsHidden && 'initializing' hidde
 				span(data-i18n='maxRetries')
 				input(data-key='maxRetries' type='number' min='0'
 						data-i18n-placeholder='unlimited')
+	label.input-label.ignore-history-label.if-not-editing
+		input(type='checkbox' data-ignore-history)
+		span(data-i18n='ignoreDownloadHistory')
 	.submission-failures(hidden)
 		div(role='alert')
 			strong(data-i18n='taskCreationFailed')

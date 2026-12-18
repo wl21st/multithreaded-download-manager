@@ -19,8 +19,9 @@
 				box-shadow: 0 2px 10px #0005; pointer-events: none;`
 			document.documentElement.append(feedback)
 		}
-		const key = outcome === 'task-created' ? 'optionClickDownloadAdded' :
-			outcome === 'task-duplicate' ? 'optionClickDownloadDuplicate' : 'optionClickDownloadFailed'
+		const key = outcome === 'task-created-history-override' ? 'optionClickDownloadOverrideAdded' :
+			outcome === 'task-created' ? 'optionClickDownloadAdded' :
+				outcome === 'task-duplicate' ? 'optionClickDownloadDuplicate' : 'optionClickDownloadFailed'
 		feedback.textContent = browser.i18n.getMessage(key)
 		feedback.style.left = '8px'
 		feedback.style.top = '8px'
@@ -39,10 +40,28 @@
 
 	async function handleClick(event: MouseEvent) {
 		if (!event.isTrusted || event.defaultPrevented || !event.cancelable || !event.detail ||
-			event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey) return
-		const isOptionClick = event.altKey
-		if (isOptionClick && !optionClickEnabled) return
-		if (!isOptionClick && !plainClickEnabled) return
+			event.button !== 0 || event.ctrlKey || event.metaKey) return
+		const isOverrideClick = event.altKey && event.shiftKey
+		if (event.shiftKey && !event.altKey) return
+
+		let action: 'options' | 'download'
+		let ignoreHistory = false
+		if (isOverrideClick) {
+			if (plainClickEnabled) {
+				action = 'download'
+				ignoreHistory = true
+			} else if (optionClickEnabled) {
+				action = 'options'
+				ignoreHistory = true
+			} else {
+				return
+			}
+		} else {
+			const isOptionClick = event.altKey
+			if (isOptionClick && !optionClickEnabled) return
+			if (!isOptionClick && !plainClickEnabled) return
+			action = isOptionClick ? 'options' : 'download'
+		}
 
 		const link = event.composedPath().find((target): target is Element =>
 			target instanceof Element && target.matches('a[href], area[href]'))
@@ -52,20 +71,22 @@
 		let url: URL
 		try { url = new URL(href, link.baseURI) } catch { return }
 		if (url.protocol !== 'http:' && url.protocol !== 'https:') return
-		if (!isOptionClick) {
+		if (action === 'download') {
 			const fragmentIndex = url.href.indexOf('#')
 			if (fragmentIndex !== -1 && url.href.slice(0, fragmentIndex) === location.href.split('#', 1)[0]) return
 		}
 
 		event.preventDefault()
 		const sequence = ++clickSequence
-		const action = isOptionClick ? 'options' : 'download'
 		let outcome: unknown
 		try {
-			outcome = await browser.runtime.sendMessage({ type: 'option-click-download', action, url: url.href })
+			const message = ignoreHistory
+				? { type: 'option-click-download', action, url: url.href, ignoreHistory: true }
+				: { type: 'option-click-download', action, url: url.href }
+			outcome = await browser.runtime.sendMessage(message)
 		} catch { /* Report the rejected message as a failed submission. */ }
 		if (sequence !== clickSequence) return
-		if (isOptionClick && outcome === 'options-dialog') return
+		if (action === 'options' && outcome === 'options-dialog') return
 		showFeedback(outcome, event.clientX, event.clientY)
 	}
 

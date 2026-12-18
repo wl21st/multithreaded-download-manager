@@ -115,7 +115,7 @@ setupWebpageContextMenu({
 void setupOptionClickDownload({
 	openPanelIn,
 	openPopupWindow,
-	createTask: data => Task.createAdmitted(data),
+	createTask: (data, options) => Task.createAdmittedBatch([data], options).then(results => results[0]),
 	getURL: path => browser.runtime.getURL(path),
 }).catch(error => console.error('Unable to initialize Option-click downloads:', error))
 

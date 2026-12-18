@@ -5,6 +5,7 @@ import { webextEnv, recorded } from '../helpers/webext-env.js'
 import { RangeServer, makeTestPayload } from '../helpers/range-server.js'
 import { SimpleStorage } from '../../src/util/storage.js'
 import { TaskData, MultithreadedTaskData } from '../../src/common/task-data.js'
+import { DownloadHistory } from '../../src/background/download-history.js'
 
 webextEnv.enableWebRequestFetchBridge(true)
 
@@ -86,12 +87,14 @@ describe('Task & MultithreadedTask lifecycle integration', () => {
 		webextEnv.resetRecorded()
 	})
 
-	it('loads and migrates persisted tasks on startup and removes completed tasks when configured', () => {
-		// Task 6 was completed and removeCompletedTasksOnStart was true
+	it('loads and migrates persisted tasks on startup and removes completed tasks when configured', async () => {
+		// Task 6 was completed and removeCompletedTasksOnStart was true, but seeded into download_history first
 		assert.equal(Task.get(6), undefined)
+		assert.equal(await DownloadHistory.hasDownloaded(server.url('/done.bin')), true)
 
 		const migrated = Task.get(5)
 		assert.ok(migrated)
+		assert.ok(migrated.data.historyId)
 		assert.equal(migrated.data.type, 'MultithreadedTask')
 		assert.equal(migrated.data.filenameTemplate, 'legacy-name.bin')
 		assert.equal(migrated.data.filename, 'legacy-name.bin')
@@ -101,7 +104,10 @@ describe('Task & MultithreadedTask lifecycle integration', () => {
 		// Characterizes pre-existing migration defect in src/background/task.ts:41 (`typeof data === 'string'`):
 		// string network option `'4'` is not coerced to number `4` during load.
 		assert.equal((migrated.data as any).maxThreads, '4')
+		const migratedHistoryId = migrated.data.historyId!
 		migrated.remove()
+		await new Promise(r => setTimeout(r, 20))
+		assert.equal((await DownloadHistory.getEntry(migratedHistoryId))?.status, 'failed')
 	})
 
 	it('downloads multi-thread 206 payload, verifies SHA-256 checksum, and completes via browser.downloads', async () => {

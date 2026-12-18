@@ -441,3 +441,86 @@ optionClickDownloadDuplicate:
 	message: "Este link já está no gerenciador de downloads"
 optionClickDownloadFailed:
 	message: "Não foi possível adicionar o download"
+# Histórico de downloads e substituição
+ignoreDownloadHistory:
+	message: "Ignorar histórico de downloads"
+historyOverrideStarted:
+	message: "$1 URL(s) adicionada(s) do histórico de downloads usando substituição."
+optionClickDownloadOverrideAdded:
+	message: "Adicionado ao gerenciador de downloads (histórico ignorado)"
+downloadHistory:
+	message: "Histórico de downloads"
+historySearchPlaceholder:
+	message: "Pesquisar URL, host ou nome do arquivo…"
+historyFilterStatus:
+	message: "Status:"
+historyFilterSource:
+	message: "Origem:"
+historyFilterDuplicates:
+	message: "Duplicados:"
+historyFilterAll:
+	message: "Todos"
+historyStatusDownloaded:
+	message: "Baixado"
+historyStatusQueued:
+	message: "Na fila"
+historyStatusDownloading:
+	message: "Baixando"
+historyStatusPaused:
+	message: "Pausado"
+historyStatusFailed:
+	message: "Falhou"
+historySourceNative:
+	message: "Nativo"
+historySourceImported:
+	message: "Importado"
+historyDuplicatesAll:
+	message: "Todos os registros"
+historyDuplicatesDeduplicated:
+	message: "Sem duplicados (um por URL)"
+historyDuplicatesOnly:
+	message: "Apenas duplicados"
+historyExportCsv:
+	message: "Exportar CSV"
+historyImportCsv:
+	message: "Importar CSV"
+historyDeleteFiltered:
+	message: "Excluir filtrados"
+historyClearAll:
+	message: "Limpar tudo"
+historyEmpty:
+	message: "Nenhum registro de histórico corresponde aos filtros atuais."
+historyCountSummary:
+	message: "Exibindo $1 de $2"
+historyColFilename:
+	message: "Nome do arquivo"
+historyColUrl:
+	message: "URL"
+historyColStatus:
+	message: "Status"
+historyColSize:
+	message: "Tamanho"
+historyColSource:
+	message: "Origem"
+historyColUpdated:
+	message: "Atualizado"
+historyColActions:
+	message: "Ações"
+historyDelete:
+	message: "Excluir"
+historyConfirmDeleteOne:
+	message: "Excluir este registro de histórico?"
+historyConfirmDeleteFiltered:
+	message: "Excluir $1 registro(s) de histórico filtrado(s)?"
+historyConfirmClearAll:
+	message: "Limpar todos os registros de histórico de downloads?"
+historyImportSummary:
+	message: "Importação concluída: $1 importado(s), $2 duplicado(s) ignorado(s), $3 inválido(s)."
+historyExportedSummary:
+	message: "$1 registro(s) exportado(s) para CSV."
+historyPrevPage:
+	message: "Anterior"
+historyNextPage:
+	message: "Próximo"
+historyPageInfo:
+	message: "Página $1 de $2"

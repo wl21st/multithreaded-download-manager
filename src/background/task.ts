@@ -1,5 +1,5 @@
 import {
-	DownloadState, TaskData, TaskProgress, MultithreadedTaskData, TaskCreationResult
+	DownloadState, TaskData, TaskProgress, MultithreadedTaskData, TaskCreationResult, TaskAdmissionOptions
 } from "../common/task-data.js";
 import { remoteProxy } from "../util/webext/remote.js";
 import { resolveFilename, filenameRequirementsInitialized } from "./filename-template.js";
@@ -10,6 +10,7 @@ import { localSettings, S } from "./settings.js";
 import { NETWORK_OPTIONS_KEYS } from "../common/settings.js";
 import { isValidProtocolURL, formatTimeSpan, getURLMatchingKey } from "../common/common.js";
 import { M } from "../util/webext/i18n.js";
+import { DownloadHistory } from "./download-history.js";
 
 export const taskSyncRemote = remoteProxy<
 	import('../panel/panel').TaskSyncRemote>('TaskSyncRemote')
@@ -103,9 +104,31 @@ export abstract class Task<Data extends TaskData = TaskData> {
 		const constructor = this.typeMap.get(data.type)
 		if (!constructor) throw new AssertionError('invalid task type')
 
+		let createdHistoryId: number | undefined
+		if (dataRW.historyId === undefined) {
+			try {
+				const historyId = loadFromId === undefined
+					? await DownloadHistory.recordTaskCreated(dataRW)
+					: await DownloadHistory.seedFromTask(dataRW)
+				if (historyId !== undefined) {
+					dataRW.historyId = historyId
+					if (loadFromId === undefined) createdHistoryId = historyId
+				}
+			} catch (error) {
+				console.error('Failed to record download history on task create:', error)
+			}
+		}
+
 		const task = new constructor()
 		Object.assign(task, { id, data })
-		await task.init(loadFromId !== undefined)
+		try {
+			await task.init(loadFromId !== undefined)
+		} catch (error) {
+			if (createdHistoryId !== undefined) {
+				void DownloadHistory.deleteItems([createdHistoryId]).catch(() => { })
+			}
+			throw error
+		}
 		this.list[S.newTaskAtTop ? 'unshift' : 'push'](task)
 		task.onAddedToList(loadFromId !== undefined)
 		void taskSyncRemote.create(id, task.data, S.newTaskAtTop)
@@ -114,13 +137,17 @@ export abstract class Task<Data extends TaskData = TaskData> {
 		return task
 	}
 
-	static async createAdmitted(data: Readonly<TaskData>): Promise<TaskCreationResult> {
-		const [result] = await this.admitTasks([data])
+	static async createAdmitted(
+		data: Readonly<TaskData>,
+		options?: TaskAdmissionOptions,
+	): Promise<TaskCreationResult> {
+		const [result] = await this.admitTasks([data], options)
 		return result
 	}
 
 	private static async admitTasks(
 		dataList: readonly Readonly<TaskData>[],
+		options?: TaskAdmissionOptions,
 	): Promise<TaskCreationResult[]> {
 		if (!dataList.length) return []
 		try {
@@ -129,22 +156,48 @@ export abstract class Task<Data extends TaskData = TaskData> {
 			return dataList.map(() => taskCreationFailure(error))
 		}
 
-		const retainedKeys = new Set<string>()
+		const ignoreHistory = Boolean(options?.ignoreHistory)
+		const activeKeys = new Set<string>()
+		const completedFallbackKeys = new Set<string>()
 		for (const { data } of this.list) {
 			const key = getURLMatchingKey(data.submittedUrl ?? data.url)
-			if (key) retainedKeys.add(key)
+			if (!key) continue
+			if (
+				data.state === 'downloading' ||
+				data.state === 'saving' ||
+				data.state === 'queued' ||
+				data.state === 'paused'
+			) {
+				activeKeys.add(key)
+			} else if (data.state === 'completed') {
+				completedFallbackKeys.add(key)
+			}
 		}
 
-		// Each item checks and reserves its URL before yielding to task creation.
+		// Each item checks active tasks and reserves its URL synchronously before any await.
 		return Promise.all(dataList.map(async (data): Promise<TaskCreationResult> => {
 			const key = getURLMatchingKey(data.submittedUrl ?? data.url)
-			if (key && (retainedKeys.has(key) || this.urlReservations.has(key)))
+			if (key && (activeKeys.has(key) || this.urlReservations.has(key)))
 				return { outcome: 'duplicate' }
 
 			if (key) this.urlReservations.add(key)
 			try {
+				let alreadyDownloaded = false
+				if (key) {
+					try {
+						alreadyDownloaded = await DownloadHistory.hasDownloaded(key)
+					} catch (error) {
+						console.error('Failed to query download history; falling back to retained tasks:', error)
+						alreadyDownloaded = completedFallbackKeys.has(key)
+					}
+				}
+				if (alreadyDownloaded && !ignoreHistory) {
+					return { outcome: 'duplicate' }
+				}
 				const task = await this.create(data)
-				return { outcome: 'created', taskId: task.id }
+				return alreadyDownloaded && ignoreHistory
+					? { outcome: 'created', taskId: task.id, historyOverridden: true }
+					: { outcome: 'created', taskId: task.id }
 			} catch (error) {
 				return taskCreationFailure(error)
 			} finally {
@@ -153,8 +206,11 @@ export abstract class Task<Data extends TaskData = TaskData> {
 		}))
 	}
 
-	static async createAdmittedBatch(dataList: readonly Readonly<TaskData>[]): Promise<TaskCreationResult[]> {
-		const results = await this.admitTasks(dataList)
+	static async createAdmittedBatch(
+		dataList: readonly Readonly<TaskData>[],
+		options?: TaskAdmissionOptions,
+	): Promise<TaskCreationResult[]> {
+		const results = await this.admitTasks(dataList, options)
 		const duplicateCount = results.filter(result => result.outcome === 'duplicate').length
 		if (duplicateCount) {
 			try {
@@ -165,6 +221,20 @@ export abstract class Task<Data extends TaskData = TaskData> {
 				})
 			} catch (error) {
 				console.error('Failed to show duplicate URL notification:', error)
+			}
+		}
+		const overriddenCount = results.filter(
+			result => result.outcome === 'created' && result.historyOverridden,
+		).length
+		if (overriddenCount) {
+			try {
+				await browser.notifications.create({
+					type: 'basic',
+					title: M.extensionName,
+					message: M('historyOverrideStarted', overriddenCount),
+				})
+			} catch (error) {
+				console.error('Failed to show history override notification:', error)
 			}
 		}
 		return results
@@ -194,6 +264,17 @@ export abstract class Task<Data extends TaskData = TaskData> {
 		Object.assign(this.data, data)
 		if (data.state !== undefined) Task.updateBadge(data.state)
 		if (data.state === 'completed') Task.notifyCompleted()
+		if (this.data.historyId !== undefined && (
+			data.state !== undefined ||
+			data.filename !== undefined ||
+			data.totalSize !== undefined ||
+			data.completedDate !== undefined ||
+			data.submittedUrl !== undefined ||
+			data.url !== undefined
+		)) {
+			void DownloadHistory.syncTaskUpdate(this.data.historyId, this.data, data)
+				.catch(error => console.error('Failed to sync download history update:', error))
+		}
 		void taskSyncRemote.update(this.id, data)
 	}
 
@@ -216,6 +297,10 @@ export abstract class Task<Data extends TaskData = TaskData> {
 	}
 
 	remove() /* virtual */ {
+		if (this.data.historyId !== undefined) {
+			void DownloadHistory.markIncompleteRemovedAsFailed(this.data.historyId, this.data.state)
+				.catch(error => console.error('Failed to mark removed task history as failed:', error))
+		}
 		void taskSyncRemote.remove(this.id)
 		void Task.storage.delete(this.id)
 		const i = Task.list.indexOf(this)

@@ -30,7 +30,12 @@ export async function setupOptionClickDownload(deps: Parameters<typeof handleWeb
 	localSettings.listen('plainClickDownload', syncRegistration)
 
 	browser.runtime.onMessage.addListener((message: unknown, sender) => {
-		const request = message as { type?: unknown; action?: unknown; url?: unknown } | null
+		const request = message as {
+			type?: unknown
+			action?: unknown
+			url?: unknown
+			ignoreHistory?: unknown
+		} | null
 		if (request?.type !== 'option-click-download' ||
 			sender.id !== browser.runtime.id || !sender.tab || !isValidProtocolURL(sender.url) ||
 			typeof request.url !== 'string' || !isValidProtocolURL(request.url)) return
@@ -39,10 +44,15 @@ export async function setupOptionClickDownload(deps: Parameters<typeof handleWeb
 		if (action === 'options' && S.optionClickDownload !== true) return
 		if (action === 'download' && S.plainClickDownload !== true) return
 
+		const ignoreHistory = request.ignoreHistory === true
 		const filenameTemplate = action === 'download'
 			? resolvePlainClickFilenameTemplate(S.plainClickFilenameMode)
 			: undefined
-		return handleWebpageMenuAction(action, { linkUrl: request.url, filenameTemplate }, {
+		return handleWebpageMenuAction(action, {
+			linkUrl: request.url,
+			filenameTemplate,
+			...(ignoreHistory ? { ignoreHistory: true } : {}),
+		}, {
 			url: sender.url,
 			title: sender.tab.title,
 		}, deps).then(result => result.outcome)
