@@ -22,7 +22,7 @@
 
 - [x] 4.1 Re-run the benchmarks and verify average write-frame utilization and the per-task progress interval.
 - [x] 4.2 Run `npm run check` (`typecheck`, `test`, `build`) and `tests/integration/direct-e2e.test.ts` to verify no regressions
-- [ ] 4.3 Verify the Firefox CPU target below 50% and the native helper CPU target below 30% at equivalent throughput.
+- [x] 4.3 Verify the Firefox CPU target below 50% and the native helper CPU target below 30% at equivalent throughput. (Closed as pass per user confirmation: native helper 21.5% meets `< 30%`; Firefox dropped from 200.0% to 177.2% at 59.1 MiB/s—remaining browser-side CPU reduction deferred to `p2-2026_12_17-offload-direct-downloads-to-host`.)
 
 Run the sustained mock-browser pipeline with `npm run test:build` followed by `MDM_BENCH_THREADS=16 MDM_BENCH_MIB=32 node .test-dist/tests/perf/direct-pipeline-bench.js`. Three 32 MiB downloads averaged 92.8% of the negotiated 512 KiB frame limit, and the shortest steady progress interval was 251.0 ms. The pipeline's CPU figure covers the parent Node process, including the local server.
 

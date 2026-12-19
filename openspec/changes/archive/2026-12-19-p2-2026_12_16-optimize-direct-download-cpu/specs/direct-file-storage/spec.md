@@ -3,15 +3,22 @@
 ## MODIFIED Requirements
 
 ### Requirement: Bounded buffering and backpressure
-The system MUST enforce documented byte limits for queued payloads across network readers, filesystem transport, and pending writes. Slow storage MUST pause reads with hysteresis (pausing at the high-water limit and resuming only after queued bytes drain to a lower threshold) instead of thrashing pause/resume state on every completed write or accumulating data until a time-based flush or download completion. The transfer pump MUST NOT redundantly re-trigger active stream readers on every pump cycle.
+The system MUST enforce documented byte limits for queued payloads across network readers, filesystem transport, and pending writes. Slow storage MUST pause reads with hysteresis instead of thrashing pause/resume state on every write or accumulating data until a time-based flush or completion.
 
 #### Scenario: Destination writes slow down
 - **WHEN** incoming data exceeds the sustained filesystem write rate
 - **THEN** queued payload remains within the configured byte bounds
-- **AND** incoming reads are throttled or suspended without discarding acknowledged data
+- **AND** incoming reads pause at the high-water limit without discarding acknowledged data
 - **AND** reads remain paused until buffered/queued bytes drain below the low-water resume threshold
 
 ## ADDED Requirements
+
+### Requirement: No redundant stream reader re-triggers
+The transfer pump MUST NOT redundantly re-trigger active stream readers on every pump cycle.
+
+#### Scenario: Active reader during sustained transfer
+- **WHEN** a stream reader is already active while the transfer pump cycles
+- **THEN** the pump does not invoke `conn.prepare()` again until needed
 
 ### Requirement: Coalesced write framing and throttled progress reporting
 The direct-storage transfer pump SHALL coalesce small incoming network chunks toward the configured write frame size (target `512 KiB`, within the 1 MiB Native Messaging limit) before dispatching `writeChunk` requests (flushing remainder bytes on stream completion or a short flush timeout), and SHALL throttle background-to-UI progress updates to at most 4 updates/sec per task so panel rendering does not scale linearly with network chunk frequency.
