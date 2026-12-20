@@ -25,6 +25,7 @@ let activeFilterKeywords: string[] = []
 applyI18n()
 applyI18nAttr('title')
 applyI18nAttr('placeholder')
+applyI18nAttr('aria-label')
 
 const editModalEl = document.getElementById('edit-task-modal')
 const panelEditModal = editModalEl ? createPanelEditModal(editModalEl) : undefined
@@ -61,6 +62,7 @@ class XTaskElement extends HTMLElement {
 	static readonly parent = document.getElementById('tasks')! as HTMLElement
 	private static enableTaskSelection = false
 	private static selectionStart: XTaskElement | undefined
+	private static visibleTaskCount = 0
 	private static selectionToolButtons = [...document.querySelectorAll(
 		'#toolbar .selection-tool')] as HTMLButtonElement[]
 	static get(taskId: number) {
@@ -80,39 +82,45 @@ class XTaskElement extends HTMLElement {
 
 	static updateEmptyFilteredState() {
 		if (!emptyFilteredTasksEl) return
-		const total = this.getAll().length
-		const visible = this.getVisible().length
-		emptyFilteredTasksEl.hidden = !(total > 0 && visible === 0)
+		const hidden = this.visibleTaskCount > 0 || !this.parent.firstElementChild
+		if (emptyFilteredTasksEl.hidden !== hidden) emptyFilteredTasksEl.hidden = hidden
+	}
+
+	static appendTask(task: XTaskElement, atTop: boolean) {
+		task.hidden = !matchesTaskKeywords(task.data, activeFilterKeywords)
+		this.parent[atTop ? 'prepend' : 'append'](task)
+		if (!task.hidden) this.visibleTaskCount++
 	}
 
 	static applyFilter(keywords: readonly string[]) {
 		activeFilterKeywords = [...keywords]
 		let selectionChanged = false
+		this.visibleTaskCount = 0
 		for (const task of this.getAll()) {
-			const matches = matchesTaskKeywords(task.data, activeFilterKeywords)
-			task.hidden = !matches
-			if (!matches) {
-				if (task.classList.contains('selected')) {
-					task.classList.remove('selected')
-					selectionChanged = true
-				}
-				if (this.selectionStart === task) this.selectionStart = undefined
+			task.hidden = !matchesTaskKeywords(task.data, activeFilterKeywords)
+			if (task.hidden) {
+				if (this.deselectHiddenTask(task)) selectionChanged = true
+			} else {
+				this.visibleTaskCount++
 			}
 		}
 		if (selectionChanged) this.updateSelectionToolButtons()
 		this.updateEmptyFilteredState()
 	}
 
-	static applyFilterToTask(task: XTaskElement) {
-		const matches = matchesTaskKeywords(task.data, activeFilterKeywords)
-		task.hidden = !matches
-		if (!matches) {
-			if (task.classList.contains('selected')) {
-				task.classList.remove('selected')
-				this.updateSelectionToolButtons()
-			}
-			if (this.selectionStart === task) this.selectionStart = undefined
-		}
+	private static deselectHiddenTask(task: XTaskElement) {
+		if (this.selectionStart === task) this.selectionStart = undefined
+		if (!task.classList.contains('selected')) return false
+		task.classList.remove('selected')
+		return true
+	}
+
+	private static applyFilterToTask(task: XTaskElement) {
+		const hidden = !matchesTaskKeywords(task.data, activeFilterKeywords)
+		if (task.hidden === hidden) return
+		task.hidden = hidden
+		this.visibleTaskCount += hidden ? -1 : 1
+		if (hidden && this.deselectHiddenTask(task)) this.updateSelectionToolButtons()
 		this.updateEmptyFilteredState()
 	}
 
@@ -219,6 +227,7 @@ class XTaskElement extends HTMLElement {
 	}
 
 	remove() { // specifically called in TaskSyncRemote.remove
+		if (this.parentNode === XTaskElement.parent && !this.hidden) XTaskElement.visibleTaskCount--
 		super.remove()
 		if (XTaskElement.selectionStart === this)
 			XTaskElement.selectionStart = undefined
@@ -300,7 +309,7 @@ class XTaskElement extends HTMLElement {
 				(this.data as MultithreadedTaskData).maxThreads + '' : '-'
 		}
 
-		if (data.filename !== undefined || data.url !== undefined) {
+		if (this.parentNode === XTaskElement.parent && ('filename' in data || 'url' in data)) {
 			XTaskElement.applyFilterToTask(this)
 		}
 	}
@@ -467,16 +476,16 @@ export class TaskSyncRemote {
 		if (this.initialized) return
 		this.initialized = true
 		for (const { id, data, progress } of value) {
-			this.create(id, data, false)
+			XTaskElement.appendTask(new XTaskElement().init(id, data), false)
 			this.progress(id, progress)
 		}
+		XTaskElement.updateEmptyFilteredState()
 	}
 
 	create(id: number, data: TaskData, atTop: boolean) {
 		if (!this.initialized) return
-		const el = new XTaskElement().init(id, data)
-		XTaskElement.parent[atTop ? 'prepend' : 'append'](el)
-		XTaskElement.applyFilterToTask(el)
+		XTaskElement.appendTask(new XTaskElement().init(id, data), atTop)
+		XTaskElement.updateEmptyFilteredState()
 	}
 
 	update(id: number, data: Partial<TaskData>) {
@@ -659,7 +668,7 @@ const contextMenuEventProcessed = new WeakSet<Event>()
 
 document.body.addEventListener('contextmenu', event => {
 	const target = event.target as Element
-	if (!target || editModalEl?.contains(target)) return
+	if (!target || editModalEl?.contains(target) || target.closest('#task-filter-input')) return
 
 	browser.menus.overrideContext({ showDefaults: false })
 	contextMenuTarget = undefined

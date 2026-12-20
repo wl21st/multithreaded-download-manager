@@ -57,24 +57,30 @@ export async function applyBaseAppearance(
 }
 
 export function initBasePage() {
-	browser.windows.getCurrent().then(({ id: thisId, type, left, top, width, height }) => {
+	browser.windows.getCurrent().then(({ id: thisId, type, state, left, top, width, height }) => {
 		if (type !== 'popup') return
 		const key = `windowExtents.${location.pathname}`
-
+		const isPanel = location.pathname === '/panel/panel.html'
+		let normalWidth = state === 'normal' ? width : undefined
+		let normalHeight = state === 'normal' ? height : undefined
 		let altExtentVars = (left === screenX && top === screenY &&
 			width === outerWidth && height === outerHeight)
 		let saveTimer: ReturnType<typeof setTimeout> | undefined
-		const saveExtents = () => {
-			if (altExtentVars) {
-				// Save the extents from alternative variables
+		const saveExtents = (closing = false) => {
+			// On close, the window query may not finish. For the panel, only use
+			// synchronous coordinates if they still match its last normal size.
+			if (closing && altExtentVars && (!isPanel ||
+				(normalWidth === outerWidth && normalHeight === outerHeight))) {
 				localStorage.setItem(key, JSON.stringify({
 					left: screenX, top: screenY, width: outerWidth, height: outerHeight
 				}))
 			}
-			browser.windows.getCurrent().then(({ id, left, top, width, height }) => {
-				if (id !== thisId) return
+			void browser.windows.getCurrent().then(({ id, state, left, top, width, height }) => {
+				if (id !== thisId || (isPanel && state !== 'normal')) return
+				normalWidth = width
+				normalHeight = height
 				localStorage.setItem(key, JSON.stringify({ left, top, width, height }))
-			})
+			}).catch(() => {}) // The window may close before Firefox returns its bounds.
 		}
 		browser.windows.onRemoved.addListener(id => {
 			// If the tab is detached and the popup window is auto-closed, disable saving
@@ -87,7 +93,7 @@ export function initBasePage() {
 			}
 		})
 
-		if (location.pathname === '/panel/panel.html') {
+		if (isPanel) {
 			window.addEventListener('resize', () => {
 				if (saveTimer !== undefined) clearTimeout(saveTimer)
 				saveTimer = setTimeout(() => {
@@ -102,7 +108,7 @@ export function initBasePage() {
 				clearTimeout(saveTimer)
 				saveTimer = undefined
 			}
-			saveExtents()
+			saveExtents(true)
 		})
 	})
 

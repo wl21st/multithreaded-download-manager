@@ -1,6 +1,10 @@
 export const PANEL_FILTER_HISTORY_KEY = 'panelFilterHistory'
 export const PANEL_FILTER_HISTORY_MAX = 20
 
+export type PanelFilterHistoryChange =
+	| { type: 'record' | 'remove'; query: string }
+	| { type: 'clear' }
+
 export interface FilterableTask {
 	filename?: string
 	url?: string
@@ -61,10 +65,6 @@ export function removeFilterHistoryEntry(
 	const key = query.trim().toLowerCase()
 	if (!key) return [...history]
 	return history.filter(entry => entry.trim().toLowerCase() !== key)
-}
-
-export function clearFilterHistory(): string[] {
-	return []
 }
 
 export function filterHistorySuggestions(

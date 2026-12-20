@@ -7,6 +7,8 @@ import { registerRemoteHandler } from "../util/webext/remote.js";
 import { MultithreadedTaskData, TaskData, TaskCreationResult, TaskAdmissionOptions } from "../common/task-data.js";
 import { DownloadHistoryQuery } from "../common/download-history.js";
 import { DownloadHistory } from "./download-history.js";
+import { changePanelFilterHistory } from './panel-filter-history.js';
+import { PanelFilterHistoryChange } from '../panel/panel-filter.js';
 import { removeBrowserDownload } from "../common/common.js";
 import { Task } from "./task.js";
 import { openPopupWindow, openOptions } from "./open-window.js";
@@ -69,6 +71,10 @@ export class BackgroundRemote {
 				await removeBrowserDownload(id)
 		}))
 		return results
+	}
+
+	async changePanelFilterHistory(change: PanelFilterHistoryChange) {
+		await changePanelFilterHistory(change)
 	}
 
 	async queryDownloadHistory(query?: DownloadHistoryQuery) {

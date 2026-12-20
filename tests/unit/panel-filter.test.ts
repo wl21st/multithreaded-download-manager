@@ -2,7 +2,6 @@ import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import {
 	PANEL_FILTER_HISTORY_MAX,
-	clearFilterHistory,
 	filterHistorySuggestions,
 	matchesTaskKeywords,
 	normalizeFilterHistory,
@@ -69,12 +68,11 @@ describe('panel keyword filter helpers', () => {
 		assert.equal(updated[19], 'q18')
 	})
 
-	it('removes individual entries case-insensitively and clears history', () => {
+	it('removes individual entries case-insensitively', () => {
 		const history = ['Ubuntu ISO', 'Debian', 'Fedora']
 		assert.deepEqual(removeFilterHistoryEntry(history, 'ubuntu iso'), ['Debian', 'Fedora'])
 		assert.deepEqual(removeFilterHistoryEntry(history, 'missing'), history)
 		assert.deepEqual(removeFilterHistoryEntry(history, '   '), history)
-		assert.deepEqual(clearFilterHistory(), [])
 	})
 
 	it('filters history suggestions with case-insensitive AND matching', () => {

@@ -37,14 +37,14 @@ append body
 			svg.icon: use(href='../icons/photon-icons.svg#preferences')
 		#task-filter
 			input#task-filter-input(type='text' autocomplete='off' spellcheck='false'
-				data-i18n-placeholder='taskFilterPlaceholder'
-				aria-controls='task-filter-history' aria-expanded='false')
+				data-i18n-placeholder='taskFilterPlaceholder' data-i18n-aria-label='taskFilterPlaceholder'
+				role='combobox' aria-autocomplete='list' aria-controls='task-filter-history-list' aria-expanded='false')
 			button#task-filter-clear(type='button' data-i18n-title='clearTaskFilter' hidden)
 				svg.icon: use(href='../icons/photon-icons.svg#close')
 			button#task-filter-history-toggle(type='button' data-i18n-title='taskFilterHistory'
-				aria-haspopup='listbox' aria-expanded='false') ▾
-			#task-filter-history(hidden role='listbox')
-				ul#task-filter-history-list
+				aria-haspopup='listbox' aria-controls='task-filter-history-list' aria-expanded='false') ▾
+			#task-filter-history(hidden)
+				ul#task-filter-history-list(role='listbox')
 				button#task-filter-history-clear(type='button' data-i18n='clearFilterHistory')
 	#info-bars
 		#native-helper-unavailable.error-bar.icon-text(hidden)

@@ -1,5 +1,7 @@
 import { describe, it, beforeEach, afterEach } from 'node:test'
 import assert from 'node:assert/strict'
+import { changePanelFilterHistory } from '../../src/background/panel-filter-history.js'
+import { registerRemoteHandler } from '../../src/util/webext/remote.js'
 import { webextEnv } from '../helpers/webext-env.js'
 import { PANEL_FILTER_HISTORY_KEY } from '../../src/panel/panel-filter.js'
 import {
@@ -13,6 +15,10 @@ class FakeClassList {
 	add(...tokens: string[]) { for (const t of tokens) this.set.add(t) }
 	remove(...tokens: string[]) { for (const t of tokens) this.set.delete(t) }
 	contains(token: string) { return this.set.has(token) }
+	toggle(token: string, enabled: boolean) {
+		if (enabled) this.add(token)
+		else this.remove(token)
+	}
 }
 
 class FakeEvent {
@@ -20,9 +26,13 @@ class FakeEvent {
 	propagationStopped = false
 	key: string
 	target: any
-	constructor(public type: string, init: { key?: string; target?: any } = {}) {
+	relatedTarget: FakeEl | null
+	isComposing: boolean
+	constructor(public type: string, init: { key?: string; target?: any; relatedTarget?: FakeEl | null; isComposing?: boolean } = {}) {
 		this.key = init.key ?? ''
 		this.target = init.target ?? null
+		this.relatedTarget = init.relatedTarget ?? null
+		this.isComposing = init.isComposing ?? false
 	}
 	preventDefault() { this.defaultPrevented = true }
 	stopPropagation() { this.propagationStopped = true }
@@ -30,6 +40,8 @@ class FakeEvent {
 
 class FakeEl {
 	tagName: string
+	id = ''
+	scrolledIntoView = false
 	className = ''
 	classList = new FakeClassList()
 	dataset: Record<string, string> = {}
@@ -58,6 +70,16 @@ class FakeEl {
 	setAttribute(name: string, val: string) {
 		this.attributes.set(name, val)
 	}
+	removeAttribute(name: string) {
+		this.attributes.delete(name)
+	}
+	scrollIntoView() {
+		this.scrolledIntoView = true
+	}
+	closest(selector: string): FakeEl | null {
+		if (this.className === selector.slice(1)) return this
+		return this.parentNode?.closest(selector) ?? null
+	}
 	getAttribute(name: string) {
 		return this.attributes.get(name) ?? null
 	}
@@ -81,23 +103,36 @@ class FakeEl {
 		const idx = list.indexOf(fn)
 		if (idx >= 0) list.splice(idx, 1)
 	}
-	dispatch(type: string, init: { key?: string; target?: any } = {}) {
+	dispatch(type: string, init: ConstructorParameters<typeof FakeEvent>[1] = {}) {
 		const event = new FakeEvent(type, { ...init, target: init.target ?? this })
-		const list = [...(this.listeners.get(type) ?? [])]
-		for (const fn of list) fn(event)
+		this.dispatchEvent(event)
 		return event
 	}
+	private dispatchEvent(event: FakeEvent) {
+		for (const listener of [...(this.listeners.get(event.type) ?? [])]) listener(event)
+		if (!event.propagationStopped && !['focus', 'blur'].includes(event.type)) {
+			this.parentNode?.dispatchEvent(event)
+		}
+	}
 	focus() {
-		this.dispatch('focus')
+		const previous: FakeEl | null = this.ownerDocument.activeElement
+		if (previous === this) return
+		this.ownerDocument.activeElement = this
+		previous?.blur(this)
+		this.dispatch('focus', { relatedTarget: previous })
 	}
-	blur() {
-		this.dispatch('blur')
+	blur(relatedTarget: FakeEl | null = null) {
+		if (this.ownerDocument.activeElement === this) this.ownerDocument.activeElement = relatedTarget
+		this.dispatch('blur', { relatedTarget })
+		this.dispatch('focusout', { relatedTarget })
 	}
+
 }
 
 function createFakeFilterDOM() {
 	const docListeners = new Map<string, ((e: any) => void)[]>()
 	const doc = {
+		activeElement: null as FakeEl | null,
 		createElement(tag: string) {
 			return new FakeEl(tag, doc)
 		},
@@ -149,22 +184,23 @@ function createFakeFilterDOM() {
 	return { doc, elements, raw: { container, input, clearBtn, historyToggleBtn, historyPopover, historyList, historyClearBtn } }
 }
 
-async function flushMicrotasks() {
-	await Promise.resolve()
-	await Promise.resolve()
-	await Promise.resolve()
+async function flushHistoryUpdate() {
+	await new Promise(resolve => setTimeout(resolve, 0))
 }
 
 describe('panel filter UI controller', () => {
 	let controller: PanelFilterController | undefined
+	let historyHandler: ReturnType<typeof registerRemoteHandler>
 
 	beforeEach(async () => {
 		await webextEnv.clearStorage()
+		historyHandler = registerRemoteHandler({ changePanelFilterHistory }, 'BackgroundRemote')
 	})
 
 	afterEach(() => {
 		controller?.dispose()
 		controller = undefined
+		historyHandler.destroy()
 	})
 
 	it('starts empty on open and emits live keywords without recording intermediate keystrokes', async () => {
@@ -207,10 +243,12 @@ describe('panel filter UI controller', () => {
 		// ArrowDown moves to second item
 		raw.input.dispatch('keydown', { key: 'ArrowDown' })
 		assert.equal(raw.historyList.children[1].classList.contains('active'), true)
+		assert.equal(raw.historyList.children[1].scrolledIntoView, true)
+		assert.equal(raw.input.getAttribute('aria-activedescendant'), raw.historyList.children[1].id)
 
 		// Enter applies second item, commits it to front of history, and closes dropdown
 		raw.input.dispatch('keydown', { key: 'Enter' })
-		await flushMicrotasks()
+		await flushHistoryUpdate()
 
 		assert.equal(raw.input.value, 'Ubuntu ISO')
 		assert.equal(controller.isHistoryOpen(), false)
@@ -222,7 +260,7 @@ describe('panel filter UI controller', () => {
 		raw.input.value = '  fedora workstation  '
 		raw.input.dispatch('input')
 		raw.input.blur()
-		await flushMicrotasks()
+		await flushHistoryUpdate()
 
 		const storedAfterBlur = await browser.storage.local.get(PANEL_FILTER_HISTORY_KEY)
 		assert.deepEqual(storedAfterBlur[PANEL_FILTER_HISTORY_KEY], [
@@ -276,13 +314,13 @@ describe('panel filter UI controller', () => {
 
 		// Remove single entry
 		removeBtn.dispatch('click')
-		await flushMicrotasks()
+		await flushHistoryUpdate()
 		let stored = await browser.storage.local.get(PANEL_FILTER_HISTORY_KEY)
 		assert.deepEqual(stored[PANEL_FILTER_HISTORY_KEY], ['two'])
 
 		// Clear all history
 		raw.historyClearBtn.dispatch('click')
-		await flushMicrotasks()
+		await flushHistoryUpdate()
 		stored = await browser.storage.local.get(PANEL_FILTER_HISTORY_KEY)
 		assert.deepEqual(stored[PANEL_FILTER_HISTORY_KEY], [])
 		assert.equal(controller.isHistoryOpen(), false)
@@ -296,4 +334,75 @@ describe('panel filter UI controller', () => {
 		assert.equal(raw.historyList.children.length, 1)
 		assert.equal(raw.historyList.children[0].dataset.query, 'from-other-window')
 	})
+	it('does not consume history shortcuts during IME composition', async () => {
+		await browser.storage.local.set({ [PANEL_FILTER_HISTORY_KEY]: ['alpha beta', 'alpha gamma'] })
+		const { elements, raw } = createFakeFilterDOM()
+		controller = createPanelFilterController(elements, () => {})
+		await controller.ready
+		raw.input.value = 'alpha'
+		raw.input.focus()
+		raw.input.dispatch('keydown', { key: 'ArrowDown' })
+
+		for (const key of ['ArrowDown', 'Enter', 'Escape']) {
+			assert.equal(raw.input.dispatch('keydown', { key, isComposing: true }).defaultPrevented, false)
+		}
+		assert.equal(raw.input.value, 'alpha')
+		assert.equal(controller.isHistoryOpen(), true)
+		assert.equal(raw.historyList.children[0].classList.contains('active'), true)
+	})
+
+	it('keeps history controls reachable as focus moves within the filter', async () => {
+		await browser.storage.local.set({ [PANEL_FILTER_HISTORY_KEY]: ['one', 'two'] })
+		const { elements, raw, doc } = createFakeFilterDOM()
+		controller = createPanelFilterController(elements, () => {})
+		await controller.ready
+
+		raw.input.focus()
+		raw.historyToggleBtn.focus()
+		assert.equal(controller.isHistoryOpen(), true)
+
+		const removeButton = raw.historyList.children[0].children[1]
+		removeButton.focus()
+		assert.equal(controller.isHistoryOpen(), true)
+		removeButton.dispatch('click')
+		await flushHistoryUpdate()
+		assert.equal(doc.activeElement, raw.historyList.children[0].children[1])
+
+		raw.historyClearBtn.focus()
+		raw.historyClearBtn.dispatch('keydown', { key: 'Escape' })
+		assert.equal(controller.isHistoryOpen(), false)
+		assert.equal(doc.activeElement, raw.historyToggleBtn)
+	})
+
+	it('serializes concurrent record, remove, and clear operations from different views', async () => {
+		await browser.storage.local.set({ [PANEL_FILTER_HISTORY_KEY]: ['older'] })
+		const first = createFakeFilterDOM()
+		const second = createFakeFilterDOM()
+		controller = createPanelFilterController(first.elements, () => {})
+		const other = createPanelFilterController(second.elements, () => {})
+		try {
+			await Promise.all([controller.ready, other.ready])
+			first.raw.input.value = 'first'
+			second.raw.input.value = 'second'
+			await Promise.all([controller.commitCurrentQuery(), other.commitCurrentQuery()])
+			let stored = await browser.storage.local.get(PANEL_FILTER_HISTORY_KEY)
+			assert.deepEqual(stored[PANEL_FILTER_HISTORY_KEY], ['second', 'first', 'older'])
+			await Promise.all([
+				changePanelFilterHistory({ type: 'remove', query: 'first' }),
+				changePanelFilterHistory({ type: 'record', query: 'third' }),
+			])
+			stored = await browser.storage.local.get(PANEL_FILTER_HISTORY_KEY)
+			assert.deepEqual(stored[PANEL_FILTER_HISTORY_KEY], ['third', 'second', 'older'])
+
+			await Promise.all([
+				changePanelFilterHistory({ type: 'clear' }),
+				changePanelFilterHistory({ type: 'record', query: 'after clear' }),
+			])
+			stored = await browser.storage.local.get(PANEL_FILTER_HISTORY_KEY)
+			assert.deepEqual(stored[PANEL_FILTER_HISTORY_KEY], ['after clear'])
+		} finally {
+			other.dispose()
+		}
+	})
+
 })

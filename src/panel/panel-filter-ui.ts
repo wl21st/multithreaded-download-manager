@@ -1,13 +1,12 @@
-import { M } from "../util/webext/i18n.js"
+import { backgroundRemote } from '../common/common.js'
+import { M } from '../util/webext/i18n.js'
 import {
 	PANEL_FILTER_HISTORY_KEY,
-	clearFilterHistory,
+	PanelFilterHistoryChange,
 	filterHistorySuggestions,
 	normalizeFilterHistory,
 	parseFilterKeywords,
-	recordFilterHistory,
-	removeFilterHistoryEntry,
-} from "./panel-filter.js"
+} from './panel-filter.js'
 
 export interface PanelFilterElements {
 	container: HTMLElement
@@ -55,6 +54,7 @@ export function createPanelFilterController(
 	let suggestions: string[] = []
 	let activeIndex = -1
 	let historyOpen = false
+	let historyChangedDuringLoad = false
 
 	const doc = input.ownerDocument || document
 
@@ -68,19 +68,39 @@ export function createPanelFilterController(
 		clearBtn.hidden = !input.value
 	}
 
+	function updateActiveHistoryItem() {
+		const activeItem = historyList.children[activeIndex]
+		for (const item of historyList.children) {
+			const active = item === activeItem
+			item.classList.toggle('active', active)
+			item.setAttribute('aria-selected', String(active))
+		}
+		if (activeItem) {
+			input.setAttribute('aria-activedescendant', activeItem.id)
+			activeItem.scrollIntoView({ block: 'nearest' })
+		} else {
+			input.removeAttribute('aria-activedescendant')
+		}
+	}
+
 	function renderHistory() {
+		const focusedItem = doc.activeElement?.closest<HTMLElement>('.task-filter-history-item')
+		const focusedQuery = focusedItem?.dataset.query
+		const focusedIndex = focusedItem ? Array.from(historyList.children).indexOf(focusedItem) : -1
+		const activeQuery = suggestions[activeIndex]
 		suggestions = filterHistorySuggestions(history, input.value)
-		if (activeIndex >= suggestions.length) activeIndex = suggestions.length - 1
-		if (activeIndex < -1) activeIndex = -1
+		activeIndex = activeQuery === undefined ? -1 : suggestions.indexOf(activeQuery)
+		let nextFocusIndex = focusedQuery === undefined ? -1 : suggestions.indexOf(focusedQuery)
+		if (nextFocusIndex === -1) nextFocusIndex = Math.min(focusedIndex, suggestions.length - 1)
+		let nextFocus: HTMLButtonElement | undefined
 
 		historyList.textContent = ''
 		for (let i = 0; i < suggestions.length; i++) {
 			const entry = suggestions[i]
 			const li = doc.createElement('li')
+			li.id = `task-filter-history-option-${i}`
 			li.className = 'task-filter-history-item'
-			if (i === activeIndex) li.classList.add('active')
 			li.setAttribute('role', 'option')
-			li.setAttribute('aria-selected', i === activeIndex ? 'true' : 'false')
 			li.dataset.query = entry
 
 			const text = doc.createElement('span')
@@ -92,33 +112,35 @@ export function createPanelFilterController(
 			removeBtn.className = 'task-filter-history-remove'
 			removeBtn.textContent = '×'
 			removeBtn.title = M.removeFilterHistoryItem
-			removeBtn.setAttribute('aria-label', M.removeFilterHistoryItem)
+			removeBtn.setAttribute('aria-label', `${M.removeFilterHistoryItem}: ${entry}`)
 			removeBtn.addEventListener('mousedown', event => {
 				event.preventDefault()
 			})
 			removeBtn.addEventListener('click', event => {
 				event.stopPropagation()
-				void persistHistory(removeFilterHistoryEntry(history, entry))
+				void persistHistory({ type: 'remove', query: entry })
 			})
 
 			li.addEventListener('mousedown', event => {
 				event.preventDefault()
 			})
 			li.addEventListener('click', () => {
-				applyQuery(entry, true)
+				applyQuery(entry)
 			})
 
 			li.appendChild(text)
 			li.appendChild(removeBtn)
 			historyList.appendChild(li)
+			if (i === nextFocusIndex) nextFocus = removeBtn
 		}
 
 		historyClearBtn.hidden = history.length === 0
+		updateActiveHistoryItem()
+		nextFocus?.focus()
 	}
 
 	function openHistory() {
-		suggestions = filterHistorySuggestions(history, input.value)
-		if (!suggestions.length) {
+		if (!filterHistorySuggestions(history, input.value).length) {
 			closeHistory()
 			return
 		}
@@ -133,27 +155,23 @@ export function createPanelFilterController(
 		if (!historyOpen && historyPopover.hidden) return
 		historyOpen = false
 		activeIndex = -1
+		if (historyPopover.contains(doc.activeElement)) historyToggleBtn.focus()
 		historyPopover.hidden = true
+		input.removeAttribute('aria-activedescendant')
 		updateExpandedAttrs()
 	}
 
-	async function persistHistory(next: string[]) {
-		history = next
-		await browser.storage.local.set({ [PANEL_FILTER_HISTORY_KEY]: history })
-		if (historyOpen) {
-			if (!filterHistorySuggestions(history, input.value).length) {
-				closeHistory()
-			} else {
-				renderHistory()
-			}
+	async function persistHistory(change: PanelFilterHistoryChange) {
+		try {
+			await backgroundRemote.changePanelFilterHistory(change)
+		} catch (error) {
+			console.error('Failed to update panel filter history:', error)
 		}
 	}
 
 	async function commitCurrentQuery() {
-		const trimmed = input.value.trim()
-		if (!trimmed) return
-		const next = recordFilterHistory(history, trimmed)
-		await persistHistory(next)
+		const query = input.value.trim()
+		if (query) await persistHistory({ type: 'record', query })
 	}
 
 	function emitFilter() {
@@ -161,13 +179,11 @@ export function createPanelFilterController(
 		onFilterChange(parseFilterKeywords(input.value))
 	}
 
-	function applyQuery(query: string, commit: boolean) {
+	function applyQuery(query: string) {
 		input.value = query
 		emitFilter()
 		closeHistory()
-		if (commit) {
-			void commitCurrentQuery()
-		}
+		void commitCurrentQuery()
 	}
 
 	function clearFilter() {
@@ -198,55 +214,46 @@ export function createPanelFilterController(
 		}
 	}
 
-	function handleBlur() {
-		void commitCurrentQuery()
-		closeHistory()
+	function handleBlur(event: FocusEvent) {
+		if (!container.contains(event.relatedTarget as Node | null)) void commitCurrentQuery()
+	}
+
+	function handleFocusOut(event: FocusEvent) {
+		if (!container.contains(event.relatedTarget as Node | null)) closeHistory()
+	}
+
+	function handleEscape(event: KeyboardEvent) {
+		if (event.key !== 'Escape' || event.isComposing) return
+		if (historyOpen) {
+			event.preventDefault()
+			event.stopPropagation()
+			closeHistory()
+		} else if (event.target === input && input.value) {
+			event.preventDefault()
+			event.stopPropagation()
+			clearFilter()
+		}
 	}
 
 	function handleKeydown(event: KeyboardEvent) {
-		if (event.key === 'ArrowDown') {
+		if (event.isComposing) return
+		if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+			if (!historyOpen) openHistory()
+			if (!historyOpen) return
 			event.preventDefault()
-			if (!historyOpen) {
-				openHistory()
-				if (historyOpen && suggestions.length > 0) {
-					activeIndex = 0
-					renderHistory()
-				}
-				return
+			if (event.key === 'ArrowDown') {
+				activeIndex = (activeIndex + 1) % suggestions.length
+			} else {
+				activeIndex = activeIndex <= 0 ? suggestions.length - 1 : activeIndex - 1
 			}
-			if (!suggestions.length) return
-			activeIndex = (activeIndex + 1) % suggestions.length
-			renderHistory()
-		} else if (event.key === 'ArrowUp') {
-			event.preventDefault()
-			if (!historyOpen) {
-				openHistory()
-				if (historyOpen && suggestions.length > 0) {
-					activeIndex = suggestions.length - 1
-					renderHistory()
-				}
-				return
-			}
-			if (!suggestions.length) return
-			activeIndex = activeIndex <= 0 ? suggestions.length - 1 : activeIndex - 1
-			renderHistory()
+			updateActiveHistoryItem()
 		} else if (event.key === 'Enter') {
-			if (historyOpen && activeIndex >= 0 && activeIndex < suggestions.length) {
+			if (historyOpen && activeIndex >= 0) {
 				event.preventDefault()
-				applyQuery(suggestions[activeIndex], true)
+				applyQuery(suggestions[activeIndex])
 			} else {
 				void commitCurrentQuery()
 				closeHistory()
-			}
-		} else if (event.key === 'Escape') {
-			if (historyOpen) {
-				event.preventDefault()
-				event.stopPropagation()
-				closeHistory()
-			} else if (input.value) {
-				event.preventDefault()
-				event.stopPropagation()
-				clearFilter()
 			}
 		}
 	}
@@ -269,7 +276,7 @@ export function createPanelFilterController(
 			closeHistory()
 		} else {
 			openHistory()
-			input.focus()
+			if (!container.contains(doc.activeElement)) input.focus()
 		}
 	}
 
@@ -278,7 +285,7 @@ export function createPanelFilterController(
 	}
 
 	function handleHistoryClearClick() {
-		void persistHistory(clearFilterHistory())
+		void persistHistory({ type: 'clear' })
 		closeHistory()
 	}
 
@@ -294,6 +301,7 @@ export function createPanelFilterController(
 		areaName: string
 	) {
 		if (areaName !== 'local' || !(PANEL_FILTER_HISTORY_KEY in changes)) return
+		historyChangedDuringLoad = true
 		history = normalizeFilterHistory(changes[PANEL_FILTER_HISTORY_KEY].newValue)
 		if (historyOpen) {
 			if (!filterHistorySuggestions(history, input.value).length) {
@@ -313,6 +321,8 @@ export function createPanelFilterController(
 	input.addEventListener('focus', handleFocus)
 	input.addEventListener('blur', handleBlur)
 	input.addEventListener('keydown', handleKeydown)
+	container.addEventListener('keydown', handleEscape)
+	container.addEventListener('focusout', handleFocusOut)
 	clearBtn.addEventListener('mousedown', handleClearMouseDown)
 	clearBtn.addEventListener('click', handleClearClick)
 	historyToggleBtn.addEventListener('mousedown', handleToggleMouseDown)
@@ -323,7 +333,8 @@ export function createPanelFilterController(
 	browser.storage.onChanged.addListener(handleStorageChanged)
 
 	const ready = browser.storage.local.get(PANEL_FILTER_HISTORY_KEY).then(result => {
-		history = normalizeFilterHistory(result[PANEL_FILTER_HISTORY_KEY])
+		if (!historyChangedDuringLoad) history = normalizeFilterHistory(result[PANEL_FILTER_HISTORY_KEY])
+		if (doc.activeElement === input && !historyOpen) openHistory()
 	})
 
 	return {
@@ -340,6 +351,8 @@ export function createPanelFilterController(
 			input.removeEventListener('focus', handleFocus)
 			input.removeEventListener('blur', handleBlur)
 			input.removeEventListener('keydown', handleKeydown)
+			container.removeEventListener('keydown', handleEscape)
+			container.removeEventListener('focusout', handleFocusOut)
 			clearBtn.removeEventListener('mousedown', handleClearMouseDown)
 			clearBtn.removeEventListener('click', handleClearClick)
 			historyToggleBtn.removeEventListener('mousedown', handleToggleMouseDown)
