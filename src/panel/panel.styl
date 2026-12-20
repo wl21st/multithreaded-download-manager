@@ -3,6 +3,9 @@ body
 	background-color: white // avoid paint-over bug
 
 #panel-size-request
+	width: 0
+
+:root[data-panel-mode='popup'] #panel-size-request
 	width: 450px
 
 #tasks-wrapper
@@ -19,6 +22,11 @@ body
 	display: none
 	padding: 1em 0
 	text-align: center
+
+#empty-filtered-tasks
+	padding: 1em 0
+	text-align: center
+	color: #666
 
 #tasks:empty + #empty-tasks
 	display: unset
@@ -146,8 +154,10 @@ tool-button(size)
 #toolbar
 	display: flex
 	flex-flow: wrap
+	align-items: center
 	background-color: #f1f2f3
 	padding: 1px
+	gap: 1px
 
 	& > button
 		tool-button(16px)
@@ -168,6 +178,111 @@ tool-button(size)
 	:root:not(.enable-selection) &
 		.if-enable-selection, .selection-tool
 			display: none
+
+#task-filter
+	flex: 1 1 130px
+	min-width: 110px
+	position: relative
+	display: flex
+	align-items: center
+	background-color: #fff
+	border: 1px solid #c8c8cc
+	border-radius: 3px
+	margin: 1px 2px
+	box-sizing: border-box
+
+	&:focus-within
+		border-color: #0060df
+
+#task-filter-input
+	flex: 1
+	min-width: 0
+	width: 100%
+	border: 0
+	background: transparent
+	padding: 3px 4px 3px 6px
+	font-size: 0.92em
+	outline: none
+	color: inherit
+
+#task-filter-clear, #task-filter-history-toggle
+	tool-button(12px)
+	flex: 0 0 auto
+	align-items: center
+	justify-content: center
+	width: 20px
+	height: 22px
+	color: #555
+	font-size: 11px
+	line-height: 1
+	cursor: pointer
+
+#task-filter-history
+	position: absolute
+	bottom: calc(100% + 2px)
+	left: 0
+	right: 0
+	max-height: 200px
+	overflow-y: auto
+	background-color: #fff
+	border: 1px solid #c8c8cc
+	border-radius: 4px
+	box-shadow: 0 -2px 8px rgba(0, 0, 0, 0.16)
+	z-index: 15
+	display: flex
+	flex-direction: column
+
+	&[hidden]
+		display: none
+
+#task-filter-history-list
+	list-style: none
+	margin: 0
+	padding: 2px 0
+
+.task-filter-history-item
+	display: flex
+	align-items: center
+	padding: 2px 4px 2px 8px
+	gap: 4px
+	cursor: pointer
+
+	&:hover, &.active
+		background-color: #e8f2ff
+
+.task-filter-history-text
+	flex: 1
+	min-width: 0
+	overflow: hidden
+	text-overflow: ellipsis
+	white-space: nowrap
+	font-size: 0.92em
+
+.task-filter-history-remove
+	tool-button(10px)
+	flex: 0 0 auto
+	align-items: center
+	justify-content: center
+	width: 18px
+	height: 18px
+	border-radius: 2px
+	color: #666
+	font-size: 12px
+	line-height: 1
+	cursor: pointer
+
+#task-filter-history-clear
+	border: 0
+	border-top: 1px solid #e0e0e4
+	background: #f7f7f9
+	color: #444
+	font-size: 0.85em
+	padding: 4px 8px
+	text-align: center
+	cursor: pointer
+
+	&:hover
+		background-color: #ececef
 
 .warning-bar, .error-bar
 	padding: 4px 6px

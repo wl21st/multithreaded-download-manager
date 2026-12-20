@@ -92,8 +92,10 @@ export class Settings extends mergeInitData(Object, { ...new NetworkOptions() })
 	contextMenuIconColor = '' as '' | 'white'
 	badgeType = 'number' as 'none' | 'number'
 	hideBadgeZero = false
-	iconClickAction = 'default' as 'default' | 'tab' | 'window' | 'sidebar'
+	iconClickAction = 'window' as 'default' | 'tab' | 'window' | 'sidebar'
 	showTooltip = false
+	skipConfirmDeleteFile = false
+	skipConfirmRemoveTask = false
 	windowPosition = 'parentCenter' as 'default' | 'parentCenter' | 'remember'
 	windowSize = 'default' as 'default' | 'remember'
 	showAddPaused = false

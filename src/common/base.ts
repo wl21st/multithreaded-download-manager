@@ -63,12 +63,8 @@ export function initBasePage() {
 
 		let altExtentVars = (left === screenX && top === screenY &&
 			width === outerWidth && height === outerHeight)
-		browser.windows.onRemoved.addListener(id => {
-			// If the tab is detached and the popup window is auto-closed, disable saving
-			if (id === thisId) altExtentVars = false
-		})
-
-		window.addEventListener('beforeunload', () => {
+		let saveTimer: ReturnType<typeof setTimeout> | undefined
+		const saveExtents = () => {
 			if (altExtentVars) {
 				// Save the extents from alternative variables
 				localStorage.setItem(key, JSON.stringify({
@@ -79,6 +75,34 @@ export function initBasePage() {
 				if (id !== thisId) return
 				localStorage.setItem(key, JSON.stringify({ left, top, width, height }))
 			})
+		}
+		browser.windows.onRemoved.addListener(id => {
+			// If the tab is detached and the popup window is auto-closed, disable saving
+			if (id === thisId) {
+				altExtentVars = false
+				if (saveTimer !== undefined) {
+					clearTimeout(saveTimer)
+					saveTimer = undefined
+				}
+			}
+		})
+
+		if (location.pathname === '/panel/panel.html') {
+			window.addEventListener('resize', () => {
+				if (saveTimer !== undefined) clearTimeout(saveTimer)
+				saveTimer = setTimeout(() => {
+					saveTimer = undefined
+					saveExtents()
+				}, 200)
+			})
+		}
+
+		window.addEventListener('beforeunload', () => {
+			if (saveTimer !== undefined) {
+				clearTimeout(saveTimer)
+				saveTimer = undefined
+			}
+			saveExtents()
 		})
 	})
 

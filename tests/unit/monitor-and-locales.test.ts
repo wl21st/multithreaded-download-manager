@@ -392,11 +392,22 @@ describe('src/_locales/* parity', () => {
 		'filenameSuggestions',
 		'filenameSuggestionCustom',
 	]
+	const panelUiKeys = [
+		'skipConfirmDeleteFile',
+		'skipConfirmRemoveTask',
+		'emptyFilteredTasks',
+		'taskFilterPlaceholder',
+		'clearTaskFilter',
+		'taskFilterHistory',
+		'removeFilterHistoryItem',
+		'clearFilterHistory',
+	]
 	const baselineKeys = enKeys.filter(k =>
 		!recoveryKeys.includes(k) && !aboutKeys.includes(k) &&
 		!directStorageKeys.includes(k) && !webpageMenuKeys.includes(k) &&
 		!queueLimitKeys.includes(k) &&
-		!filenameTemplateKeys.includes(k)
+		!filenameTemplateKeys.includes(k) &&
+		!panelUiKeys.includes(k)
 	)
 	const localeDirs = fs.readdirSync(localesDir, { withFileTypes: true })
 		.filter((d: any) => d.isDirectory())
