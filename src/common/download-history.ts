@@ -16,6 +16,17 @@ export const DOWNLOAD_HISTORY_STATUSES: readonly DownloadHistoryStatus[] = [
 	'failed',
 ]
 
+export const BLOCKING_HISTORY_STATUSES: readonly DownloadHistoryStatus[] = [
+	'downloaded',
+	'queued',
+	'downloading',
+	'paused',
+]
+
+export function isBlockingHistoryStatus(status: DownloadHistoryStatus): boolean {
+	return status !== 'failed'
+}
+
 export const DOWNLOAD_HISTORY_CSV_COLUMNS = [
 	'url',
 	'filename',
@@ -36,6 +47,8 @@ export interface DownloadHistoryEntry {
 	id: number
 	urlKey: string
 	url: string
+	finalUrlKey?: string | null
+	finalUrl?: string | null
 	host: string
 	filename: string
 	status: DownloadHistoryStatus
@@ -167,6 +180,7 @@ export function matchesHistorySearch(
 	if (!normalizedQuery) return true
 	return (
 		entry.url.toLowerCase().includes(normalizedQuery) ||
+		(entry.finalUrl ? entry.finalUrl.toLowerCase().includes(normalizedQuery) : false) ||
 		entry.host.toLowerCase().includes(normalizedQuery) ||
 		entry.filename.toLowerCase().includes(normalizedQuery)
 	)

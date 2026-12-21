@@ -5,6 +5,7 @@ import {
 	isValidProtocol,
 	isValidProtocolURL,
 	getURLMatchingKey,
+	getTaskURLMatchingKeys,
 	toHyphenCase,
 	formatSize,
 	formatTimeSpan,
@@ -36,7 +37,7 @@ describe('src/common/common.ts', () => {
 			assert.equal(isValidProtocolURL(undefined), false)
 		})
 
-		it('serializes HTTP(S) URLs without fragments while preserving query values and order', () => {
+		it('normalizes HTTP(S) URL parts per RFC 3986 / WHATWG spec while preserving query values and order', () => {
 			assert.equal(getURLMatchingKey('https://EXAMPLE.com/a?first=1&second=2#one'),
 				'https://example.com/a?first=1&second=2')
 			assert.equal(getURLMatchingKey('https://example.com/a?second=2&first=1#two'),
@@ -44,7 +45,67 @@ describe('src/common/common.ts', () => {
 			assert.notEqual(
 				getURLMatchingKey('https://example.com/a?first=1&second=2'),
 				getURLMatchingKey('https://example.com/a?second=2&first=1'))
+			// Default ports stripped, non-default ports preserved
+			assert.equal(
+				getURLMatchingKey('HTTP://EXAMPLE.COM:80/file.zip'),
+				getURLMatchingKey('http://example.com/file.zip'))
+			assert.equal(
+				getURLMatchingKey('HTTPS://EXAMPLE.COM:443/file.zip'),
+				getURLMatchingKey('https://example.com/file.zip'))
+			assert.notEqual(
+				getURLMatchingKey('https://example.com:8443/file.zip'),
+				getURLMatchingKey('https://example.com/file.zip'))
+			// Distinct schemes stay distinct
+			assert.notEqual(
+				getURLMatchingKey('http://example.com/file.zip'),
+				getURLMatchingKey('https://example.com/file.zip'))
+			// Empty path and trailing empty query normalized
+			assert.equal(
+				getURLMatchingKey('https://example.com'),
+				getURLMatchingKey('https://example.com/?#frag'))
+			assert.equal(
+				getURLMatchingKey('https://example.com/a?'),
+				'https://example.com/a')
+			assert.equal(
+				getURLMatchingKey('https://example.com/a?k='),
+				'https://example.com/a?k=')
+			// Dot segments (including percent-encoded %2e) resolved
+			assert.equal(
+				getURLMatchingKey('https://example.com/a/b/../c/./file.zip'),
+				'https://example.com/a/c/file.zip')
+			assert.equal(
+				getURLMatchingKey('https://example.com/a/%2e%2e/b/%2E/file.zip'),
+				'https://example.com/b/file.zip')
+			// Unreserved percent-encodings decoded; reserved/UTF-8 percent-encodings uppercased
+			assert.equal(
+				getURLMatchingKey('https://example.com/%7euser/my%2dfile%5f%41%31.zip?v=%7E1&p=%2f%3a'),
+				'https://example.com/~user/my-file_A1.zip?v=~1&p=%2F%3A')
+			assert.equal(
+				getURLMatchingKey('https://example.com/%e6%96%87%e6%a1%a3.zip'),
+				getURLMatchingKey('https://example.com/文档.zip'))
+			// Whitespace trimmed; non-HTTP(S) rejected
+			assert.equal(
+				getURLMatchingKey('  https://example.com/a  '),
+				'https://example.com/a')
 			assert.equal(getURLMatchingKey('about:blank'), undefined)
+		})
+
+		it('collects distinct normalized keys for both submittedUrl and redirected url', () => {
+			assert.deepEqual(
+				getTaskURLMatchingKeys({
+					submittedUrl: 'HTTPS://example.com:443/start#frag',
+					url: 'https://cdn.example/final%2dfile.zip?',
+				}),
+				['https://example.com/start', 'https://cdn.example/final-file.zip'])
+			assert.deepEqual(
+				getTaskURLMatchingKeys({
+					submittedUrl: 'https://EXAMPLE.com/same?a=1#one',
+					url: 'https://example.com/same?a=1#two',
+				}),
+				['https://example.com/same?a=1'])
+			assert.deepEqual(
+				getTaskURLMatchingKeys({ submittedUrl: 'about:blank', url: 'https://example.com/ok.bin' }),
+				['https://example.com/ok.bin'])
 		})
 	})
 

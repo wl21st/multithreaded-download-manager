@@ -145,7 +145,8 @@ export class BackgroundRemote {
 
 	async editTaskData(id: number, data: Partial<TaskData>) {
 		const task = Task.get(id)
-		if (task) task.editData(data)
+		if (!task) return undefined
+		return task.editDataAdmitted(data)
 	}
 
 	playAllCompletedSound() { Task.playAllCompletedSound() }

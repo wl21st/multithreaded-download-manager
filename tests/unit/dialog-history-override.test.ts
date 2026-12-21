@@ -140,6 +140,7 @@ describe('TaskFormElement non-persistent ignoreHistory checkbox', () => {
 	let origLocalStorage: any
 	let TaskFormElement!: typeof import('../../src/dialog/task-form.js').TaskFormElement
 	let initEditDialog!: typeof import('../../src/dialog/edit.js').initEditDialog
+	let populateExistingTaskForm!: typeof import('../../src/dialog/edit.js').populateExistingTaskForm
 	let localStorageMap = new Map<string, string>()
 
 	before(async () => {
@@ -177,6 +178,7 @@ describe('TaskFormElement non-persistent ignoreHistory checkbox', () => {
 		TaskFormElement = tfMod.TaskFormElement
 		const editMod = await import('../../src/dialog/edit.js')
 		initEditDialog = editMod.initEditDialog
+		populateExistingTaskForm = editMod.populateExistingTaskForm
 	})
 
 	after(() => {
@@ -307,5 +309,62 @@ describe('TaskFormElement non-persistent ignoreHistory checkbox', () => {
 
 		await initEditDialog('moz-extension://id/dialog/edit.html?url=https%3A%2F%2Fexample.com%2Fa.zip')
 		assert.equal(checkbox.checked, false)
+	})
+
+	it('keeps the edit dialog open with an inline error when editTaskData rejects a duplicate URL', async () => {
+		let closed = 0
+		const { form, url } = buildForm()
+		form.init({ os: 'mac', showAddPaused: false, onClose: () => { closed++ } })
+
+		let nextOutcome: 'duplicate' | 'updated' = 'duplicate'
+		webextEnv.browser.runtime.sendMessage = async (msg: any) => {
+			if (msg?.name === 'editTaskData') {
+				return { outcome: nextOutcome }
+			}
+			return undefined
+		}
+
+		populateExistingTaskForm(
+			form,
+			7,
+			{
+				type: 'MultithreadedTask',
+				url: 'https://example.com/orig.zip',
+				filenameTemplate: '*name*',
+				state: 'paused',
+				creationDate: new Date(),
+				inum: 1,
+			},
+			{
+				settings: {
+					showAddPaused: false,
+					filenameTemplate: '*name*',
+					filenameMissingTitleMode: 'strip',
+					legacyFilenameDetectURLEncoded: false,
+					legacyFilenameDetectNonStandardURLEncoded: false,
+					legacyFilenameEncoding: '',
+					maxThreads: 4,
+					minChunkSize: 1024,
+					maxRetries: 5,
+					rememberLastNetworkOptions: false,
+					monitorDownloadShowBuiltinActions: false,
+				},
+				os: 'mac',
+				fallbackEncoding: 'UTF-8',
+			},
+			() => { },
+		)
+
+		url.value = 'https://example.com/already-exists.zip'
+		await form.dispatch('submit')
+		assert.equal(closed, 0)
+		assert.equal(form.querySelector<HTMLElement>('.submission-failures')!.hidden, false)
+		assert.equal(form.querySelector('.submission-errors')!.children.length, 1)
+
+		nextOutcome = 'updated'
+		url.value = 'https://example.com/unique-new.zip'
+		await form.dispatch('submit')
+		assert.equal(closed, 1)
+		assert.equal(form.querySelector<HTMLElement>('.submission-failures')!.hidden, true)
 	})
 })

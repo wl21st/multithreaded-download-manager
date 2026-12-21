@@ -218,7 +218,20 @@ export function monitorDownloadListener({
 		return result
 	}
 
-	return tabId >= 0 ? resolveTabTitle(tabId).then(openPrompt) : openPrompt()
+	return Task.isDuplicateUrl(completeData)
+		.catch(error => {
+			console.error('Failed to pre-check duplicate monitored download:', error)
+			return false
+		})
+		.then(async isDuplicate => {
+			if (isDuplicate) {
+				await Task.notifyDuplicates(1)
+				void closeBlankTab()
+				return { cancel: true }
+			}
+			const tabTitle = tabId >= 0 ? await resolveTabTitle(tabId) : undefined
+			return openPrompt(tabTitle)
+		})
 }
 localSettings.listen('monitorDownload', value => {
 	const { onBeforeRedirect, onCompleted, onErrorOccurred, onHeadersReceived } =
