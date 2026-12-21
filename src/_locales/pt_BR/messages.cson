@@ -150,6 +150,8 @@ removeCompletedTasksOnStart:
 	message: "Remover tarefas completas ao iniciar o navegador"
 showOptionsInDedicatedTab:
 	message: "Mostrar as opções em uma aba independente"
+normalizeRepeatedQueryUrls:
+	message: 'Reduzir sufixos de consulta repetidos nas URLs de download'
 monitorDownload:
 	message: "Monitorar download"
 monitorDownloadDesc:

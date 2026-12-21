@@ -10,6 +10,7 @@ import { localSettings, S } from "./settings.js";
 import { NETWORK_OPTIONS_KEYS } from "../common/settings.js";
 import { isValidProtocolURL, formatTimeSpan, getURLMatchingKey, getTaskURLMatchingKeys } from "../common/common.js";
 import { DuplicateUrlGuard } from "../common/url-admission.js";
+import { repeatedQueryUrlSanitizer } from "../common/repeated-query-url-sanitizer.js";
 import { M } from "../util/webext/i18n.js";
 import { DownloadHistory } from "./download-history.js";
 
@@ -25,6 +26,22 @@ function taskCreationFailure(error: unknown): TaskCreationResult {
 	return {
 		outcome: 'failed',
 		error: error instanceof Error ? error.message : String(error),
+	}
+}
+
+function sanitizeCandidateUrls<T extends Readonly<Pick<TaskData, 'url' | 'submittedUrl'>>>(data: T): T {
+	if (S.normalizeRepeatedQueryUrls === false) return data
+	const urlResult = repeatedQueryUrlSanitizer.sanitize(data.url)
+	const submittedUrlResult = data.submittedUrl !== undefined
+		? (data.submittedUrl === data.url ? urlResult : repeatedQueryUrlSanitizer.sanitize(data.submittedUrl))
+		: undefined
+	if (!urlResult.changed && (!submittedUrlResult || !submittedUrlResult.changed)) {
+		return data
+	}
+	return {
+		...data,
+		url: urlResult.url,
+		...(submittedUrlResult ? { submittedUrl: submittedUrlResult.url } : {}),
 	}
 }
 
@@ -175,7 +192,7 @@ export abstract class Task<Data extends TaskData = TaskData> {
 		options?: { excludeTaskId?: number; excludeHistoryId?: number },
 	): Promise<boolean> {
 		await this.initialization
-		const decision = await this.urlAdmissionGuard.checkCandidate(data, options)
+		const decision = await this.urlAdmissionGuard.checkCandidate(sanitizeCandidateUrls(data), options)
 		return !decision.allowed
 	}
 
@@ -203,8 +220,9 @@ export abstract class Task<Data extends TaskData = TaskData> {
 			return dataList.map(() => taskCreationFailure(error))
 		}
 
+		const sanitizedList = dataList.map(data => sanitizeCandidateUrls(data))
 		return this.urlAdmissionGuard.admitBatch(
-			dataList,
+			sanitizedList,
 			{
 				create: async (data, decision) => {
 					const task = await this.create(data)
@@ -345,11 +363,14 @@ export abstract class Task<Data extends TaskData = TaskData> {
 	async editDataAdmitted(data: Partial<Data>): Promise<TaskEditResult> {
 		if (!TaskData.isEditable(this.data)) return { outcome: 'readonly' }
 		if (!this.data.finalizationReady && data.url !== undefined) {
-			const nextKey = getURLMatchingKey(data.url)
+			const nextUrl = S.normalizeRepeatedQueryUrls === false
+				? data.url : repeatedQueryUrlSanitizer.sanitize(data.url).url
+			if (nextUrl !== data.url) data = { ...data, url: nextUrl }
+			const nextKey = getURLMatchingKey(nextUrl)
 			const ownKeys = new Set(getTaskURLMatchingKeys(this.data))
 			if (nextKey && !ownKeys.has(nextKey)) {
 				const decision = await Task.urlAdmissionGuard.checkCandidate(
-					{ url: data.url, submittedUrl: data.url },
+					{ url: nextUrl, submittedUrl: nextUrl },
 					{ excludeTaskId: this.id, excludeHistoryId: this.data.historyId },
 				)
 				if (!decision.allowed) {

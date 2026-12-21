@@ -150,6 +150,8 @@ removeCompletedTasksOnStart:
 	message: 'Удалить завершенные задачи при запуске браузера'
 showOptionsInDedicatedTab:
 	message: 'Настройки в отдельной вкладке (если вызов из раширения)'
+normalizeRepeatedQueryUrls:
+	message: 'Сокращать повторяющиеся суффиксы запроса в URL загрузки'
 monitorDownload:
 	message: 'Отслеживание загрузок'
 monitorDownloadDesc:

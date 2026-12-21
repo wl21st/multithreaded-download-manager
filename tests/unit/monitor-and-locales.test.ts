@@ -4,6 +4,7 @@ import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createRequire } from 'node:module'
+import * as vm from 'node:vm'
 import { webextEnv, recorded } from '../helpers/webext-env.js'
 import { localSettings } from '../../src/background/settings.js'
 import { Task } from '../../src/background/task.js'
@@ -50,6 +51,7 @@ describe('src/background/monitor.ts', () => {
 		await DownloadHistory.clear()
 		await webextEnv.setStorage({
 			monitorDownload: false,
+			normalizeRepeatedQueryUrls: true,
 			monitorDownloadType: 'askForOptions',
 			monitorDownloadMinSize: 1024,
 			monitorLinksWithoutRange: false,
@@ -409,6 +411,342 @@ describe('src/background/monitor.ts', () => {
 			await new Promise(r => setTimeout(r, 0))
 			onDisconnectCb?.()
 			assert.deepEqual(await failedPromptPromise, { cancel: true })
+		})
+
+		it('sanitizes repeated-? query suffixes in direct and askForOptions monitor paths', async () => {
+			await localSettings.initialization
+			await Task.initialization
+			await webextEnv.setStorage({
+				monitorDownload: true,
+				monitorDownloadType: 'downloadDirectly',
+				monitorDownloadMinSize: 1024,
+				monitorLinksWithoutRange: true,
+			})
+			const warnings: string[] = []
+			const origWarn = console.warn
+			console.warn = (...args: unknown[]) => { warnings.push(args.map(String).join(' ')) }
+			try {
+				const cleanUrl = 'https://example.com/dl/1?submit=1'
+				const compoundedUrl = 'https://example.com/dl/1?submit=1?submit=1'
+
+				const res1 = await monitorDownloadListener(makeDetails({
+					requestId: 'req-sanitize-1',
+					url: compoundedUrl,
+				}))
+				assert.deepEqual(res1, { cancel: true })
+				assert.equal((Task as any).list.length, 1)
+				assert.equal((Task as any).list[0].data.url, cleanUrl)
+				assert.equal((Task as any).list[0].data.submittedUrl, cleanUrl)
+				assert.ok(warnings.some(msg => msg.includes('Collapsed 1 repeated query suffix')))
+
+				// Keep task active (network fails immediately in unit test environment)
+				;(Task as any).list[0].data.state = 'queued'
+
+				// askForOptions path deduplicates compounded URL against existing single-suffix task
+				await webextEnv.setStorage({ monitorDownloadType: 'askForOptions' })
+				webextEnv.resetRecorded()
+				const dupRes = await monitorDownloadListener(makeDetails({
+					requestId: 'req-sanitize-dup',
+					url: compoundedUrl,
+				}))
+				assert.deepEqual(dupRes, { cancel: true })
+				assert.equal(recorded.windowsCreateCalls.length, 0)
+				assert.equal(recorded.notificationsCreateCalls.length, 1)
+
+				// askForOptions prompt receives sanitized URL when non-duplicate
+				const newCompounded = 'https://example.com/dl/2?click=1?click=1'
+				const newClean = 'https://example.com/dl/2?click=1'
+				webextEnv.resetRecorded()
+				const promptPromise = monitorDownloadListener(makeDetails({
+					requestId: 'req-sanitize-prompt',
+					url: newCompounded,
+				}))
+				await new Promise(r => setTimeout(r, 10))
+				assert.equal(recorded.windowsCreateCalls.length, 1)
+				const popupUrl = new URL(recorded.windowsCreateCalls[0].url)
+				assert.equal(popupUrl.searchParams.get('url'), newClean)
+				let onDisconnectCb: (() => void) | undefined
+				webextEnv.events.runtimeOnConnect.dispatch({
+					name: popupUrl.searchParams.get('portName')!,
+					onDisconnect: { addListener: (fn: () => void) => { onDisconnectCb = fn } },
+					onMessage: { addListener: () => { } },
+				})
+				await new Promise(r => setTimeout(r, 0))
+				onDisconnectCb?.()
+				assert.deepEqual(await promptPromise, { cancel: true })
+			} finally {
+				console.warn = origWarn
+			}
+		})
+
+		it('keeps the original URLs in both monitor modes when normalization is off', async () => {
+			await localSettings.initialization
+			await Task.initialization
+			webextEnv.resetRecorded()
+			await webextEnv.setStorage({
+				normalizeRepeatedQueryUrls: false,
+				monitorDownloadType: 'downloadDirectly',
+				monitorLinksWithoutRange: true,
+			})
+			const directUrl = 'https://example.com/dl/direct?click=1?click=1'
+			assert.deepEqual(await monitorDownloadListener(makeDetails({ url: directUrl })), { cancel: true })
+			assert.equal((Task as any).list[0].data.url, directUrl)
+			assert.equal((Task as any).list[0].data.submittedUrl, directUrl)
+
+			await webextEnv.setStorage({ monitorDownloadType: 'askForOptions' })
+			const promptUrl = 'https://example.com/dl/prompt?click=1?click=1'
+			const result = monitorDownloadListener(makeDetails({ requestId: 'req-no-normalization', url: promptUrl }))
+			await new Promise(r => setTimeout(r, 10))
+			const popupUrl = new URL(recorded.windowsCreateCalls[0].url)
+			assert.equal(popupUrl.searchParams.get('url'), promptUrl)
+			let disconnect: (() => void) | undefined
+			webextEnv.events.runtimeOnConnect.dispatch({
+				name: popupUrl.searchParams.get('portName'),
+				onDisconnect: { addListener: (fn: () => void) => { disconnect = fn } },
+				onMessage: { addListener: () => { } },
+			})
+			await new Promise(r => setTimeout(r, 0))
+			assert.ok(disconnect)
+			disconnect()
+			assert.deepEqual(await result, { cancel: true })
+		})
+
+		it('registers cross-platform monitor restore scripts and dispatches restore messages on cancel', async () => {
+			await localSettings.initialization
+			await Task.initialization
+			const origContentScripts = (webextEnv.browser as any).contentScripts
+			const origSendMessage = (webextEnv.browser.tabs as any).sendMessage
+			const registered: any[] = []
+			let unregisteredCount = 0
+			const tabMessages: Array<{ tabId: number; message: any; options: any }> = []
+
+			;(webextEnv.browser as any).contentScripts = {
+				register: async (opts: any) => {
+					registered.push(opts)
+					return { unregister: async () => { unregisteredCount++ } }
+				},
+			}
+			;(webextEnv.browser.tabs as any).sendMessage = async (tabId: number, message: any, options: any) => {
+				tabMessages.push({ tabId, message, options })
+			}
+
+			try {
+				await webextEnv.setStorage({
+					monitorDownload: true,
+					monitorDownloadType: 'downloadDirectly',
+					monitorDownloadMinSize: 1024,
+					monitorLinksWithoutRange: true,
+				})
+				await new Promise(r => setTimeout(r, 10))
+				assert.equal(registered.length, 1)
+				assert.deepEqual(registered[0].js, [
+					{ file: '/content/link-href-mutation-guard.js' },
+					{ file: '/content/monitor-href-restore.js' },
+				])
+				assert.equal(registered[0].allFrames, true)
+
+				// Direct download cancel sends restore message with frameId
+				const directUrl = 'https://example.com/dl/direct?submit=1'
+				assert.deepEqual(await monitorDownloadListener(makeDetails({
+					requestId: 'req-restore-direct',
+					tabId: 7,
+					frameId: 3,
+					url: directUrl,
+				})), { cancel: true })
+				assert.equal(tabMessages.length, 1)
+				assert.deepEqual(tabMessages[0], {
+					tabId: 7,
+					message: {
+						type: 'mdm-restore-monitored-link-href',
+						url: directUrl,
+						submittedUrl: directUrl,
+						originalUrl: directUrl,
+					},
+					options: { frameId: 3 },
+				})
+
+				// GET redirect: message carries the pre-redirect URL the clicked link pointed at
+				const redirectFrom = 'https://example.com/dl/redir?submit=1'
+				const redirectTo = 'https://cdn.example/files/redir.zip'
+				webextEnv.events.webRequestOnBeforeRedirect.dispatch({
+					requestId: 'req-restore-redirect', method: 'GET', statusCode: 302,
+					url: redirectFrom, redirectUrl: redirectTo,
+				})
+				assert.deepEqual(await monitorDownloadListener(makeDetails({
+					requestId: 'req-restore-redirect', tabId: 9, frameId: 0, url: redirectTo,
+				})), { cancel: true })
+				const redirectMessage = tabMessages[tabMessages.length - 1].message
+				assert.equal(redirectMessage.url, redirectTo)
+				assert.equal(redirectMessage.originalUrl, redirectFrom)
+				tabMessages.pop()
+
+				// Keep task active so askForOptions duplicate pre-check triggers cancel
+				;(Task as any).list.find((task: any) => task.data.url === directUrl).data.state = 'queued'
+				await webextEnv.setStorage({ monitorDownloadType: 'askForOptions' })
+				assert.deepEqual(await monitorDownloadListener(makeDetails({
+					requestId: 'req-restore-dup',
+					tabId: 7,
+					frameId: 3,
+					url: directUrl,
+				})), { cancel: true })
+				assert.equal(tabMessages.length, 2)
+				assert.equal(tabMessages[1].message.type, 'mdm-restore-monitored-link-href')
+
+				// Cancelled prompt also sends restore message
+				const promptUrl = 'https://example.com/dl/prompt?submit=1'
+				const promptPromise = monitorDownloadListener(makeDetails({
+					requestId: 'req-restore-prompt',
+					tabId: 8,
+					frameId: 0,
+					url: promptUrl,
+				}))
+				await new Promise(r => setTimeout(r, 10))
+				const popupUrl = new URL(recorded.windowsCreateCalls[recorded.windowsCreateCalls.length - 1].url)
+				let onDisconnectCb: (() => void) | undefined
+				webextEnv.events.runtimeOnConnect.dispatch({
+					name: popupUrl.searchParams.get('portName')!,
+					onDisconnect: { addListener: (fn: () => void) => { onDisconnectCb = fn } },
+					onMessage: { addListener: () => { } },
+				})
+				await new Promise(r => setTimeout(r, 0))
+				onDisconnectCb?.()
+				assert.deepEqual(await promptPromise, { cancel: true })
+				assert.equal(tabMessages.length, 3)
+				assert.equal(tabMessages[2].tabId, 8)
+				assert.deepEqual(tabMessages[2].options, { frameId: 0 })
+
+				// Uncancelled navigation (small file) does not send restore message
+				assert.deepEqual(await monitorDownloadListener(makeDetails({
+					requestId: 'req-uncancelled',
+					tabId: 9,
+					frameId: 0,
+					responseHeaders: [
+						{ name: 'Content-Type', value: 'text/html' },
+					],
+				})), {})
+				assert.equal(tabMessages.length, 3)
+
+				// Disabling monitorDownload unregisters scripts
+				await webextEnv.setStorage({ monitorDownload: false })
+				await new Promise(r => setTimeout(r, 10))
+				assert.equal(unregisteredCount, 1)
+			} finally {
+				;(webextEnv.browser as any).contentScripts = origContentScripts
+				;(webextEnv.browser.tabs as any).sendMessage = origSendMessage
+			}
+		})
+
+		it('restores mutated DOM href in monitor-href-restore content script only when background cancels', async () => {
+			const here = path.dirname(fileURLToPath(import.meta.url))
+			const guardCode = fs.readFileSync(path.resolve(here, '../../src/content/link-href-mutation-guard.js'), 'utf-8')
+			const restoreCode = fs.readFileSync(path.resolve(here, '../../src/content/monitor-href-restore.js'), 'utf-8')
+
+			const warnings: string[] = []
+			const docListeners: Array<{ type: string; fn: (e: any) => void; capture: boolean }> = []
+			const winListeners: Array<{ type: string; fn: (e: any) => void }> = []
+			const msgListeners: Array<(msg: any, sender: any) => void> = []
+
+			class MockElement {
+				baseURI = 'https://page.example/index.html'
+				isConnected = true
+				private attrs = new Map<string, string>()
+				constructor(href?: string) {
+					if (href !== undefined) this.attrs.set('href', href)
+				}
+				matches(sel: string) { return sel.includes('a[href]') ? this.attrs.has('href') : sel.includes('a') }
+				hasAttribute(name: string) { return this.attrs.has(name) }
+				getAttribute(name: string) { return this.attrs.get(name) ?? null }
+				setAttribute(name: string, value: string) { this.attrs.set(name, String(value)) }
+				removeAttribute(name: string) { this.attrs.delete(name) }
+			}
+
+			const context = vm.createContext({
+				URL,
+				Date,
+				Element: MockElement,
+				location: { href: 'https://page.example/index.html' },
+				console: { warn: (msg: string) => warnings.push(msg) },
+				setTimeout: () => 1,
+				clearTimeout: () => { },
+				browser: {
+					runtime: {
+						id: 'mdm@test',
+						onMessage: {
+							addListener: (fn: any) => msgListeners.push(fn),
+							removeListener: (fn: any) => {
+								const idx = msgListeners.indexOf(fn)
+								if (idx !== -1) msgListeners.splice(idx, 1)
+							},
+						},
+					},
+					storage: {
+						onChanged: { addListener: () => { } },
+						local: { get: async () => ({ monitorDownload: true }) },
+					},
+				},
+				window: {
+					location: { href: 'https://page.example/index.html' },
+					setTimeout: () => 1,
+					addEventListener: (type: string, fn: any) => winListeners.push({ type, fn }),
+					removeEventListener: (type: string, fn: any) => {
+						const idx = winListeners.findIndex(l => l.type === type && l.fn === fn)
+						if (idx !== -1) winListeners.splice(idx, 1)
+					},
+				},
+				document: {
+					addEventListener: (type: string, fn: any, capture = false) =>
+						docListeners.push({ type, fn, capture: Boolean(capture) }),
+					removeEventListener: (type: string, fn: any, capture = false) => {
+						const idx = docListeners.findIndex(l => l.type === type && l.fn === fn && l.capture === Boolean(capture))
+						if (idx !== -1) docListeners.splice(idx, 1)
+					},
+				},
+			})
+
+			vm.runInContext(guardCode, context)
+			vm.runInContext(restoreCode, context)
+			await new Promise(r => setTimeout(r, 0))
+
+			const link = new MockElement('https://example.com/dl/1')
+			const event = {
+				type: 'click',
+				isTrusted: true,
+				defaultPrevented: false,
+				cancelable: true,
+				button: 0,
+				ctrlKey: false,
+				metaKey: false,
+				altKey: false,
+				shiftKey: false,
+				composedPath: () => [link],
+			}
+			for (const l of [...docListeners]) if (l.type === 'click' && l.capture) l.fn(event)
+			const clickedUrl = 'https://example.com/dl/1?submit=1?submit=1'
+			link.setAttribute('href', clickedUrl)
+			for (const l of [...docListeners]) if (l.type === 'click' && !l.capture) l.fn(event)
+			for (const l of [...winListeners]) if (l.type === 'click') l.fn(event)
+
+			// Before background cancel message, DOM href remains post-click value
+			assert.equal(link.getAttribute('href'), clickedUrl)
+			assert.equal(warnings.length, 0)
+
+			// Foreign sender is ignored
+			for (const fn of msgListeners) {
+				fn({ type: 'mdm-restore-monitored-link-href', url: clickedUrl }, { id: 'other' })
+			}
+			assert.equal(link.getAttribute('href'), clickedUrl)
+
+			// Redirected download: only originalUrl matches the clicked href
+			for (const fn of msgListeners) {
+				fn({
+					type: 'mdm-restore-monitored-link-href',
+					url: 'https://cdn.example/f.zip',
+					submittedUrl: 'https://cdn.example/f.zip',
+					originalUrl: clickedUrl,
+				}, { id: 'mdm@test' })
+			}
+			assert.equal(link.getAttribute('href'), 'https://example.com/dl/1')
+			assert.equal(warnings.length, 1)
 		})
 	})
 })

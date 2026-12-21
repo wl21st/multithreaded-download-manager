@@ -4,9 +4,12 @@ import { TaskData } from "../common/task-data.js";
 import { resolveFilenameTemplate } from "./filename-template.js";
 import { parseContentDisposition } from "./content-disposition.js";
 import { Task } from "./task.js";
+import { CriticalSection } from "../util/promise.js";
 import {
 	getBuiltinActionContentType, cryptoRandomString, isValidProtocolURL
 } from "../common/common.js";
+import { repeatedQueryUrlSanitizer } from "../common/repeated-query-url-sanitizer.js";
+import { WEBPAGE_MENU_DOCUMENT_PATTERNS } from "./webpage-menu.js";
 
 type OnHeadersReceivedDetails = Parameters<Parameters<
 	typeof browser.webRequest.onHeadersReceived.hasListener>[0]>[0]
@@ -81,8 +84,49 @@ async function resolveTabTitle(tabId: number): Promise<string | undefined> {
 	} catch { return undefined }
 }
 
+const monitorScriptQueue = new CriticalSection()
+let monitorScriptRegistration: browser.contentScripts.RegisteredContentScript | undefined
+
+function syncMonitorScriptRegistration(enabled: boolean) {
+	if (typeof browser.contentScripts?.register !== 'function') return
+	void monitorScriptQueue.sync(async () => {
+		if (enabled && !monitorScriptRegistration) {
+			monitorScriptRegistration = await browser.contentScripts.register({
+				matches: WEBPAGE_MENU_DOCUMENT_PATTERNS,
+				js: [
+					{ file: '/content/link-href-mutation-guard.js' },
+					{ file: '/content/monitor-href-restore.js' },
+				],
+				allFrames: true,
+			})
+		} else if (!enabled && monitorScriptRegistration) {
+			await monitorScriptRegistration.unregister()
+			monitorScriptRegistration = undefined
+		}
+	}).catch(error => console.error('Unable to update monitor href restore registration:', error))
+}
+
+function notifyMonitoredHrefRestore(
+	tabId: number,
+	frameId: number | undefined,
+	url: string,
+	submittedUrl: string,
+	originalUrl: string,
+) {
+	if (tabId < 0 || typeof browser.tabs?.sendMessage !== 'function') return
+	const options = frameId !== undefined ? { frameId } : undefined
+	try {
+		void Promise.resolve(browser.tabs.sendMessage(tabId, {
+			type: 'mdm-restore-monitored-link-href',
+			url,
+			submittedUrl,
+			originalUrl,
+		}, options)).catch(() => { })
+	} catch { }
+}
+
 export function monitorDownloadListener({
-	requestId, method, url, originUrl, responseHeaders, statusCode, tabId, type,
+	requestId, method, url, originUrl, responseHeaders, statusCode, tabId, frameId, type,
 }: OnHeadersReceivedDetails): BlockingResponse | Promise<BlockingResponse> {
 	if (!(statusCode >= 200 && statusCode < 300)) return {}
 	const redirect = redirectedRequests.get(requestId)
@@ -124,9 +168,17 @@ export function monitorDownloadListener({
 		(contentDispositionHeader.value || '').trimStart())
 	if (!cachedMarkerHeader && !isAttachment && !contentTypeIncluded) return {}
 
-	const paramData = { url, referrer: originUrl || '' }
+	const normalizeUrls = S.normalizeRepeatedQueryUrls !== false
+	const sanitizedUrl = normalizeUrls ? repeatedQueryUrlSanitizer.sanitize(url).url : url
 	// A form action can redirect different submissions to different downloads.
-	const submittedUrl = redirect && !redirect.redirectedToGet ? redirect.submittedUrl : url
+	const rawSubmittedUrl = redirect && !redirect.redirectedToGet ? redirect.submittedUrl : url
+	let submittedUrl = sanitizedUrl
+	if (rawSubmittedUrl !== url) {
+		submittedUrl = normalizeUrls ? repeatedQueryUrlSanitizer.sanitize(rawSubmittedUrl).url : rawSubmittedUrl
+	}
+	// First URL of a redirect chain, i.e. the one the clicked link pointed at.
+	const originalUrl = redirect?.submittedUrl ?? url
+	const paramData = { url: sanitizedUrl, referrer: originUrl || '' }
 	const completeData = {
 		...TaskData.default(), ...paramData,
 		submittedUrl,
@@ -157,6 +209,7 @@ export function monitorDownloadListener({
 					console.error('Failed to create monitored download:', result.error)
 					return {}
 				}
+				notifyMonitoredHrefRestore(tabId, frameId, sanitizedUrl, submittedUrl, originalUrl)
 				void closeBlankTab()
 				return { cancel: true }
 			})
@@ -172,7 +225,7 @@ export function monitorDownloadListener({
 		const params = popupURL.searchParams
 		params.set('portName', portName)
 		for (const [key, value] of Object.entries(paramData)) params.set(key, value)
-		if (submittedUrl !== url) params.set('submittedUrl', submittedUrl)
+		if (submittedUrl !== sanitizedUrl) params.set('submittedUrl', submittedUrl)
 		if (tabTitle) params.set('tabTitle', tabTitle)
 		if (completeData.substituteFilename) {
 			params.set('substituteFilename', completeData.substituteFilename)
@@ -212,7 +265,12 @@ export function monitorDownloadListener({
 			})
 			timeoutId = setTimeout(() => { if (portListeners.delete(portName)) resolve({}) }, 15000)
 		})
-		result.then(({ cancel }) => { if (cancel) closeBlankTab() })
+		result.then(({ cancel }) => {
+			if (cancel) {
+				notifyMonitoredHrefRestore(tabId, frameId, sanitizedUrl, submittedUrl, originalUrl)
+				void closeBlankTab()
+			}
+		})
 
 		openPopupWindow(popupURL.href)
 		return result
@@ -226,6 +284,7 @@ export function monitorDownloadListener({
 		.then(async isDuplicate => {
 			if (isDuplicate) {
 				await Task.notifyDuplicates(1)
+				notifyMonitoredHrefRestore(tabId, frameId, sanitizedUrl, submittedUrl, originalUrl)
 				void closeBlankTab()
 				return { cancel: true }
 			}
@@ -242,11 +301,13 @@ localSettings.listen('monitorDownload', value => {
 		onErrorOccurred.addListener(forgetRedirect, monitorFilter)
 		onHeadersReceived.addListener(monitorDownloadListener, monitorFilter,
 			['blocking', 'responseHeaders'])
+		syncMonitorScriptRegistration(true)
 	} else {
 		onBeforeRedirect.removeListener(trackRedirect)
 		onCompleted.removeListener(forgetRedirect)
 		onErrorOccurred.removeListener(forgetRedirect)
 		onHeadersReceived.removeListener(monitorDownloadListener)
 		redirectedRequests.clear()
+		syncMonitorScriptRegistration(false)
 	}
 })
