@@ -1,6 +1,9 @@
 {
 	"name": "multithreaded-download-manager",
 	"private": true,
+	"engines": {
+		"node": "24.x"
+	},
 	"scripts": {
 		"build": "node build.js",
 		"watch": "node build.js --watch",
