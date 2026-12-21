@@ -13,6 +13,11 @@ Format conventions for build-time parsing (`scripts/release-meta.cjs`):
 
 ## [Unreleased]
 
+## [3.9.1] - 2026-12-20
+
+### Added
+- Batch-select downloads in the panel and filter tasks by download state.
+
 ## [3.9.0] - 2026-12-20
 
 ### Added
