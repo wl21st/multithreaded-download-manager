@@ -11,6 +11,11 @@ Format conventions for build-time parsing (`scripts/release-meta.cjs`):
 - Entries: `- Single-line summary of the change`
 -->
 
+## [3.10.0] - 2026-12-21
+
+### Added
+- Restore click-mutated link hrefs and sanitize repeated query suffixes (#19)
+
 ## [Unreleased]
 
 ## [3.9.2] - 2026-12-20
