@@ -16,6 +16,29 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Check release branch naming on version bump
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          HEAD_REF: ${{ github.head_ref }}
+        run: |
+          git fetch --no-tags --depth=1 origin "$BASE_REF"
+          read_version() {
+            node -e '
+              const text = require("fs").readFileSync(0, "utf8");
+              const m = text.match(/^version:\s*["'\'']?([^"'\''\s]+)["'\'']?/m);
+              process.stdout.write(m ? m[1] : "");
+            '
+          }
+          BASE_VERSION=$(git show "origin/${BASE_REF}:src/manifest.cson" | read_version)
+          HEAD_VERSION=$(read_version < src/manifest.cson)
+          if [ -n "$BASE_VERSION" ] && [ -n "$HEAD_VERSION" ] && [ "$BASE_VERSION" != "$HEAD_VERSION" ]; then
+            EXPECTED="release/v${HEAD_VERSION}"
+            if [ "$HEAD_REF" != "$EXPECTED" ]; then
+              echo "::error::PR bumps src/manifest.cson version from ${BASE_VERSION} to ${HEAD_VERSION}, but branch '${HEAD_REF}' must be named '${EXPECTED}' so release-pr.yml publishes and signs the release."
+              exit 1
+            fi
+          fi
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
