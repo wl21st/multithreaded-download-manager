@@ -2,7 +2,7 @@ import { registerRemoteHandler } from "../util/webext/remote.js";
 import { applyI18n, applyI18nAttr, M } from "../util/webext/i18n.js";
 import {
 	DownloadState, TaskData, TaskProgress, TaskProgressItems, TaskSyncBootstrapItem,
-	taskActions, TaskActionDetail, taskActionPrefix, MultithreadedTaskData, TaskProgressItem, filenameSearchPrefix
+	taskActions, TaskActionDetail, taskActionPrefix, MultithreadedTaskData, filenameSearchPrefix
 } from "../common/task-data.js"
 import { importTemplate } from "../util/dom.js";
 import { formatSize, backgroundRemote, formatTimeSpan } from "../common/common.js";
@@ -30,21 +30,27 @@ applyI18nAttr('aria-label')
 const editModalEl = document.getElementById('edit-task-modal')
 const panelEditModal = editModalEl ? createPanelEditModal(editModalEl) : undefined
 
+let todayFormat: Intl.DateTimeFormat | undefined
+let thisYearFormat: Intl.DateTimeFormat | undefined
+let olderDateFormat: Intl.DateTimeFormat | undefined
+
 function formatCompletedDate(date: Date) {
+	if (Number.isNaN(date.getTime())) return date.toLocaleString()
 	const now = new Date()
-	let format: Intl.DateTimeFormatOptions
-	if (date.getFullYear() === now.getFullYear()) {
-		if (date.getMonth() === now.getMonth() &&
-			date.getDate() === now.getDate())
-			format = { hour12: false, hour: '2-digit', minute: '2-digit' }
-		else
-			format = { month: 'short', day: 'numeric' }
-	} else
-		format = { year: 'numeric', month: 'short', day: 'numeric' }
-	return date.toLocaleString(undefined, format)
+	if (date.getFullYear() !== now.getFullYear()) {
+		olderDateFormat ??= new Intl.DateTimeFormat(undefined, { year: 'numeric', month: 'short', day: 'numeric' })
+		return olderDateFormat.format(date)
+	}
+	if (date.getMonth() === now.getMonth() && date.getDate() === now.getDate()) {
+		todayFormat ??= new Intl.DateTimeFormat(undefined, { hour12: false, hour: '2-digit', minute: '2-digit' })
+		return todayFormat.format(date)
+	}
+	thisYearFormat ??= new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' })
+	return thisYearFormat.format(date)
 }
 
 const pendingWriteMaskColor = 'rgba(255, 255, 255, 0.4)'
+const progressRenderIntervalMs = 1000
 
 const stateIcons = {
 	downloading: '../icons/extra-icons.svg#play',
@@ -57,6 +63,22 @@ const stateIcons = {
 
 const taskActionsObject = Object.fromEntries(taskActions.filter(
 	([key]) => typeof key === 'string') as [string, TaskActionDetail][])
+
+let taskTemplate: HTMLTemplateElement | undefined
+
+function getTaskTemplate() {
+	if (taskTemplate) return taskTemplate
+	taskTemplate = document.getElementById('x-task-template') as HTMLTemplateElement
+	for (const button of taskTemplate.content.querySelectorAll<HTMLButtonElement>('.task-action')) {
+		const action = button.dataset.action as keyof I18nMessages
+		const shiftAction = taskActionsObject[action].shift
+		button.title = shiftAction ?
+			M('actionTitleWithShift', M[action], M[shiftAction]) : M[action]
+	}
+	return taskTemplate
+}
+
+const byteSymbol = M.byteSymbol
 
 class XTaskElement extends HTMLElement {
 	static readonly parent = document.getElementById('tasks')! as HTMLElement
@@ -146,12 +168,12 @@ class XTaskElement extends HTMLElement {
 
 	readonly taskId!: number
 
-	init(taskId: number, data: TaskData) {
+	init(taskId: number, data: TaskData, progress?: TaskProgress) {
 		void ((this.taskId as number) = taskId)
 		this.classList.add('task')
-		this.appendChild(importTemplate('x-task-template'))
+		this.appendChild(importTemplate(getTaskTemplate()))
 		this.id = 'x-task-' + this.taskId
-		this.update(data)
+		this.update(data, progress)
 
 		this.addEventListener('dblclick', ({ target, shiftKey }) => {
 			if (this.contains((target as Element).closest('button'))) return
@@ -163,14 +185,6 @@ class XTaskElement extends HTMLElement {
 				}
 			}
 		})
-
-		for (const button of this.querySelectorAll(
-			'.task-action') as NodeListOf<HTMLElement>) {
-			const action = button.dataset.action as keyof I18nMessages
-			const shiftAction = taskActionsObject[action].shift
-			button.title = shiftAction ?
-				M('actionTitleWithShift', M[action], M[shiftAction]) : M[action]
-		}
 
 		this.querySelector('.legacy-action-migrate')!.addEventListener('click', async () => {
 			const res = await backgroundRemote.migrateLegacyTask(this.taskId)
@@ -241,7 +255,7 @@ class XTaskElement extends HTMLElement {
 		items: [], currentSize: 0, currentThreads: 0, currentWarnings: 0
 	}
 
-	update(data: Partial<TaskData>) {
+	update(data: Partial<TaskData>, initialProgress?: TaskProgress) {
 		Object.assign(this.data, data)
 
 		if (data.filename !== undefined ||
@@ -265,8 +279,8 @@ class XTaskElement extends HTMLElement {
 				const notice = legacyRow.querySelector('.legacy-notice') as HTMLElement
 				const stagedBytes = this.data.legacyStagedBytes || 0
 				const requiredBytes = Math.max(stagedBytes, this.data.totalSize || 0)
-				const stagedText = formatSize(stagedBytes) + M.byteSymbol
-				const requiredText = formatSize(requiredBytes) + M.byteSymbol
+				const stagedText = formatSize(stagedBytes) + byteSymbol
+				const requiredText = formatSize(requiredBytes) + byteSymbol
 				notice.textContent = M('legacyStorageNotice', this.data.legacyStorageAPI || 'IndexedDB', stagedText, requiredText)
 				const finishBtn = legacyRow.querySelector('.legacy-action-finish') as HTMLButtonElement
 				finishBtn.hidden = !this.data.finalizationReady
@@ -275,8 +289,8 @@ class XTaskElement extends HTMLElement {
 
 		if (data.totalSize !== undefined) {
 			this.querySelector('.total-size')!.textContent =
-				formatSize(data.totalSize) + M.byteSymbol
-			this.updateProgressTexts()
+				formatSize(data.totalSize) + byteSymbol
+			if (!initialProgress) this.updateProgressTexts()
 		}
 
 		if (data.state !== undefined) {
@@ -284,8 +298,9 @@ class XTaskElement extends HTMLElement {
 			const iconUse = this.querySelector('.state-icon use') as SVGUseElement
 			iconUse.setAttribute('href', stateIcons[data.state])
 			iconUse.style.color = DownloadState.colors[data.state]
-			this.drawProgress(this.progress.items, true)
+			if (!initialProgress) this.drawProgress(this.progress.items, true)
 		}
+		if (initialProgress) this.updateProgress(initialProgress)
 
 		if (data.state !== undefined || data.canResume !== undefined) {
 			for (const button of this.querySelectorAll(
@@ -318,9 +333,9 @@ class XTaskElement extends HTMLElement {
 		const { currentSize, averageSpeed, currentThreads } = this.progress
 		this.querySelector('.average-speed')!.textContent =
 			(averageSpeed ? formatSize(averageSpeed) : '-- ')
-			+ M.byteSymbol + '/s'
+			+ byteSymbol + '/s'
 		this.querySelector('.current-size')!.textContent =
-			formatSize(currentSize) + M.byteSymbol
+			formatSize(currentSize) + byteSymbol
 		this.querySelector('.current-threads')!.textContent = currentThreads + ''
 
 		if (this.data.totalSize) {
@@ -348,18 +363,20 @@ class XTaskElement extends HTMLElement {
 		this.updateProgressTexts()
 	}
 
+	private progressContext?: CanvasRenderingContext2D
+
 	private drawProgress(items: TaskProgressItems, clear: boolean) {
-		const canvas = this.querySelector('.progress-canvas') as HTMLCanvasElement
-		const context = canvas.getContext('2d')!
-		const { width, height } = canvas
-
-		if (clear) context.clearRect(0, 0, width, height)
-
 		const { totalSize } = this.data
-		if (!totalSize /* 0 | undefined */) return
+		const ranges = totalSize ? Object.entries(items) : []
+		if (!ranges.length && !(clear && this.progressContext)) return
 
-		for (const [key, { currentSize, writtenSize }] of
-			Object.entries(items as Record<any, TaskProgressItem>)) {
+		const context = this.progressContext ??=
+			this.querySelector<HTMLCanvasElement>('.progress-canvas')!.getContext('2d')!
+		const { width, height } = context.canvas
+		if (clear) context.clearRect(0, 0, width, height)
+		if (!totalSize) return
+
+		for (const [key, { currentSize, writtenSize }] of ranges) {
 			const position = Number(key)
 			context.fillStyle = DownloadState.colors[this.data.state]
 
@@ -471,14 +488,14 @@ customElements.define('x-task', XTaskElement)
 
 export class TaskSyncRemote {
 	private initialized = false
+	private readonly pendingProgress = new Map<number, TaskProgress>()
+	private progressTimer?: number
 
 	init(value: TaskSyncBootstrapItem[]) {
 		if (this.initialized) return
 		this.initialized = true
-		for (const { id, data, progress } of value) {
-			XTaskElement.appendTask(new XTaskElement().init(id, data), false)
-			this.progress(id, progress)
-		}
+		for (const { id, data, progress } of value)
+			XTaskElement.appendTask(new XTaskElement().init(id, data, progress), false)
 		XTaskElement.updateEmptyFilteredState()
 	}
 
@@ -490,15 +507,43 @@ export class TaskSyncRemote {
 
 	update(id: number, data: Partial<TaskData>) {
 		const task = XTaskElement.get(id)
-		if (task) task.update(data)
+		if (!task) return
+		if (data.state !== undefined || data.totalSize !== undefined || 'filename' in data || 'url' in data) {
+			const pending = this.pendingProgress.get(id)
+			if (pending) {
+				this.pendingProgress.delete(id)
+				task.updateProgress(pending)
+			}
+		}
+		task.update(data)
 	}
 
 	progress(id: number, value: TaskProgress) {
 		const task = XTaskElement.get(id)
-		if (task) task.updateProgress(value)
+		if (!task) return
+
+		// A message may update only some chunks. Merge those before replacing the totals.
+		const buffered = value.reset ? undefined : this.pendingProgress.get(id)
+		const progress = buffered
+			? { ...value, items: Object.assign(buffered.items, value.items) }
+			: value
+		if (value.reset || task.data.state !== 'downloading') {
+			this.pendingProgress.delete(id)
+			task.updateProgress(progress)
+			return
+		}
+
+		this.pendingProgress.set(id, buffered ? progress : { ...progress, items: { ...progress.items } })
+		this.progressTimer ??= window.setTimeout(() => {
+			this.progressTimer = undefined
+			for (const [taskId, pending] of this.pendingProgress)
+				XTaskElement.get(taskId)?.updateProgress(pending)
+			this.pendingProgress.clear()
+		}, progressRenderIntervalMs)
 	}
 
 	remove(id: number) {
+		this.pendingProgress.delete(id)
 		panelEditModal?.handleTaskRemoved(id)
 		const task = XTaskElement.get(id)
 		if (task) task.remove()
