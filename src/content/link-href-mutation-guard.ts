@@ -19,7 +19,12 @@ interface LinkHrefMutationGuardOptions {
  * attributes on pointerdown/mousedown/click and restores mutated values
  * generically when MDM cancels navigation.
  */
-class LinkHrefMutationGuard {
+// `var` + class expression so a second evaluation in the same content-script world
+// (monitor and option-click registrations both include this file) redefines instead of throwing.
+var LinkHrefMutationGuard = class LinkHrefMutationGuard {
+	// Must outlast the 15s options-popup wait in the background monitor.
+	static readonly MONITORED_TIMEOUT_MS = 30000
+
 	private readonly warn: (message: string) => void
 	private readonly monitoredTimeoutMs: number
 	private doc?: Document
@@ -50,7 +55,7 @@ class LinkHrefMutationGuard {
 
 	constructor(options?: LinkHrefMutationGuardOptions) {
 		this.warn = options?.warn ?? (message => console.warn(message))
-		this.monitoredTimeoutMs = options?.monitoredTimeoutMs ?? 10000
+		this.monitoredTimeoutMs = options?.monitoredTimeoutMs ?? LinkHrefMutationGuard.MONITORED_TIMEOUT_MS
 	}
 
 	attach(doc: Document, win?: Window): void {
@@ -117,7 +122,7 @@ class LinkHrefMutationGuard {
 		return true
 	}
 
-	restoreForMonitoredUrl(cancelledUrl: string, alternateUrl?: string): boolean {
+	restoreForMonitoredUrl(cancelledUrl: string, ...alternateUrls: Array<string | undefined>): boolean {
 		if (!this.monitored) return false
 		if (Date.now() - this.monitored.timestamp > this.monitoredTimeoutMs) {
 			this.clearMonitored()
@@ -135,8 +140,8 @@ class LinkHrefMutationGuard {
 		}
 
 		const candidateKey = this.normalizeForComparison(cancelledUrl)
-		const altKey = alternateUrl ? this.normalizeForComparison(alternateUrl) : null
-		if (monitoredKey !== candidateKey && monitoredKey !== altKey) {
+		const keys = [candidateKey, ...alternateUrls.map(url => url ? this.normalizeForComparison(url) : null)]
+		if (!keys.includes(monitoredKey)) {
 			return false
 		}
 
@@ -229,6 +234,3 @@ class LinkHrefMutationGuard {
 		}
 	}
 }
-
-;(globalThis as typeof globalThis & { LinkHrefMutationGuard?: typeof LinkHrefMutationGuard })
-	.LinkHrefMutationGuard = LinkHrefMutationGuard

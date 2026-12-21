@@ -53,11 +53,12 @@
 
 	function handleMessage(message: unknown, sender: browser.runtime.MessageSender) {
 		if (sender.id !== browser.runtime.id) return
-		const payload = message as { type?: unknown; url?: unknown; submittedUrl?: unknown } | null
+		const payload = message as { type?: unknown; url?: unknown; submittedUrl?: unknown; originalUrl?: unknown } | null
 		if (payload?.type !== 'mdm-restore-monitored-link-href' || typeof payload.url !== 'string') return
 		hrefGuard!.restoreForMonitoredUrl(
 			payload.url,
 			typeof payload.submittedUrl === 'string' ? payload.submittedUrl : undefined,
+			typeof payload.originalUrl === 'string' ? payload.originalUrl : undefined,
 		)
 	}
 

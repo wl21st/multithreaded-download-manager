@@ -111,6 +111,7 @@ function notifyMonitoredHrefRestore(
 	frameId: number | undefined,
 	url: string,
 	submittedUrl: string,
+	originalUrl: string,
 ) {
 	if (tabId < 0 || typeof browser.tabs?.sendMessage !== 'function') return
 	const options = frameId !== undefined ? { frameId } : undefined
@@ -119,6 +120,7 @@ function notifyMonitoredHrefRestore(
 			type: 'mdm-restore-monitored-link-href',
 			url,
 			submittedUrl,
+			originalUrl,
 		}, options)).catch(() => { })
 	} catch { }
 }
@@ -172,6 +174,8 @@ export function monitorDownloadListener({
 	const submittedUrl = rawSubmittedUrl === url
 		? sanitizedUrl
 		: repeatedQueryUrlSanitizer.sanitize(rawSubmittedUrl).url
+	// First URL of a redirect chain, i.e. the one the clicked link pointed at.
+	const originalUrl = redirect?.submittedUrl ?? url
 	const paramData = { url: sanitizedUrl, referrer: originUrl || '' }
 	const completeData = {
 		...TaskData.default(), ...paramData,
@@ -203,7 +207,7 @@ export function monitorDownloadListener({
 					console.error('Failed to create monitored download:', result.error)
 					return {}
 				}
-				notifyMonitoredHrefRestore(tabId, frameId, sanitizedUrl, submittedUrl)
+				notifyMonitoredHrefRestore(tabId, frameId, sanitizedUrl, submittedUrl, originalUrl)
 				void closeBlankTab()
 				return { cancel: true }
 			})
@@ -261,7 +265,7 @@ export function monitorDownloadListener({
 		})
 		result.then(({ cancel }) => {
 			if (cancel) {
-				notifyMonitoredHrefRestore(tabId, frameId, sanitizedUrl, submittedUrl)
+				notifyMonitoredHrefRestore(tabId, frameId, sanitizedUrl, submittedUrl, originalUrl)
 				void closeBlankTab()
 			}
 		})
@@ -278,7 +282,7 @@ export function monitorDownloadListener({
 		.then(async isDuplicate => {
 			if (isDuplicate) {
 				await Task.notifyDuplicates(1)
-				notifyMonitoredHrefRestore(tabId, frameId, sanitizedUrl, submittedUrl)
+				notifyMonitoredHrefRestore(tabId, frameId, sanitizedUrl, submittedUrl, originalUrl)
 				void closeBlankTab()
 				return { cancel: true }
 			}

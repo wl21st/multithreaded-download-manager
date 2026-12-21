@@ -5,7 +5,7 @@ import * as path from 'node:path'
 import * as vm from 'node:vm'
 import { fileURLToPath } from 'node:url'
 
-function loadGuard(options?: { monitoredTimeoutMs?: number }) {
+function loadGuard(options?: { monitoredTimeoutMs?: number }, now?: () => number) {
 	const here = path.dirname(fileURLToPath(import.meta.url))
 	const scriptPath = path.resolve(here, '../../src/content/link-href-mutation-guard.js')
 	const code = fs.readFileSync(scriptPath, 'utf-8')
@@ -67,7 +67,7 @@ function loadGuard(options?: { monitoredTimeoutMs?: number }) {
 	const context = vm.createContext({
 		URL,
 		Element: MockElement,
-		Date,
+		Date: now ? Object.assign(class extends Date {}, { now }) : Date,
 		console: { warn: (msg: string) => warnings.push(msg) },
 		setTimeout: win.setTimeout,
 		clearTimeout: win.clearTimeout,
@@ -230,5 +230,46 @@ describe('LinkHrefMutationGuard', () => {
 		guard.detach()
 		assert.equal(docListeners.length, 0)
 		assert.equal(winListeners.length, 0)
+	})
+
+	it('can be evaluated twice in one content-script world (monitor + option-click registrations)', () => {
+		const here = path.dirname(fileURLToPath(import.meta.url))
+		const code = fs.readFileSync(path.resolve(here, '../../src/content/link-href-mutation-guard.js'), 'utf-8')
+		const context = vm.createContext({ URL, Element: class { }, Date, console })
+		vm.runInContext(code, context)
+		assert.doesNotThrow(() => vm.runInContext(code, context))
+		assert.equal(typeof (context as any).LinkHrefMutationGuard, 'function')
+		assert.equal(vm.runInContext('typeof LinkHrefMutationGuard', context), 'function')
+	})
+
+	it('still restores after a long options-popup wait (default window outlasts the 15s prompt timeout)', () => {
+		let clock = 1_000
+		const { MockElement, guard, scheduled, dispatch } = loadGuard(undefined, () => clock)
+		const link = new MockElement('https://example.com/dl/1')
+
+		dispatch('click', link)
+		link.setAttribute('href', 'https://example.com/dl/1?submit=1')
+		assert.equal(guard.recordMonitoredClick(link, 'https://example.com/dl/1?submit=1'), true)
+
+		clock += 14_900
+		assert.equal(guard.restoreForMonitoredUrl('https://example.com/dl/1?submit=1'), true)
+		assert.equal(link.getAttribute('href'), 'https://example.com/dl/1')
+		assert.equal(scheduled.size, 0)
+	})
+
+	it('restores when only an alternate URL (original pre-redirect URL) matches', () => {
+		const { MockElement, guard, dispatch } = loadGuard()
+		const link = new MockElement('https://example.com/dl/1')
+
+		dispatch('click', link)
+		link.setAttribute('href', 'https://example.com/dl/1?submit=1')
+		guard.recordMonitoredClick(link, 'https://example.com/dl/1?submit=1')
+
+		assert.equal(guard.restoreForMonitoredUrl(
+			'https://cdn.example/file.zip',
+			'https://cdn.example/file.zip',
+			'https://example.com/dl/1?submit=1',
+		), true)
+		assert.equal(link.getAttribute('href'), 'https://example.com/dl/1')
 	})
 })

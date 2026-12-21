@@ -527,12 +527,28 @@ describe('src/background/monitor.ts', () => {
 						type: 'mdm-restore-monitored-link-href',
 						url: directUrl,
 						submittedUrl: directUrl,
+						originalUrl: directUrl,
 					},
 					options: { frameId: 3 },
 				})
 
+				// GET redirect: message carries the pre-redirect URL the clicked link pointed at
+				const redirectFrom = 'https://example.com/dl/redir?submit=1'
+				const redirectTo = 'https://cdn.example/files/redir.zip'
+				webextEnv.events.webRequestOnBeforeRedirect.dispatch({
+					requestId: 'req-restore-redirect', method: 'GET', statusCode: 302,
+					url: redirectFrom, redirectUrl: redirectTo,
+				})
+				assert.deepEqual(await monitorDownloadListener(makeDetails({
+					requestId: 'req-restore-redirect', tabId: 9, frameId: 0, url: redirectTo,
+				})), { cancel: true })
+				const redirectMessage = tabMessages[tabMessages.length - 1].message
+				assert.equal(redirectMessage.url, redirectTo)
+				assert.equal(redirectMessage.originalUrl, redirectFrom)
+				tabMessages.pop()
+
 				// Keep task active so askForOptions duplicate pre-check triggers cancel
-				;(Task as any).list[0].data.state = 'queued'
+				;(Task as any).list.find((task: any) => task.data.url === directUrl).data.state = 'queued'
 				await webextEnv.setStorage({ monitorDownloadType: 'askForOptions' })
 				assert.deepEqual(await monitorDownloadListener(makeDetails({
 					requestId: 'req-restore-dup',
@@ -686,9 +702,14 @@ describe('src/background/monitor.ts', () => {
 			}
 			assert.equal(link.getAttribute('href'), 'https://example.com/dl/1?submit=1')
 
-			// Extension cancel message restores pre-gesture href and warns
+			// Redirected download: only originalUrl matches the clicked href
 			for (const fn of msgListeners) {
-				fn({ type: 'mdm-restore-monitored-link-href', url: 'https://example.com/dl/1?submit=1' }, { id: 'mdm@test' })
+				fn({
+					type: 'mdm-restore-monitored-link-href',
+					url: 'https://cdn.example/f.zip',
+					submittedUrl: 'https://cdn.example/f.zip',
+					originalUrl: 'https://example.com/dl/1?submit=1',
+				}, { id: 'mdm@test' })
 			}
 			assert.equal(link.getAttribute('href'), 'https://example.com/dl/1')
 			assert.equal(warnings.length, 1)
