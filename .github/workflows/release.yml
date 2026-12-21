@@ -4,6 +4,11 @@ on:
   release:
     types:
       - created
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag to build and sign (e.g. v3.9.0)
+        required: true
 
 permissions:
   contents: write
@@ -13,6 +18,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.release.tag_name || inputs.tag }}
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -38,7 +45,7 @@ jobs:
       - name: Upload unsigned XPI and source archive
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG_NAME: ${{ github.event.release.tag_name }}
+          TAG_NAME: ${{ github.event.release.tag_name || inputs.tag }}
           XPI_NAME: ${{ steps.meta.outputs.xpi_name }}
           SOURCE_ZIP_NAME: ${{ steps.meta.outputs.source_zip_name }}
         run: gh release upload "$TAG_NAME" "$XPI_NAME" "$SOURCE_ZIP_NAME" --clobber
@@ -47,7 +54,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           AMO_JWT_ISSUER: ${{ secrets.AMO_JWT_ISSUER }}
           AMO_JWT_SECRET: ${{ secrets.AMO_JWT_SECRET }}
-          TAG_NAME: ${{ github.event.release.tag_name }}
+          TAG_NAME: ${{ github.event.release.tag_name || inputs.tag }}
           SIGNED_XPI_NAME: ${{ steps.meta.outputs.signed_xpi_name }}
           REPO: ${{ github.repository }}
         run: |
