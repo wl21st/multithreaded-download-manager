@@ -8,13 +8,38 @@ Prevent repeat submissions from creating extra tasks for URLs that are already t
 
 ### Requirement: Skip URLs already in the manager
 
-The manager SHALL ignore an attempt to add a URL already associated with a retained task in any state. This applies to submissions from dialogs, webpage actions, download monitoring, and Firefox imports. URL matching SHALL use the serialized submitted HTTP(S) URL with its fragment removed and keep query values and their order. Redirects SHALL preserve the submitted URL for future matching. A monitored form submission redirected to a GET SHALL use the final download URL for matching.
+The manager SHALL reject a URL matching a retained task in `queued`, `downloading`, `saving`, or `paused` state, or a persistent history record in `downloaded`, `queued`, `downloading`, or `paused` status. URLs matching only failed tasks or failed history records SHALL remain eligible. URL matching SHALL ignore fragments and preserve query order. Redirected tasks SHALL retain submitted and final URLs for matching.
 
 #### Scenario: An existing task has the URL
 
-- **WHEN** a submitted URL matches a paused, queued, downloading, saving, failed, or completed task
+- **WHEN** a submitted URL matches a paused, queued, downloading, or saving task
 - **THEN** the submission returns a duplicate result without creating a task or starting a transfer for it
 - **AND** the existing task keeps its state and settings
+
+#### Scenario: A failed-only URL is submitted again
+
+- **WHEN** a submitted URL matches only retained failed task(s) and failed history record(s)
+- **THEN** the manager admits a new task and leaves the failed task row(s) intact
+
+#### Scenario: A URL is blocked by persistent history
+
+- **WHEN** a submitted URL matches a `downloaded`, `queued`, `downloading`, or `paused` history record and no matching active task exists
+- **THEN** the submission returns a duplicate result without creating a task
+
+#### Scenario: History override bypasses a persistent record
+
+- **WHEN** a submission specifies history override for a URL matching a blocking history record and no matching active, queued, saving, or paused task exists
+- **THEN** the manager admits a new task and issues one clear history-override notification without URL text
+
+#### Scenario: History override does not bypass a retained task
+
+- **WHEN** a submission specifies history override for a URL matching an active, queued, saving, or paused task
+- **THEN** the submission returns a duplicate result without creating another task
+
+#### Scenario: A monitored form redirects to a GET download
+
+- **WHEN** a monitored form submission redirects to a GET download URL
+- **THEN** the manager uses the final download URL for matching and retains the submitted URL for future matching
 
 #### Scenario: The same URL is submitted concurrently
 
@@ -37,11 +62,22 @@ The manager SHALL ignore an attempt to add a URL already associated with a retai
 - **THEN** the manager skips it
 - **AND** submitting a URL with a distinct query remains eligible to create a task
 
-#### Scenario: A completed task has been removed
+#### Scenario: A completed task is removed or cleared from the panel
 
-- **WHEN** the last task for a URL has been removed manually or by startup cleanup
-- **THEN** the URL is eligible to be added again
+- **WHEN** a completed task is removed manually, cleared from the panel, or removed by startup cleanup
+- **AND** its blocking persistent history record remains
+- **THEN** the URL remains blocked unless the submission specifies history override
 - **AND** any file preserved by task removal stays in the destination
+
+#### Scenario: Clearing a task does not clear its history
+
+- **WHEN** a task is removed manually, cleared from the panel, or removed by startup cleanup
+- **THEN** its persistent history record remains
+
+#### Scenario: A blocking history record is deleted or history is cleared
+
+- **WHEN** no blocking task remains and the matching blocking history record is deleted or download history is cleared
+- **THEN** the URL is eligible to be added again
 
 ### Requirement: Report skipped URLs once per submission
 
