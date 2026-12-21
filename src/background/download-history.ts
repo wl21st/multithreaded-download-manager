@@ -1,5 +1,6 @@
 import { getURLMatchingKey, isValidProtocolURL } from '../common/common.js'
 import {
+	BLOCKING_HISTORY_STATUSES,
 	DownloadHistoryEntry,
 	DownloadHistoryImportSummary,
 	DownloadHistoryQuery,
@@ -18,10 +19,11 @@ import { idbCursorRequest, idbRequest, idbTransaction } from '../util/storage.js
 
 export const DOWNLOAD_HISTORY_DB_NAME = 'download_history'
 export const DOWNLOAD_HISTORY_STORE_NAME = 'entries'
-export const DOWNLOAD_HISTORY_DB_VERSION = 1
+export const DOWNLOAD_HISTORY_DB_VERSION = 2
 
 export const DOWNLOAD_HISTORY_INDEXES = {
 	byUrlKeyStatus: 'by_urlKey_status',
+	byFinalUrlKeyStatus: 'by_finalUrlKey_status',
 	byUrlKey: 'by_urlKey',
 	byHost: 'by_host',
 	byStatus: 'by_status',
@@ -37,10 +39,15 @@ interface StoredHistoryEntry extends DownloadHistoryEntry {
 function toStoredRecord(
 	input: DownloadHistoryRecordInput,
 ): Omit<StoredHistoryEntry, 'id'> {
-	return {
+	const record: Omit<StoredHistoryEntry, 'id'> = {
 		...input,
 		importedIndex: input.imported ? 1 : 0,
 	}
+	if (!record.finalUrlKey || record.finalUrlKey === record.urlKey) {
+		delete record.finalUrlKey
+		delete record.finalUrl
+	}
+	return record
 }
 
 function toPublicEntry(stored: StoredHistoryEntry): DownloadHistoryEntry {
@@ -79,6 +86,8 @@ function buildRecordFromTask(
 	const urlKey = getURLMatchingKey(rawUrl)
 	if (!urlKey) return undefined
 
+	const effectiveKey = getURLMatchingKey(data.url)
+	const hasDistinctFinalUrl = Boolean(effectiveKey && effectiveKey !== urlKey)
 	const createdDate = toIsoDate(data.creationDate, nowIso)
 	const completedDate = optionalIsoDate(data.completedDate)
 	const status = mapTaskStateToHistoryStatus(data.state)
@@ -88,6 +97,7 @@ function buildRecordFromTask(
 	return {
 		urlKey,
 		url: rawUrl,
+		...(hasDistinctFinalUrl ? { finalUrlKey: effectiveKey, finalUrl: data.url } : {}),
 		host: getHistoryHostFromUrlKey(urlKey),
 		filename: data.filename || '',
 		status,
@@ -106,8 +116,25 @@ function buildRecordFromTask(
 export class DownloadHistoryStore {
 	private dbPromise?: Promise<IDBDatabase>
 	private db?: IDBDatabase
+	private readonly pendingWrites = new Set<Promise<unknown>>()
 
 	constructor(private readonly dbName = DOWNLOAD_HISTORY_DB_NAME) { }
+
+	trackWrite<T>(promise: Promise<T>): Promise<T> {
+		const tracked = promise.finally(() => {
+			this.pendingWrites.delete(tracked)
+		})
+		this.pendingWrites.add(tracked)
+		tracked.catch(() => { })
+		return promise
+	}
+
+	async flushPendingWrites(): Promise<void> {
+		while (this.pendingWrites.size > 0) {
+			const snapshot = Array.from(this.pendingWrites)
+			await Promise.all(snapshot.map(p => p.catch(() => { })))
+		}
+	}
 
 	private openDatabase(): Promise<IDBDatabase> {
 		if (!this.dbPromise) {
@@ -123,6 +150,9 @@ export class DownloadHistoryStore {
 						})
 					if (!store.indexNames.contains(DOWNLOAD_HISTORY_INDEXES.byUrlKeyStatus)) {
 						store.createIndex(DOWNLOAD_HISTORY_INDEXES.byUrlKeyStatus, ['urlKey', 'status'])
+					}
+					if (!store.indexNames.contains(DOWNLOAD_HISTORY_INDEXES.byFinalUrlKeyStatus)) {
+						store.createIndex(DOWNLOAD_HISTORY_INDEXES.byFinalUrlKeyStatus, ['finalUrlKey', 'status'])
 					}
 					if (!store.indexNames.contains(DOWNLOAD_HISTORY_INDEXES.byUrlKey)) {
 						store.createIndex(DOWNLOAD_HISTORY_INDEXES.byUrlKey, 'urlKey')
@@ -184,20 +214,25 @@ export class DownloadHistoryStore {
 	}
 
 	async recordTaskCreated(data: Readonly<TaskData>): Promise<number | undefined> {
-		const nowIso = new Date().toISOString()
-		const record = buildRecordFromTask(data, nowIso)
-		if (!record) return undefined
-		record.updatedDate = nowIso
-		return this.addEntry(record)
+		return this.trackWrite((async () => {
+			const nowIso = new Date().toISOString()
+			const record = buildRecordFromTask(data, nowIso)
+			if (!record) return undefined
+			record.updatedDate = nowIso
+			return this.addEntry(record)
+		})())
 	}
 
 	async seedFromTask(data: Readonly<TaskData>): Promise<number | undefined> {
-		const record = buildRecordFromTask(data)
-		if (!record) return undefined
-		return this.addEntry(record)
+		return this.trackWrite((async () => {
+			const record = buildRecordFromTask(data)
+			if (!record) return undefined
+			return this.addEntry(record)
+		})())
 	}
 
 	async getEntry(id: number): Promise<DownloadHistoryEntry | undefined> {
+		await this.flushPendingWrites()
 		const store = await this.store('readonly')
 		const stored = await idbRequest<StoredHistoryEntry | undefined>(store.get(id))
 		return stored ? toPublicEntry(stored) : undefined
@@ -205,10 +240,67 @@ export class DownloadHistoryStore {
 
 	async hasDownloaded(urlKey: string): Promise<boolean> {
 		if (!urlKey) return false
-		const store = await this.store('readonly')
-		const index = store.index(DOWNLOAD_HISTORY_INDEXES.byUrlKeyStatus)
-		const matchedKey = await idbRequest(index.getKey([urlKey, 'downloaded']))
-		return matchedKey !== undefined
+		await this.flushPendingWrites()
+		const normalizedKey = getURLMatchingKey(urlKey) ?? urlKey
+		const db = await this.openDatabase()
+		const tx = db.transaction(DOWNLOAD_HISTORY_STORE_NAME, 'readonly')
+		const store = tx.objectStore(DOWNLOAD_HISTORY_STORE_NAME)
+		const byUrlKeyStatus = store.index(DOWNLOAD_HISTORY_INDEXES.byUrlKeyStatus)
+		const byFinalUrlKeyStatus = store.index(DOWNLOAD_HISTORY_INDEXES.byFinalUrlKeyStatus)
+		const matchedPrimary = await idbRequest(byUrlKeyStatus.getKey([normalizedKey, 'downloaded']))
+		if (matchedPrimary !== undefined) {
+			await idbTransaction(tx)
+			return true
+		}
+		const matchedFinal = await idbRequest(byFinalUrlKeyStatus.getKey([normalizedKey, 'downloaded']))
+		await idbTransaction(tx)
+		return matchedFinal !== undefined
+	}
+
+	async findBlockingHistoryStatus(
+		urlKeys: readonly string[],
+		options?: { excludeId?: number },
+	): Promise<DownloadHistoryStatus | undefined> {
+		await this.flushPendingWrites()
+		const normalizedKeys: string[] = []
+		for (const raw of urlKeys) {
+			if (!raw) continue
+			const key = getURLMatchingKey(raw) ?? raw
+			if (!normalizedKeys.includes(key)) normalizedKeys.push(key)
+		}
+		if (!normalizedKeys.length) return undefined
+
+		const excludeId = options?.excludeId
+		const db = await this.openDatabase()
+		const tx = db.transaction(DOWNLOAD_HISTORY_STORE_NAME, 'readonly')
+		const store = tx.objectStore(DOWNLOAD_HISTORY_STORE_NAME)
+		const indexes = [
+			store.index(DOWNLOAD_HISTORY_INDEXES.byUrlKeyStatus),
+			store.index(DOWNLOAD_HISTORY_INDEXES.byFinalUrlKeyStatus),
+		]
+
+		for (const status of BLOCKING_HISTORY_STATUSES) {
+			for (const key of normalizedKeys) {
+				for (const index of indexes) {
+					if (excludeId !== undefined) {
+						const keys = await idbRequest<IDBValidKey[]>(index.getAllKeys([key, status]))
+						if (keys.some(matched => Number(matched) !== excludeId)) {
+							await idbTransaction(tx)
+							return status
+						}
+					} else {
+						const matched = await idbRequest(index.getKey([key, status]))
+						if (matched !== undefined) {
+							await idbTransaction(tx)
+							return status
+						}
+					}
+				}
+			}
+		}
+
+		await idbTransaction(tx)
+		return undefined
 	}
 
 	async updateEntry(
@@ -229,6 +321,10 @@ export class DownloadHistoryStore {
 			id,
 		}
 		updated.importedIndex = updated.imported ? 1 : 0
+		if (!updated.finalUrlKey || updated.finalUrlKey === updated.urlKey) {
+			delete updated.finalUrlKey
+			delete updated.finalUrl
+		}
 		await Promise.all([idbTransaction(tx), idbRequest(store.put(updated))])
 		return true
 	}
@@ -237,42 +333,55 @@ export class DownloadHistoryStore {
 		historyId: number,
 		data: Readonly<TaskData>,
 		patch: Partial<TaskData>,
-	): Promise<void> {
-		const historyPatch: Partial<DownloadHistoryRecordInput> = {}
-		let changed = false
+	): Promise<boolean> {
+		return this.trackWrite((async () => {
+			const historyPatch: Partial<DownloadHistoryRecordInput> = {}
+			let changed = false
 
-		if (patch.state !== undefined) {
-			historyPatch.status = mapTaskStateToHistoryStatus(data.state)
-			changed = true
-		}
-		if (patch.filename !== undefined) {
-			historyPatch.filename = data.filename || ''
-			changed = true
-		}
-		if (patch.totalSize !== undefined) {
-			historyPatch.totalSize = typeof data.totalSize === 'number' && Number.isFinite(data.totalSize)
-				? data.totalSize
-				: null
-			changed = true
-		}
-		if (patch.completedDate !== undefined) {
-			historyPatch.completedDate = optionalIsoDate(data.completedDate)
-			changed = true
-		}
-		if (patch.submittedUrl !== undefined || patch.url !== undefined) {
-			const rawUrl = data.submittedUrl ?? data.url
-			const urlKey = getURLMatchingKey(rawUrl)
-			if (urlKey) {
-				historyPatch.url = rawUrl
-				historyPatch.urlKey = urlKey
-				historyPatch.host = getHistoryHostFromUrlKey(urlKey)
+			if (patch.state !== undefined) {
+				historyPatch.status = mapTaskStateToHistoryStatus(data.state)
+				changed = true
+				if (data.state === 'completed' && data.completedDate !== undefined) {
+					historyPatch.completedDate = optionalIsoDate(data.completedDate)
+				}
+			}
+			if (patch.filename !== undefined) {
+				historyPatch.filename = data.filename || ''
 				changed = true
 			}
-		}
+			if (patch.totalSize !== undefined) {
+				historyPatch.totalSize = typeof data.totalSize === 'number' && Number.isFinite(data.totalSize)
+					? data.totalSize
+					: null
+				changed = true
+			}
+			if (patch.completedDate !== undefined) {
+				historyPatch.completedDate = optionalIsoDate(data.completedDate)
+				changed = true
+			}
+			if (patch.submittedUrl !== undefined || patch.url !== undefined) {
+				const rawUrl = data.submittedUrl ?? data.url
+				const urlKey = getURLMatchingKey(rawUrl)
+				if (urlKey) {
+					historyPatch.url = rawUrl
+					historyPatch.urlKey = urlKey
+					historyPatch.host = getHistoryHostFromUrlKey(urlKey)
+					const effectiveKey = getURLMatchingKey(data.url)
+					if (effectiveKey && effectiveKey !== urlKey) {
+						historyPatch.finalUrlKey = effectiveKey
+						historyPatch.finalUrl = data.url
+					} else {
+						historyPatch.finalUrlKey = undefined
+						historyPatch.finalUrl = undefined
+					}
+					changed = true
+				}
+			}
 
-		if (!changed) return
-		historyPatch.updatedDate = new Date().toISOString()
-		await this.updateEntry(historyId, historyPatch)
+			if (!changed) return true
+			historyPatch.updatedDate = new Date().toISOString()
+			return this.updateEntry(historyId, historyPatch)
+		})())
 	}
 
 	async markIncompleteRemovedAsFailed(
@@ -280,10 +389,10 @@ export class DownloadHistoryStore {
 		currentState: DownloadState,
 	): Promise<void> {
 		if (currentState === 'completed' || currentState === 'failed') return
-		await this.updateEntry(historyId, {
+		await this.trackWrite(this.updateEntry(historyId, {
 			status: 'failed',
 			updatedDate: new Date().toISOString(),
-		})
+		}))
 	}
 
 	private async computeUrlCounts(store: IDBObjectStore): Promise<Map<string, number>> {
@@ -297,6 +406,7 @@ export class DownloadHistoryStore {
 	}
 
 	async getAllEntries(): Promise<DownloadHistoryEntry[]> {
+		await this.flushPendingWrites()
 		const store = await this.store('readonly')
 		const index = store.index(DOWNLOAD_HISTORY_INDEXES.byUpdatedDate)
 		const entries: DownloadHistoryEntry[] = []
@@ -309,6 +419,7 @@ export class DownloadHistoryStore {
 	}
 
 	async query(query: DownloadHistoryQuery = {}): Promise<DownloadHistoryQueryResult> {
+		await this.flushPendingWrites()
 		const db = await this.openDatabase()
 		const tx = db.transaction(DOWNLOAD_HISTORY_STORE_NAME, 'readonly')
 		const store = tx.objectStore(DOWNLOAD_HISTORY_STORE_NAME)
@@ -375,6 +486,7 @@ export class DownloadHistoryStore {
 
 	async getEntriesByIds(ids: readonly number[]): Promise<DownloadHistoryEntry[]> {
 		if (!ids.length) return []
+		await this.flushPendingWrites()
 		const db = await this.openDatabase()
 		const tx = db.transaction(DOWNLOAD_HISTORY_STORE_NAME, 'readonly')
 		const store = tx.objectStore(DOWNLOAD_HISTORY_STORE_NAME)

@@ -304,4 +304,142 @@ describe('src/background/download-history.ts (DownloadHistoryStore)', () => {
 		await store.clear()
 		assert.equal((await store.query()).total, 0)
 	})
+
+	it('tracks redirected finalUrlKey, matches both submitted and final URLs, and upgrades v1 databases', async () => {
+		const submitted = 'https://origin.example/get?id=1'
+		const finalUrl = 'https://cdn.example/files/release%2dv2.zip'
+		const id = await store.recordTaskCreated({
+			type: 'MultithreadedTask',
+			url: submitted,
+			submittedUrl: submitted,
+			filename: 'release-v2.zip',
+			filenameTemplate: '*name*',
+			state: 'downloading',
+			creationDate: new Date('2026-12-20T00:00:00.000Z'),
+			inum: 1,
+		})
+		assert.ok(id)
+
+		// Redirect updates finalUrlKey while preserving submitted urlKey
+		const updated = await store.syncTaskUpdate(
+			id!,
+			{
+				type: 'MultithreadedTask',
+				url: finalUrl,
+				submittedUrl: submitted,
+				filename: 'release-v2.zip',
+				filenameTemplate: '*name*',
+				state: 'completed',
+				creationDate: new Date('2026-12-20T00:00:00.000Z'),
+				completedDate: new Date('2026-12-20T00:05:00.000Z'),
+				inum: 1,
+			},
+			{ url: finalUrl, state: 'completed', completedDate: new Date('2026-12-20T00:05:00.000Z') },
+		)
+		assert.equal(updated, true)
+
+		const entry = await store.getEntry(id!)
+		assert.equal(entry?.urlKey, submitted)
+		assert.equal(entry?.finalUrlKey, 'https://cdn.example/files/release-v2.zip')
+		assert.equal(await store.hasDownloaded(submitted), true)
+		assert.equal(await store.hasDownloaded('https://CDN.example:443/files/release-v2.zip#frag'), true)
+
+		// Search also matches finalUrl
+		const searchFinal = await store.query({ search: 'cdn.example/files' })
+		assert.equal(searchFinal.total, 1)
+		assert.equal(searchFinal.items[0].id, id)
+
+		// v1 -> v2 upgrade creates by_finalUrlKey_status without losing existing rows
+		const upgradeDbName = `download_history_v1_${Date.now()}_${Math.random().toString(36).slice(2)}`
+		try {
+			await new Promise<void>((resolve, reject) => {
+				const req = indexedDB.open(upgradeDbName, 1)
+				req.onupgradeneeded = () => {
+					const db = req.result
+					const os = db.createObjectStore(DOWNLOAD_HISTORY_STORE_NAME, { keyPath: 'id', autoIncrement: true })
+					os.createIndex(DOWNLOAD_HISTORY_INDEXES.byUrlKeyStatus, ['urlKey', 'status'])
+					os.createIndex(DOWNLOAD_HISTORY_INDEXES.byUrlKey, 'urlKey')
+					os.createIndex(DOWNLOAD_HISTORY_INDEXES.byHost, 'host')
+					os.createIndex(DOWNLOAD_HISTORY_INDEXES.byStatus, 'status')
+					os.createIndex(DOWNLOAD_HISTORY_INDEXES.byUpdatedDate, 'updatedDate')
+					os.createIndex(DOWNLOAD_HISTORY_INDEXES.byImported, 'importedIndex')
+				}
+				req.onsuccess = () => {
+					const db = req.result
+					const tx = db.transaction(DOWNLOAD_HISTORY_STORE_NAME, 'readwrite')
+					tx.objectStore(DOWNLOAD_HISTORY_STORE_NAME).add({
+						urlKey: 'https://v1.example/a.zip',
+						url: 'https://v1.example/a.zip',
+						host: 'v1.example',
+						filename: 'a.zip',
+						status: 'downloaded',
+						totalSize: 100,
+						createdDate: '2026-12-01T00:00:00.000Z',
+						updatedDate: '2026-12-01T00:01:00.000Z',
+						completedDate: '2026-12-01T00:01:00.000Z',
+						referrer: null,
+						imported: false,
+						importDate: null,
+						importedIndex: 0,
+					})
+					tx.oncomplete = () => { db.close(); resolve() }
+					tx.onerror = () => reject(tx.error)
+				}
+				req.onerror = () => reject(req.error)
+			})
+
+			const upgraded = new DownloadHistoryStore(upgradeDbName)
+			try {
+				const db = await upgraded.init()
+				const os = db.transaction(DOWNLOAD_HISTORY_STORE_NAME, 'readonly')
+					.objectStore(DOWNLOAD_HISTORY_STORE_NAME)
+				assert.ok(os.indexNames.contains(DOWNLOAD_HISTORY_INDEXES.byFinalUrlKeyStatus))
+				assert.equal(await upgraded.hasDownloaded('https://v1.example/a.zip'), true)
+			} finally {
+				upgraded.close()
+			}
+		} finally {
+			indexedDB.deleteDatabase(upgradeDbName)
+		}
+	})
+
+	it('detects all non-failed statuses in findBlockingHistoryStatus, honors excludeId, and flushes pending writes', async () => {
+		const statuses = ['downloaded', 'queued', 'downloading', 'paused', 'failed'] as const
+		const ids = new Map<string, number>()
+		for (const status of statuses) {
+			const url = `https://status.example/${status}.bin`
+			const id = await store.addEntry({
+				urlKey: url,
+				url,
+				host: 'status.example',
+				filename: `${status}.bin`,
+				status,
+				totalSize: null,
+				createdDate: '2026-12-20T00:00:00.000Z',
+				updatedDate: '2026-12-20T00:00:00.000Z',
+				completedDate: status === 'downloaded' ? '2026-12-20T00:01:00.000Z' : null,
+				referrer: null,
+				imported: false,
+				importDate: null,
+			})
+			ids.set(status, id)
+		}
+
+		assert.equal(await store.findBlockingHistoryStatus(['https://status.example/downloaded.bin']), 'downloaded')
+		assert.equal(await store.findBlockingHistoryStatus(['https://status.example/queued.bin']), 'queued')
+		assert.equal(await store.findBlockingHistoryStatus(['https://status.example/downloading.bin']), 'downloading')
+		assert.equal(await store.findBlockingHistoryStatus(['https://status.example/paused.bin']), 'paused')
+		assert.equal(await store.findBlockingHistoryStatus(['https://status.example/failed.bin']), undefined)
+
+		// excludeId skips self row
+		assert.equal(
+			await store.findBlockingHistoryStatus(['https://status.example/paused.bin'], { excludeId: ids.get('paused') }),
+			undefined,
+		)
+
+		// Fire-and-forget markIncompleteRemovedAsFailed is awaited by subsequent reads
+		void store.markIncompleteRemovedAsFailed(ids.get('queued')!, 'queued')
+		assert.equal(await store.findBlockingHistoryStatus(['https://status.example/queued.bin']), undefined)
+		assert.equal((await store.getEntry(ids.get('queued')!))?.status, 'failed')
+	})
 })

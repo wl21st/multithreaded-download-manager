@@ -1,0 +1,253 @@
+import { getTaskURLMatchingKeys } from './common.js'
+
+export type TransientTaskState =
+	| 'downloading'
+	| 'saving'
+	| 'queued'
+	| 'paused'
+	| 'completed'
+	| 'failed'
+
+export type HistoryRecordStatus =
+	| 'downloaded'
+	| 'queued'
+	| 'downloading'
+	| 'paused'
+	| 'failed'
+
+export interface UrlAdmissionCandidate {
+	url?: string
+	submittedUrl?: string
+}
+
+export interface TransientTaskRecord extends UrlAdmissionCandidate {
+	id?: number
+	state: TransientTaskState
+	/** True when a completed task has not been confirmed persisted to persistent history. */
+	historyUnpersisted?: boolean
+}
+
+export interface TransientTaskSource {
+	getTasks(): Iterable<Readonly<TransientTaskRecord>>
+}
+
+export interface HistoryLookupOptions {
+	excludeHistoryId?: number
+}
+
+export interface PersistentHistorySource {
+	findBlockingStatus(
+		urlKeys: readonly string[],
+		options?: HistoryLookupOptions,
+	): Promise<HistoryRecordStatus | undefined>
+}
+
+export interface UrlAdmissionOptions {
+	ignoreHistory?: boolean
+	excludeTaskId?: number
+	excludeHistoryId?: number
+}
+
+export type UrlAdmissionBlockReason =
+	| 'transient-active'
+	| 'in-flight'
+	| 'history'
+	| 'completed-unpersisted'
+	| 'completed-fallback'
+
+export type UrlAdmissionDecision =
+	| { allowed: true; keys: string[]; historyOverridden: boolean }
+	| {
+		allowed: false
+		reason: UrlAdmissionBlockReason
+		keys: string[]
+		historyStatus?: HistoryRecordStatus
+	}
+
+interface TransientKeySnapshot {
+	activeKeys: Set<string>
+	unpersistedCompletedKeys: Set<string>
+	completedFallbackKeys: Set<string>
+}
+
+function isBlockingTransientState(state: TransientTaskState): boolean {
+	return (
+		state === 'downloading' ||
+		state === 'saving' ||
+		state === 'queued' ||
+		state === 'paused'
+	)
+}
+
+function isBlockingHistoryRecordStatus(
+	status: HistoryRecordStatus | undefined,
+): status is Exclude<HistoryRecordStatus, 'failed'> {
+	return (
+		status === 'downloaded' ||
+		status === 'queued' ||
+		status === 'downloading' ||
+		status === 'paused'
+	)
+}
+
+/**
+ * Standalone, decoupled duplicate-URL admission policy engine.
+ *
+ * Depends only on abstract transient-queue and persistent-history adapters,
+ * with no coupling to IndexedDB, Task classes, or WebExtension APIs.
+ */
+export class DuplicateUrlGuard {
+	private readonly inFlightKeys = new Set<string>()
+
+	constructor(
+		private readonly transientSource: TransientTaskSource,
+		private readonly historySource: PersistentHistorySource,
+		private readonly onHistoryError?: (error: unknown) => void,
+	) { }
+
+	normalizeCandidateKeys(candidate: Readonly<UrlAdmissionCandidate>): string[] {
+		return getTaskURLMatchingKeys(candidate)
+	}
+
+	private snapshotTransientKeys(excludeTaskId?: number): TransientKeySnapshot {
+		const activeKeys = new Set<string>()
+		const unpersistedCompletedKeys = new Set<string>()
+		const completedFallbackKeys = new Set<string>()
+
+		for (const task of this.transientSource.getTasks()) {
+			if (excludeTaskId !== undefined && task.id === excludeTaskId) continue
+			const keys = this.normalizeCandidateKeys(task)
+			if (!keys.length) continue
+			if (isBlockingTransientState(task.state)) {
+				for (const key of keys) activeKeys.add(key)
+			} else if (task.state === 'completed') {
+				for (const key of keys) {
+					completedFallbackKeys.add(key)
+					if (task.historyUnpersisted) unpersistedCompletedKeys.add(key)
+				}
+			}
+		}
+
+		return { activeKeys, unpersistedCompletedKeys, completedFallbackKeys }
+	}
+
+	/**
+	 * Synchronous check against active transient tasks and in-flight reservations.
+	 */
+	hasTransientConflict(
+		candidate: Readonly<UrlAdmissionCandidate>,
+		options?: Pick<UrlAdmissionOptions, 'excludeTaskId'>,
+	): boolean {
+		const keys = this.normalizeCandidateKeys(candidate)
+		if (!keys.length) return false
+		if (keys.some(key => this.inFlightKeys.has(key))) return true
+		const { activeKeys } = this.snapshotTransientKeys(options?.excludeTaskId)
+		return keys.some(key => activeKeys.has(key))
+	}
+
+	private async evaluatePersistentAndCompleted(
+		keys: string[],
+		snapshot: TransientKeySnapshot,
+		options?: UrlAdmissionOptions,
+	): Promise<UrlAdmissionDecision> {
+		const ignoreHistory = Boolean(options?.ignoreHistory)
+		let blockedReason: Extract<UrlAdmissionBlockReason, 'history' | 'completed-unpersisted' | 'completed-fallback'> | undefined
+		let historyStatus: HistoryRecordStatus | undefined
+
+		if (keys.length) {
+			try {
+				const matched = await this.historySource.findBlockingStatus(
+					keys,
+					options?.excludeHistoryId !== undefined
+						? { excludeHistoryId: options.excludeHistoryId }
+						: undefined,
+				)
+				if (isBlockingHistoryRecordStatus(matched)) {
+					blockedReason = 'history'
+					historyStatus = matched
+				} else if (keys.some(key => snapshot.unpersistedCompletedKeys.has(key))) {
+					blockedReason = 'completed-unpersisted'
+				}
+			} catch (error) {
+				this.onHistoryError?.(error)
+				if (keys.some(key => snapshot.completedFallbackKeys.has(key))) {
+					blockedReason = 'completed-fallback'
+				}
+			}
+		}
+
+		if (blockedReason && !ignoreHistory) {
+			return {
+				allowed: false,
+				reason: blockedReason,
+				keys,
+				...(historyStatus ? { historyStatus } : {}),
+			}
+		}
+
+		return {
+			allowed: true,
+			keys,
+			historyOverridden: Boolean(blockedReason && ignoreHistory),
+		}
+	}
+
+	/**
+	 * Read-only admission check without reserving in-flight keys or creating tasks.
+	 */
+	async checkCandidate(
+		candidate: Readonly<UrlAdmissionCandidate>,
+		options?: UrlAdmissionOptions,
+	): Promise<UrlAdmissionDecision> {
+		const keys = this.normalizeCandidateKeys(candidate)
+		const snapshot = this.snapshotTransientKeys(options?.excludeTaskId)
+
+		if (keys.some(key => snapshot.activeKeys.has(key))) {
+			return { allowed: false, reason: 'transient-active', keys }
+		}
+		if (keys.some(key => this.inFlightKeys.has(key))) {
+			return { allowed: false, reason: 'in-flight', keys }
+		}
+		return this.evaluatePersistentAndCompleted(keys, snapshot, options)
+	}
+
+	/**
+	 * Concurrency-safe batch admission with synchronous reservation of all candidate URL keys
+	 * before yielding to asynchronous history lookup or task creation.
+	 */
+	async admitBatch<T extends UrlAdmissionCandidate, R>(
+		items: readonly T[],
+		handlers: {
+			create: (item: T, decision: Extract<UrlAdmissionDecision, { allowed: true }>) => Promise<R>
+			onDuplicate: (item: T, decision: Extract<UrlAdmissionDecision, { allowed: false }>) => R
+			onError: (item: T, error: unknown) => R
+		},
+		options?: UrlAdmissionOptions,
+	): Promise<R[]> {
+		if (!items.length) return []
+		const snapshot = this.snapshotTransientKeys(options?.excludeTaskId)
+
+		return Promise.all(items.map(async (item): Promise<R> => {
+			const keys = this.normalizeCandidateKeys(item)
+			if (keys.some(key => snapshot.activeKeys.has(key))) {
+				return handlers.onDuplicate(item, { allowed: false, reason: 'transient-active', keys })
+			}
+			if (keys.some(key => this.inFlightKeys.has(key))) {
+				return handlers.onDuplicate(item, { allowed: false, reason: 'in-flight', keys })
+			}
+
+			for (const key of keys) this.inFlightKeys.add(key)
+			try {
+				const decision = await this.evaluatePersistentAndCompleted(keys, snapshot, options)
+				if (!decision.allowed) {
+					return handlers.onDuplicate(item, decision)
+				}
+				return await handlers.create(item, decision)
+			} catch (error) {
+				return handlers.onError(item, error)
+			} finally {
+				for (const key of keys) this.inFlightKeys.delete(key)
+			}
+		}))
+	}
+}

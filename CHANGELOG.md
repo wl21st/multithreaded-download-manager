@@ -13,6 +13,18 @@ Format conventions for build-time parsing (`scripts/release-meta.cjs`):
 
 ## [Unreleased]
 
+## [3.9.2] - 2026-12-20
+
+### Changed
+- Extracted duplicate URL admission logic into a standalone decoupled `DuplicateUrlGuard` class (`src/common/url-admission.ts`) operating through abstract transient-queue and persistent-history interfaces.
+- Normalized HTTP(S) URLs for comparison per RFC 3986 / WHATWG URL specifications (scheme/host case, default ports, dot-segments, unreserved percent-encoding decoding, uppercase percent-encoding hex, trailing empty query, and fragment stripping) while preserving query values and order.
+
+### Fixed
+- Tracked and matched both `submittedUrl` and redirected final `url` (`finalUrlKey`) across active tasks and persistent download history (`download_history` v2) so redirected downloads cannot create duplicates.
+- Blocked all non-failed persistent history statuses (`downloaded`, `queued`, `downloading`, `paused`) alongside active transient tasks while continuing to allow failed-only URLs.
+- Serialized and tracked per-task history persistence writes with lazy recovery on completion and unpersisted-completion fallback so completed downloads cannot bypass duplicate detection.
+- Prevented editing an existing task's URL to a duplicate URL, pre-checked duplicates in download monitor prompt mode (`askForOptions`) before opening the dialog, and synced the built extension version.
+
 ## [3.9.1] - 2026-12-20
 
 ### Added

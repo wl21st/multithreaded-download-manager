@@ -1,5 +1,5 @@
 import { escapeFilenameControls } from "../background/filename.js";
-import { applyI18n, applyI18nAttr } from "../util/webext/i18n.js";
+import { applyI18n, applyI18nAttr, M } from "../util/webext/i18n.js";
 import "./task-form.js";
 import { TaskFormElement } from "./task-form.js";
 import {
@@ -168,8 +168,12 @@ export function populateExistingTaskForm(
 			if (input.dataset.key !== 'filenameTemplate') input.readOnly = true
 	}
 	if (TaskData.isEditable(data)) {
-		taskForm.submitData = (_dataList, formObj) => {
-			void backgroundRemote.editTaskData(taskId, formObj)
+		taskForm.submitData = async (_dataList, formObj) => {
+			const result = await backgroundRemote.editTaskData(taskId, formObj)
+			if (result?.outcome === 'duplicate') {
+				return [{ outcome: 'failed', error: M('duplicateUrlsSkipped', 1) }]
+			}
+			return []
 		}
 		updateSuggestions({
 			url: data.url,

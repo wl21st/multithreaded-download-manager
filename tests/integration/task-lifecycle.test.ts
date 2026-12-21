@@ -325,4 +325,47 @@ describe('Task & MultithreadedTask lifecycle integration', () => {
 		await waitUntil(() => erasedTask.data.state === 'failed')
 		erasedTask.remove()
 	})
+
+	it('persists both submitted and redirected URLs on live download completion and blocks both after removal', async () => {
+		const payload = makeTestPayload(4096)
+		server.setRoute('/redirect-source', {
+			redirectTo: server.url('/redirect-final.bin'),
+		})
+		server.setRoute('/redirect-final.bin', {
+			data: payload,
+			acceptRanges: true,
+			chunkSize: 1024,
+		})
+
+		const sourceUrl = server.url('/redirect-source')
+		const finalUrl = server.url('/redirect-final.bin')
+		const created = await Task.createAdmitted({
+			...TaskData.default(),
+			url: sourceUrl,
+			filenameTemplate: 'redirect-final.bin',
+			storageAPI: 'SegmentedFile',
+			maxThreads: 2,
+			minChunkSize: 1,
+			maxRetries: 1,
+		} as MultithreadedTaskData)
+		assert.equal(created.outcome, 'created')
+		if (created.outcome !== 'created') throw new Error('expected created')
+		const task = Task.get(created.taskId)!
+
+		await waitUntil(() => task.data.state === 'completed')
+		assert.equal(task.data.submittedUrl, sourceUrl)
+		assert.equal(task.data.url, finalUrl)
+
+		// Remove completed task from panel; history still blocks both original and redirected URLs
+		task.remove()
+		assert.equal(Task.get(task.id), undefined)
+		assert.equal(await DownloadHistory.hasDownloaded(sourceUrl), true)
+		assert.equal(await DownloadHistory.hasDownloaded(finalUrl), true)
+		assert.deepEqual(await Task.createAdmitted({
+			...TaskData.default(), url: sourceUrl, state: 'paused',
+		}), { outcome: 'duplicate' })
+		assert.deepEqual(await Task.createAdmitted({
+			...TaskData.default(), url: finalUrl, state: 'paused',
+		}), { outcome: 'duplicate' })
+	})
 })

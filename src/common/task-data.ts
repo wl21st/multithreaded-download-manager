@@ -102,6 +102,11 @@ export type TaskCreationResult =
 	| { outcome: 'duplicate' }
 	| { outcome: 'failed'; error: string }
 
+export type TaskEditResult =
+	| { outcome: 'updated' }
+	| { outcome: 'duplicate' }
+	| { outcome: 'readonly' }
+
 export const TaskData = {
 	isEditable(data: TaskData) {
 		return data.type === 'MultithreadedTask' &&

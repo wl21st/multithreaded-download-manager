@@ -23,13 +23,47 @@ export function isValidProtocolURL(url?: string) {
 	} catch { return false }
 }
 
+function isRFC3986UnreservedByte(code: number) {
+	return (
+		(code >= 0x41 && code <= 0x5A) || // A-Z
+		(code >= 0x61 && code <= 0x7A) || // a-z
+		(code >= 0x30 && code <= 0x39) || // 0-9
+		code === 0x2D || // -
+		code === 0x2E || // .
+		code === 0x5F || // _
+		code === 0x7E    // ~
+	)
+}
+
+function normalizePercentEncoding(value: string) {
+	return value.replace(/%[0-9a-fA-F]{2}/g, match => {
+		const code = parseInt(match.slice(1), 16)
+		return isRFC3986UnreservedByte(code)
+			? String.fromCharCode(code)
+			: match.toUpperCase()
+	})
+}
+
 export function getURLMatchingKey(url?: string) {
 	try {
-		const parsed = new URL(url || '')
+		const parsed = new URL((url || '').trim())
 		if (!isValidProtocol(parsed.protocol)) return undefined
 		parsed.hash = ''
+		parsed.pathname = normalizePercentEncoding(parsed.pathname)
+		parsed.search = parsed.search ? normalizePercentEncoding(parsed.search) : ''
 		return parsed.href
 	} catch { return undefined }
+}
+
+export function getTaskURLMatchingKeys(
+	data: { submittedUrl?: string; url?: string },
+): string[] {
+	const keys: string[] = []
+	for (const candidate of [data.submittedUrl, data.url]) {
+		const key = getURLMatchingKey(candidate)
+		if (key && !keys.includes(key)) keys.push(key)
+	}
+	return keys
 }
 
 export async function removeBrowserDownload(id: number) {

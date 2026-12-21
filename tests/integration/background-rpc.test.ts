@@ -410,4 +410,206 @@ describe('BackgroundRemote & registerRemoteHandler / remoteProxy integration', (
 		const disconnected = remoteProxy<SampleHandler>('SampleHandler')
 		assert.equal(await disconnected.add(1, 2), undefined)
 	})
+
+	it('blocks redirect duplicates across submittedUrl and final url in both active queue and history', async () => {
+		const submitted = 'https://redirect.example/dl?id=7'
+		const finalUrl = 'https://cdn.redirect.example/assets/archive.zip'
+
+		// Task starts with submitted URL, then redirects to finalUrl while active
+		const activeTask = await Task.create({
+			...TaskData.default(),
+			url: submitted,
+			submittedUrl: submitted,
+			state: 'paused',
+		})
+		;(activeTask as any).update({ url: finalUrl })
+
+		assert.deepEqual(await Task.createAdmitted({
+			...TaskData.default(), url: submitted, state: 'paused',
+		}), { outcome: 'duplicate' })
+		assert.deepEqual(await Task.createAdmitted({
+			...TaskData.default(), url: finalUrl, state: 'paused',
+		}), { outcome: 'duplicate' })
+		assert.deepEqual(await Task.createAdmitted({
+			...TaskData.default(), url: finalUrl, submittedUrl: 'https://other.example/jump', state: 'paused',
+		}), { outcome: 'duplicate' })
+
+		// After completion and removal from panel, both submitted and final URLs stay blocked via history
+		;(activeTask as any).update({ state: 'completed', completedDate: new Date() })
+		activeTask.remove()
+		assert.equal(Task.get(activeTask.id), undefined)
+
+		assert.deepEqual(await Task.createAdmitted({
+			...TaskData.default(), url: submitted, state: 'paused',
+		}), { outcome: 'duplicate' })
+		assert.deepEqual(await Task.createAdmitted({
+			...TaskData.default(), url: finalUrl, state: 'paused',
+		}), { outcome: 'duplicate' })
+		assert.deepEqual(await Task.createAdmitted({
+			...TaskData.default(), url: finalUrl, submittedUrl: 'https://third.example/jump', state: 'paused',
+		}), { outcome: 'duplicate' })
+
+		// Direct task in queue is also blocked when an incoming redirected submission resolves to it
+		const directFinal = 'https://cdn.redirect.example/direct.bin'
+		const directTask = await Task.create({ ...TaskData.default(), url: directFinal, state: 'paused' })
+		;(directTask.data as any).state = 'queued'
+		assert.deepEqual(await Task.createAdmitted({
+			...TaskData.default(),
+			url: directFinal,
+			submittedUrl: 'https://redirect.example/to-direct',
+			state: 'paused',
+		}), { outcome: 'duplicate' })
+	})
+
+	it('normalizes URL parts per spec for admission and blocks queued/downloading/paused DB entries', async () => {
+		const normalizedTask = await Task.create({
+			...TaskData.default(),
+			url: 'https://example.com/files/~user/doc%3A1.zip?a=1&b=2',
+			state: 'paused',
+		})
+		;(normalizedTask.data as any).state = 'queued'
+
+		assert.deepEqual(await Task.createAdmitted({
+			...TaskData.default(),
+			url: 'HTTPS://EXAMPLE.COM:443/dir/../files/%7euser/doc%3a1.zip?a=1&b=2#top',
+			state: 'paused',
+		}), { outcome: 'duplicate' })
+
+		// Different query order remains eligible per spec
+		assert.equal((await Task.createAdmitted({
+			...TaskData.default(),
+			url: 'https://example.com/files/~user/doc%3A1.zip?b=2&a=1',
+			state: 'paused',
+		})).outcome, 'created')
+
+		// DB entries with queued, downloading, and paused statuses block unless overridden; failed is allowed
+		await backgroundRemote.importDownloadHistoryCsv([
+			'url,status',
+			'https://db.example/queued.bin,queued',
+			'https://db.example/downloading.bin,downloading',
+			'https://db.example/paused.bin,paused',
+			'https://db.example/failed.bin,failed',
+		].join('\n'))
+
+		for (const status of ['queued', 'downloading', 'paused'] as const) {
+			const url = `https://db.example/${status}.bin`
+			assert.deepEqual(await Task.createAdmitted({
+				...TaskData.default(), url, state: 'paused',
+			}), { outcome: 'duplicate' })
+			const overridden = await Task.createAdmitted({
+				...TaskData.default(), url, state: 'paused',
+			}, { ignoreHistory: true })
+			assert.equal(overridden.outcome, 'created')
+			if (overridden.outcome === 'created') {
+				assert.equal(overridden.historyOverridden, true)
+			}
+		}
+
+		const failedCreated = await Task.createAdmitted({
+			...TaskData.default(), url: 'https://db.example/failed.bin', state: 'paused',
+		})
+		assert.equal(failedCreated.outcome, 'created')
+
+		// Removing an incomplete task immediately allows re-adding without waiting on a timer
+		const instantUrl = 'https://instant.example/remove-and-readd.bin'
+		const created = await Task.createAdmitted({
+			...TaskData.default(), url: instantUrl, state: 'paused',
+		})
+		assert.equal(created.outcome, 'created')
+		if (created.outcome === 'created') {
+			Task.get(created.taskId)!.remove()
+		}
+		assert.equal((await Task.createAdmitted({
+			...TaskData.default(), url: instantUrl, state: 'paused',
+		})).outcome, 'created')
+	})
+
+	it('recovers completed history persistence after transient write errors and protects unpersisted completed tasks', async () => {
+		const origRecordCreated = DownloadHistory.recordTaskCreated.bind(DownloadHistory)
+		const origSyncUpdate = DownloadHistory.syncTaskUpdate.bind(DownloadHistory)
+		const origError = console.error
+		console.error = () => { }
+		try {
+			// Case 1: recordTaskCreated fails at creation, then DB recovers before completion -> lazy seed persists 'downloaded'
+			const recoveredUrl = 'https://persist.example/recovered.zip'
+			DownloadHistory.recordTaskCreated = async () => { throw new Error('transient create failure') }
+			const task1 = await Task.create({ ...TaskData.default(), url: recoveredUrl, state: 'paused' })
+			assert.equal(task1.data.historyId, undefined)
+
+			DownloadHistory.recordTaskCreated = origRecordCreated
+			;(task1 as any).update({ state: 'completed', completedDate: new Date() })
+			assert.equal(await DownloadHistory.hasDownloaded(recoveredUrl), true)
+			assert.ok(task1.data.historyId)
+			task1.remove()
+			assert.deepEqual(await Task.createAdmitted({
+				...TaskData.default(), url: recoveredUrl, state: 'paused',
+			}), { outcome: 'duplicate' })
+
+			// Case 2: syncTaskUpdate fails on completion -> unpersisted completed task in panel still blocks duplicates
+			const failedSyncUrl = 'https://persist.example/sync-failed.zip'
+			const task2 = await Task.create({ ...TaskData.default(), url: failedSyncUrl, state: 'paused' })
+			// Mark initial history row failed so history DB alone wouldn't block if unpersisted guard didn't exist
+			await DownloadHistory.updateEntry(task2.data.historyId!, { status: 'failed' })
+			DownloadHistory.syncTaskUpdate = async () => { throw new Error('sync write failed') }
+			;(task2 as any).update({ state: 'completed', completedDate: new Date() })
+			await DownloadHistory.flushPendingWrites()
+
+			assert.deepEqual(await Task.createAdmitted({
+				...TaskData.default(), url: failedSyncUrl, state: 'paused',
+			}), { outcome: 'duplicate' })
+		} finally {
+			DownloadHistory.recordTaskCreated = origRecordCreated
+			DownloadHistory.syncTaskUpdate = origSyncUpdate
+			console.error = origError
+		}
+	})
+
+	it('prevents editing a task URL to a duplicate in the active queue or download history', async () => {
+		const activeUrl = 'https://edit-dup.example/active.zip'
+		const completedUrl = 'https://edit-dup.example/completed.zip'
+		const failedUrl = 'https://edit-dup.example/failed.zip'
+		const editableUrl = 'https://edit-dup.example/editable.zip'
+
+		const activeTask = await Task.create({ ...TaskData.default(), url: activeUrl, state: 'paused' })
+		;(activeTask.data as any).state = 'queued'
+		const completedTask = await Task.create({ ...TaskData.default(), url: completedUrl, state: 'paused' })
+		;(completedTask as any).update({ state: 'completed', completedDate: new Date() })
+		completedTask.remove()
+
+		const failedTask = await Task.create({ ...TaskData.default(), url: failedUrl, state: 'paused' })
+		;(failedTask as any).update({ state: 'failed', error: 'err' })
+
+		const editable = await Task.create({ ...TaskData.default(), url: editableUrl, state: 'paused' })
+
+		// Synchronous editData blocks active queue collision
+		assert.equal(editable.editData({ url: `${activeUrl}#frag` }), false)
+		assert.equal(editable.data.url, editableUrl)
+
+		// RPC editTaskData blocks active queue collision and notifies once
+		webextEnv.resetRecorded()
+		const activeRes = await backgroundRemote.editTaskData(editable.id, { url: activeUrl })
+		assert.deepEqual(activeRes, { outcome: 'duplicate' })
+		assert.equal(editable.data.url, editableUrl)
+		assert.equal(recorded.notificationsCreateCalls.length, 1)
+
+		// RPC editTaskData blocks downloaded history collision
+		webextEnv.resetRecorded()
+		const histRes = await backgroundRemote.editTaskData(editable.id, { url: completedUrl })
+		assert.deepEqual(histRes, { outcome: 'duplicate' })
+		assert.equal(editable.data.url, editableUrl)
+		assert.equal(recorded.notificationsCreateCalls.length, 1)
+
+		// Editing same normalized URL or metadata succeeds without self-collision
+		const sameUrlRes = await backgroundRemote.editTaskData(editable.id, {
+			url: 'HTTPS://EDIT-DUP.EXAMPLE:443/editable.zip#newfrag',
+			filenameTemplate: 'renamed.zip',
+		})
+		assert.deepEqual(sameUrlRes, { outcome: 'updated' })
+		assert.equal(editable.data.filename, 'renamed.zip')
+
+		// Editing URL to a failed-only URL is allowed
+		const toFailedRes = await backgroundRemote.editTaskData(editable.id, { url: failedUrl })
+		assert.deepEqual(toFailedRes, { outcome: 'updated' })
+		assert.equal(editable.data.url, failedUrl)
+	})
 })

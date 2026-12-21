@@ -7,6 +7,7 @@ import { createRequire } from 'node:module'
 import { webextEnv, recorded } from '../helpers/webext-env.js'
 import { localSettings } from '../../src/background/settings.js'
 import { Task } from '../../src/background/task.js'
+import { DownloadHistory } from '../../src/background/download-history.js'
 import { TaskData } from '../../src/common/task-data.js'
 import '../../src/background/multithreaded-task.js'
 import {
@@ -46,6 +47,7 @@ describe('src/background/monitor.ts', () => {
 		for (const task of [...(Task as any).list]) {
 			task.remove()
 		}
+		await DownloadHistory.clear()
 		await webextEnv.setStorage({
 			monitorDownload: false,
 			monitorDownloadType: 'askForOptions',
@@ -328,6 +330,85 @@ describe('src/background/monitor.ts', () => {
 				Task.createAdmittedBatch = origCreate
 				await webextEnv.setStorage({ filenameTemplate: '*name*' })
 			}
+		})
+
+		it('pre-checks duplicates in askForOptions mode before opening the prompt dialog, including redirects and history', async () => {
+			await localSettings.initialization
+			await Task.initialization
+			await webextEnv.setStorage({
+				monitorDownload: true,
+				monitorDownloadType: 'askForOptions',
+				monitorDownloadMinSize: 1024,
+				monitorLinksWithoutRange: true,
+			})
+
+			// 1. Active queued task skips prompt dialog and cancels browser request
+			const queuedUrl = 'https://example.com/files/already-queued.zip'
+			const queuedTask = await Task.create({ ...TaskData.default(), url: queuedUrl, state: 'paused' })
+			;(queuedTask.data as any).state = 'queued'
+			webextEnv.resetRecorded()
+			const queuedRes = await monitorDownloadListener(makeDetails({
+				requestId: 'req-dup-queued',
+				url: 'HTTPS://EXAMPLE.COM:443/files/already-queued.zip#frag',
+			}))
+			assert.deepEqual(queuedRes, { cancel: true })
+			assert.equal(recorded.windowsCreateCalls.length, 0)
+			assert.equal(recorded.notificationsCreateCalls.length, 1)
+
+			// 2. Downloaded history record (after task removal) skips prompt dialog
+			const histUrl = 'https://example.com/files/in-history.zip'
+			const doneTask = await Task.create({ ...TaskData.default(), url: histUrl, state: 'paused' })
+			;(doneTask as any).update({ state: 'completed', completedDate: new Date() })
+			doneTask.remove()
+			webextEnv.resetRecorded()
+			const histRes = await monitorDownloadListener(makeDetails({
+				requestId: 'req-dup-history',
+				url: histUrl,
+			}))
+			assert.deepEqual(histRes, { cancel: true })
+			assert.equal(recorded.windowsCreateCalls.length, 0)
+			assert.equal(recorded.notificationsCreateCalls.length, 1)
+
+			// 3. Monitored redirect landing on an existing task's final URL skips prompt dialog
+			const redirectTarget = 'https://cdn.example/files/shared-target.zip'
+			await Task.create({ ...TaskData.default(), url: redirectTarget, state: 'paused' })
+			webextEnv.resetRecorded()
+			webextEnv.events.webRequestOnBeforeRedirect.dispatch({
+				requestId: 'req-dup-redir',
+				method: 'GET',
+				statusCode: 302,
+				url: 'https://example.com/go/shared',
+				redirectUrl: redirectTarget,
+			})
+			const redirRes = await monitorDownloadListener(makeDetails({
+				requestId: 'req-dup-redir',
+				url: redirectTarget,
+			}))
+			assert.deepEqual(redirRes, { cancel: true })
+			assert.equal(recorded.windowsCreateCalls.length, 0)
+			assert.equal(recorded.notificationsCreateCalls.length, 1)
+
+			// 4. Failed-only task still opens the prompt dialog
+			const failedUrl = 'https://example.com/files/failed-retry.zip'
+			const failedTask = await Task.create({ ...TaskData.default(), url: failedUrl, state: 'paused' })
+			;(failedTask as any).update({ state: 'failed', error: 'net error' })
+			webextEnv.resetRecorded()
+			const failedPromptPromise = monitorDownloadListener(makeDetails({
+				requestId: 'req-failed-open',
+				url: failedUrl,
+			}))
+			await new Promise(r => setTimeout(r, 10))
+			assert.equal(recorded.windowsCreateCalls.length, 1)
+			const failedPopupUrl = new URL(recorded.windowsCreateCalls[0].url)
+			let onDisconnectCb: (() => void) | undefined
+			webextEnv.events.runtimeOnConnect.dispatch({
+				name: failedPopupUrl.searchParams.get('portName')!,
+				onDisconnect: { addListener: (fn: () => void) => { onDisconnectCb = fn } },
+				onMessage: { addListener: () => { } },
+			})
+			await new Promise(r => setTimeout(r, 0))
+			onDisconnectCb?.()
+			assert.deepEqual(await failedPromptPromise, { cancel: true })
 		})
 	})
 })
