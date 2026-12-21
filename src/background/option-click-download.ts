@@ -17,7 +17,10 @@ export async function setupOptionClickDownload(deps: Parameters<typeof handleWeb
 			if (enabled && !registration) {
 				registration = await browser.contentScripts.register({
 					matches: WEBPAGE_MENU_DOCUMENT_PATTERNS,
-					js: [{ file: '/content/option-click-download.js' }],
+					js: [
+						{ file: '/content/link-href-mutation-guard.js' },
+						{ file: '/content/option-click-download.js' },
+					],
 					allFrames: true,
 				})
 			} else if (!enabled && registration) {

@@ -1,4 +1,7 @@
 (function () {
+	const hrefGuard = typeof LinkHrefMutationGuard === 'function'
+		? new LinkHrefMutationGuard()
+		: undefined
 	let clickSequence = 0
 	let feedback: HTMLDivElement | undefined
 	let feedbackTimer: number | undefined
@@ -77,6 +80,7 @@
 		}
 
 		event.preventDefault()
+		hrefGuard?.restoreIfMutated(link, 'click-shortcut')
 		const sequence = ++clickSequence
 		let outcome: unknown
 		try {
@@ -99,8 +103,10 @@
 
 	function syncListener() {
 		if (optionClickEnabled || plainClickEnabled) {
+			hrefGuard?.attach(document, window)
 			document.addEventListener('click', queueClickHandler)
 		} else {
+			hrefGuard?.detach()
 			document.removeEventListener('click', queueClickHandler)
 			window.removeEventListener('click', handleClick)
 			clickSequence++

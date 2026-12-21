@@ -23,6 +23,8 @@ FAILED = 'Could not add the download'
 
 PAGE = b'''<!doctype html><title>Option-click fixture</title>
 <p><a id="file" href="/file.bin"><span>Download</span></a></p>
+<p><a id="mutated-click" href="/mutated-click.bin" onclick="this.setAttribute('href', this.getAttribute('href') + '?click=1')">Mutated click</a></p>
+<p><a id="mutated-submit" href="/mutated-submit.bin" onclick="this.setAttribute('href', this.getAttribute('href') + '?submit=1')">Mutated submit</a></p>
 <p><a id="fail" href="/fail.bin">Fail admission</a></p>
 <p><a id="page" href="/ordinary.html">Ordinary link</a></p>
 <p><a id="cancelled" href="/cancelled.bin" onclick="event.preventDefault()">Cancelled by page</a></p>
@@ -59,11 +61,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def do_GET(self):
         self.server.requests.append(('GET', self.path))
-        if self.path == '/fixture':
+        path = urlsplit(self.path).path
+        if path == '/fixture':
             data, mime = PAGE, 'text/html'
-        elif self.path == '/ordinary.html':
+        elif path == '/ordinary.html':
             data, mime = b'<p>Normal navigation</p>', 'text/html'
-        elif self.path in ('/file.bin', '/fail.bin', '/cancelled.bin'):
+        elif path in ('/file.bin', '/fail.bin', '/cancelled.bin', '/mutated-click.bin', '/mutated-submit.bin'):
             data, mime = PAYLOAD, 'application/octet-stream'
         else:
             return self.send_error(404)
@@ -78,7 +81,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         pass
 
 
-def verify(driver, extension, destination, server):
+def verify(driver, extension, destination, server, driver_log):
     wait = WebDriverWait(driver, 12)
     base = f'http://127.0.0.1:{server.server_port}'
     fixture = base + '/fixture'
@@ -194,6 +197,30 @@ def verify(driver, extension, destination, server):
     expect_feedback(DUPLICATE)
     assert [request for request in server.requests if request[1] == '/file.bin'] == [('GET', '/file.bin')]
 
+    # Verify click-mutated links restore DOM href, log a warning, and deduplicate repeat clicks.
+    for selector, raw_href, suffix in [
+        ('#mutated-click', '/mutated-click.bin', '?click=1'),
+        ('#mutated-submit', '/mutated-submit.bin', '?submit=1'),
+    ]:
+        click(selector)
+        expect_feedback(ADDED)
+        assert driver.execute_script(
+            "return document.querySelector(arguments[0]).getAttribute('href')", selector
+        ) == raw_href
+        expected_path = raw_href + suffix
+        wait.until(lambda _: any(p == expected_path for _, p in server.requests))
+        click(selector)
+        expect_feedback(DUPLICATE)
+        assert driver.execute_script(
+            "return document.querySelector(arguments[0]).getAttribute('href')", selector
+        ) == raw_href
+        assert [r for r in server.requests if urlsplit(r[1]).path == raw_href] == [('GET', expected_path)]
+    wait.until(
+        lambda _: driver_log.read_text(encoding='utf-8', errors='replace').count(
+            'Restored click-mutated link href'
+        ) >= 2
+    )
+
     click('#fail')
     expect_feedback(FAILED)
     assert not any(path == '/fail.bin' for _, path in server.requests), server.requests
@@ -275,8 +302,13 @@ def verify(driver, extension, destination, server):
 
     driver.switch_to.window(options_tab)
     tasks = call('tasks')
-    assert len(tasks) == 1 and tasks[0]['state'] == 'completed', tasks
-    assert tasks[0]['referrer'] == fixture and tasks[0]['tabTitle'] == 'Option-click fixture', tasks
+    assert len(tasks) == 3 and all(task['state'] == 'completed' for task in tasks), tasks
+    assert {urlsplit(task['url']).path + ('?' + urlsplit(task['url']).query if urlsplit(task['url']).query else '') for task in tasks} == {
+        '/file.bin',
+        '/mutated-click.bin?click=1',
+        '/mutated-submit.bin?submit=1',
+    }, tasks
+    assert all(task['referrer'] == fixture and task['tabTitle'] == 'Option-click fixture' for task in tasks), tasks
     assert not call('nativeDownloads'), 'Firefox Save Link unexpectedly created a native download'
     print(f"Firefox {driver.capabilities['browserVersion']}: Option-click smoke checks passed")
 
@@ -300,16 +332,19 @@ def main():
         options.set_preference('browser.download.dir', str(destination))
         options.set_preference('browser.download.useDownloadDir', True)
         options.set_preference('browser.download.alwaysOpenPanel', False)
+        options.set_preference('devtools.console.stdout.content', True)
+        driver_log = root / 'geckodriver.log'
         driver_path = next(pathlib.Path.home().glob('.cache/selenium/geckodriver/mac-*/**/geckodriver'), None)
         service = Service(executable_path=str(driver_path) if driver_path else None,
-                          service_args=['--allow-system-access'])
+                          service_args=['--allow-system-access'],
+                          log_output=str(driver_log))
 
         with http.server.ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server:
             server.requests = []
             threading.Thread(target=server.serve_forever, daemon=True).start()
             try:
                 with webdriver.Firefox(options=options, service=service) as driver:
-                    verify(driver, extension, destination, server)
+                    verify(driver, extension, destination, server, driver_log)
             finally:
                 server.shutdown()
 

@@ -612,4 +612,57 @@ describe('BackgroundRemote & registerRemoteHandler / remoteProxy integration', (
 		assert.deepEqual(toFailedRes, { outcome: 'updated' })
 		assert.equal(editable.data.url, failedUrl)
 	})
+
+	it('sanitizes repeated-? query suffixes before duplicate admission, edit, and history storage', async () => {
+		const warnings: string[] = []
+		const origWarn = console.warn
+		console.warn = (...args: unknown[]) => { warnings.push(args.map(String).join(' ')) }
+		try {
+			const cleanUrl = 'https://example.com/dl/1?submit=1'
+			const compoundedUrl = 'https://example.com/dl/1?submit=1?submit=1'
+
+			const created = await Task.createAdmitted({
+				...TaskData.default(),
+				url: compoundedUrl,
+				state: 'paused',
+			})
+			assert.equal(created.outcome, 'created')
+			if (created.outcome !== 'created') return
+			const task = Task.get(created.taskId)!
+			assert.equal(task.data.url, cleanUrl)
+			assert.equal(task.data.submittedUrl, cleanUrl)
+			assert.ok(warnings.some(msg => msg.includes('Collapsed 1 repeated query suffix')))
+
+			// Subsequent compounded submission matches the sanitized single-suffix task as duplicate
+			const dup = await Task.createAdmitted({
+				...TaskData.default(),
+				url: 'https://example.com/dl/1?submit=1?submit=1?submit=1',
+				state: 'paused',
+			})
+			assert.deepEqual(dup, { outcome: 'duplicate' })
+
+			// isDuplicateUrl also sanitizes before checking
+			assert.equal(await Task.isDuplicateUrl({ url: compoundedUrl }), true)
+
+			// Editing another task to the compounded URL detects the duplicate
+			const other = await Task.create({
+				...TaskData.default(),
+				url: 'https://example.com/dl/2',
+				state: 'paused',
+			})
+			const editDup = await backgroundRemote.editTaskData(other.id, { url: compoundedUrl })
+			assert.deepEqual(editDup, { outcome: 'duplicate' })
+			assert.equal(other.data.url, 'https://example.com/dl/2')
+
+			// Editing to a new compounded URL stores the sanitized URL
+			const editClean = await backgroundRemote.editTaskData(other.id, {
+				url: 'https://example.com/dl/3?click=1?click=1',
+			})
+			assert.deepEqual(editClean, { outcome: 'updated' })
+			assert.equal(other.data.url, 'https://example.com/dl/3?click=1')
+			assert.equal(other.data.submittedUrl, 'https://example.com/dl/3?click=1')
+		} finally {
+			console.warn = origWarn
+		}
+	})
 })

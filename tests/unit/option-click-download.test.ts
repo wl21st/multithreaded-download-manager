@@ -19,30 +19,47 @@ describe('Option+Shift+Click history override (content & background)', () => {
 		webextEnv.browser.runtime.sendMessage = origSendMessage
 	})
 
-	async function loadContentScript(settings: { plainClickDownload: boolean; optionClickDownload: boolean }) {
+	async function loadContentScript(
+		settings: { plainClickDownload: boolean; optionClickDownload: boolean },
+		options?: { sendMessage?: (msg: any) => Promise<any> },
+	) {
 		const here = path.dirname(fileURLToPath(import.meta.url))
 		// Works both from `.test-dist/tests/unit/` and `tests/unit/`
+		const guardScriptPath = path.resolve(here, '../../src/content/link-href-mutation-guard.js')
 		const scriptPath = path.resolve(here, '../../src/content/option-click-download.js')
+		const guardCode = fs.readFileSync(guardScriptPath, 'utf-8')
 		const code = fs.readFileSync(scriptPath, 'utf-8')
 
 		const sentMessages: any[] = []
-		const docListeners = new Map<string, ((e: any) => any)[]>()
-		const winListeners = new Map<string, ((e: any) => any)[]>()
+		const warnings: string[] = []
+		const docListeners = new Map<string, Array<{ fn: (e: any) => any; capture: boolean }>>()
+		const winListeners = new Map<string, Array<{ fn: (e: any) => any; capture: boolean }>>()
+		const storageListeners: Array<(changes: any, area: string) => void> = []
 		let feedbackEl: any
 
 		class MockElement {
 			tagName = 'A'
 			baseURI = 'https://page.example/index.html'
-			href = ''
+			isConnected = true
 			style: Record<string, string> = {}
 			dataset: Record<string, string> = {}
 			textContent = ''
 			offsetWidth = 100
 			offsetHeight = 30
-			constructor(href = '') { this.href = href }
-			matches(sel: string) { return sel.includes('a[href]') && Boolean(this.href) }
-			getAttribute(name: string) { return name === 'href' ? this.href : null }
-			setAttribute() { }
+			private attrs = new Map<string, string>()
+			constructor(href?: string) {
+				if (href !== undefined) this.attrs.set('href', href)
+			}
+			get href() { return this.attrs.get('href') ?? '' }
+			set href(value: string) { this.attrs.set('href', value) }
+			matches(sel: string) {
+				if (sel.includes('a[href]')) return this.attrs.has('href')
+				return sel.includes('a')
+			}
+			hasAttribute(name: string) { return this.attrs.has(name) }
+			getAttribute(name: string) { return this.attrs.get(name) ?? null }
+			setAttribute(name: string, value: string) { this.attrs.set(name, String(value)) }
+			removeAttribute(name: string) { this.attrs.delete(name) }
 			remove() { feedbackEl = undefined }
 		}
 
@@ -51,74 +68,100 @@ describe('Option+Shift+Click history override (content & background)', () => {
 				getMessage: (key: string) => key,
 			},
 			storage: {
-				onChanged: { addListener: () => { } },
+				onChanged: { addListener: (fn: any) => { storageListeners.push(fn) } },
 				local: { get: async () => settings },
 			},
 			runtime: {
 				sendMessage: async (msg: any) => {
 					sentMessages.push(msg)
+					if (options?.sendMessage) return options.sendMessage(msg)
 					return msg.action === 'options' ? 'options-dialog' : 'task-created-history-override'
 				},
 			},
 		}
 
+		const addListener = (map: Map<string, Array<{ fn: (e: any) => any; capture: boolean }>>) =>
+			(t: string, fn: any, capture = false) => {
+				const arr = map.get(t) ?? []
+				arr.push({ fn, capture: Boolean(capture) })
+				map.set(t, arr)
+			}
+		const removeListener = (map: Map<string, Array<{ fn: (e: any) => any; capture: boolean }>>) =>
+			(t: string, fn: any, capture = false) => {
+				const arr = map.get(t)
+				if (!arr) return
+				const i = arr.findIndex(entry => entry.fn === fn && entry.capture === Boolean(capture))
+				if (i !== -1) arr.splice(i, 1)
+			}
+
 		const context = vm.createContext({
 			URL,
+			Date,
 			Element: MockElement,
 			browser: mockBrowser,
 			location: { href: 'https://page.example/index.html' },
 			innerWidth: 1024,
 			innerHeight: 768,
+			console: { warn: (msg: string) => warnings.push(msg) },
 			setTimeout: () => 1,
 			clearTimeout: () => { },
 			window: {
+				location: { href: 'https://page.example/index.html' },
 				setTimeout: () => 1,
-				addEventListener: (t: string, fn: any) => {
-					const arr = winListeners.get(t) ?? []
-					arr.push(fn)
-					winListeners.set(t, arr)
-				},
-				removeEventListener: (t: string, fn: any) => {
-					const arr = winListeners.get(t)
-					if (!arr) return
-					const i = arr.indexOf(fn)
-					if (i !== -1) arr.splice(i, 1)
-				},
+				addEventListener: addListener(winListeners),
+				removeEventListener: removeListener(winListeners),
 			},
 			document: {
 				documentElement: {
 					append: (el: any) => { feedbackEl = el },
 				},
 				createElement: () => new MockElement(),
-				addEventListener: (t: string, fn: any) => {
-					const arr = docListeners.get(t) ?? []
-					arr.push(fn)
-					docListeners.set(t, arr)
-				},
-				removeEventListener: (t: string, fn: any) => {
-					const arr = docListeners.get(t)
-					if (!arr) return
-					const i = arr.indexOf(fn)
-					if (i !== -1) arr.splice(i, 1)
-				},
+				addEventListener: addListener(docListeners),
+				removeEventListener: removeListener(docListeners),
 			},
 		})
 
+		vm.runInContext(guardCode, context)
 		vm.runInContext(code, context)
 		await new Promise(r => setTimeout(r, 0))
 
+		const dispatchDocEvent = (type: string, event: any, captureOnly?: boolean) => {
+			for (const entry of [...(docListeners.get(type) ?? [])]) {
+				if (captureOnly !== undefined && entry.capture !== captureOnly) continue
+				entry.fn(event)
+			}
+		}
+
+		const dispatchMouseDown = (link: MockElement) => {
+			const event = {
+				type: 'mousedown',
+				isTrusted: true,
+				defaultPrevented: false,
+				cancelable: true,
+				detail: 1,
+				button: 0,
+				composedPath: () => [link],
+			}
+			dispatchDocEvent('mousedown', event, true)
+		}
+
 		const dispatchClick = async (opts: {
-			href: string
+			href?: string
+			link?: MockElement
 			altKey?: boolean
 			shiftKey?: boolean
 			ctrlKey?: boolean
 			metaKey?: boolean
+			defaultPrevented?: boolean
+			mutateInPageClick?: (link: MockElement) => void
+			waitForHandler?: boolean
 		}) => {
-			let prevented = false
-			const link = new MockElement(opts.href)
+			let prevented = Boolean(opts.defaultPrevented)
+			const link = opts.link ?? new MockElement(opts.href)
 			const event = {
+				type: 'click',
 				isTrusted: true,
-				defaultPrevented: false,
+				get defaultPrevented() { return prevented },
 				cancelable: true,
 				detail: 1,
 				button: 0,
@@ -131,12 +174,33 @@ describe('Option+Shift+Click history override (content & background)', () => {
 				composedPath: () => [link],
 				preventDefault: () => { prevented = true },
 			}
-			for (const fn of [...(docListeners.get('click') ?? [])]) fn(event)
-			for (const fn of [...(winListeners.get('click') ?? [])]) await fn(event)
-			return { prevented, feedbackText: feedbackEl?.textContent }
+			// Capture listeners run before page click handlers
+			dispatchDocEvent('click', event, true)
+			opts.mutateInPageClick?.(link)
+			dispatchDocEvent('click', event, false)
+			const promises: Promise<any>[] = []
+			for (const entry of [...(winListeners.get('click') ?? [])]) {
+				const res = entry.fn(event)
+				if (opts.waitForHandler !== false) await res
+				else promises.push(Promise.resolve(res))
+			}
+			return { prevented, feedbackText: feedbackEl?.textContent, link, promises }
 		}
 
-		return { sentMessages, dispatchClick }
+		const updateStorage = (changes: Record<string, { newValue: boolean }>) => {
+			for (const fn of storageListeners) fn(changes, 'local')
+		}
+
+		return {
+			MockElement,
+			sentMessages,
+			warnings,
+			docListeners,
+			winListeners,
+			dispatchMouseDown,
+			dispatchClick,
+			updateStorage,
+		}
 	}
 
 	it('triggers direct download with ignoreHistory and override toast on Option+Shift+Click in plain-click mode', async () => {
@@ -214,5 +278,80 @@ describe('Option+Shift+Click history override (content & background)', () => {
 		assert.equal(overrideOutcome.outcome, 'task-created-history-override')
 
 		assert.equal(typeof setupOptionClickDownload, 'function')
+	})
+
+	it('restores click-mutated href on repeat plain-clicks, rapid double-click, mousedown mutations, and Option shortcuts', async () => {
+		const pendingResolvers: Array<(v: string) => void> = []
+		const resolveAll = (value: string) => {
+			while (pendingResolvers.length) pendingResolvers.shift()!(value)
+		}
+		const { MockElement, sentMessages, warnings, docListeners, dispatchMouseDown, dispatchClick, updateStorage } =
+			await loadContentScript(
+				{ plainClickDownload: true, optionClickDownload: true },
+				{
+					sendMessage: () => new Promise(resolve => {
+						pendingResolvers.push(resolve)
+					}),
+				},
+			)
+
+		// Repeat plain-click and rapid double-click before first submission resolves
+		const link = new MockElement('https://cdn.example/dl/1')
+		const mutateClick = (el: InstanceType<typeof MockElement>) => {
+			el.setAttribute('href', `${el.getAttribute('href')}?click=1`)
+		}
+		const first = await dispatchClick({ link, mutateInPageClick: mutateClick, waitForHandler: false })
+		assert.equal(first.prevented, true)
+		assert.equal(link.getAttribute('href'), 'https://cdn.example/dl/1')
+		assert.equal(sentMessages[0].url, 'https://cdn.example/dl/1?click=1')
+
+		const second = await dispatchClick({ link, mutateInPageClick: mutateClick, waitForHandler: false })
+		assert.equal(second.prevented, true)
+		assert.equal(link.getAttribute('href'), 'https://cdn.example/dl/1')
+		assert.equal(sentMessages[1].url, 'https://cdn.example/dl/1?click=1')
+		resolveAll('task-duplicate')
+		await Promise.all([...first.promises, ...second.promises])
+
+		// mousedown mutation is restored to pre-mousedown value on Option-click and Option+Shift+Click
+		const submitLink = new MockElement('https://cdn.example/dl/2')
+		dispatchMouseDown(submitLink)
+		submitLink.setAttribute('href', 'https://cdn.example/dl/2?submit=1')
+		const optClick = await dispatchClick({ link: submitLink, altKey: true, waitForHandler: false })
+		assert.equal(optClick.prevented, true)
+		assert.equal(submitLink.getAttribute('href'), 'https://cdn.example/dl/2')
+		assert.equal(sentMessages[2].url, 'https://cdn.example/dl/2?submit=1')
+		resolveAll('options-dialog')
+		await Promise.all(optClick.promises)
+
+		dispatchMouseDown(submitLink)
+		submitLink.setAttribute('href', 'https://cdn.example/dl/2?submit=1')
+		const overrideClick = await dispatchClick({ link: submitLink, altKey: true, shiftKey: true, waitForHandler: false })
+		assert.equal(overrideClick.prevented, true)
+		assert.equal(submitLink.getAttribute('href'), 'https://cdn.example/dl/2')
+		assert.equal(sentMessages[3].url, 'https://cdn.example/dl/2?submit=1')
+		assert.equal(sentMessages[3].ignoreHistory, true)
+		resolveAll('task-created-history-override')
+		await Promise.all(overrideClick.promises)
+
+		// Page-cancelled click leaves mutated href untouched and logs no warning
+		const warningCountBeforeCancel = warnings.length
+		const cancelledLink = new MockElement('https://cdn.example/dl/3')
+		await dispatchClick({
+			link: cancelledLink,
+			defaultPrevented: true,
+			mutateInPageClick: el => el.setAttribute('href', 'https://cdn.example/dl/3?click=1'),
+		})
+		assert.equal(cancelledLink.getAttribute('href'), 'https://cdn.example/dl/3?click=1')
+		assert.equal(warnings.length, warningCountBeforeCancel)
+
+		// Disabling both shortcuts detaches guard listeners
+		assert.ok((docListeners.get('pointerdown') ?? []).length > 0)
+		updateStorage({
+			plainClickDownload: { newValue: false },
+			optionClickDownload: { newValue: false },
+		})
+		assert.equal((docListeners.get('pointerdown') ?? []).length, 0)
+		assert.equal((docListeners.get('mousedown') ?? []).length, 0)
+		assert.equal((docListeners.get('click') ?? []).length, 0)
 	})
 })
