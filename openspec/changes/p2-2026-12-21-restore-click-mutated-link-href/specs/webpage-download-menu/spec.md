@@ -46,3 +46,8 @@ When the extension cancels browser navigation for a clicked webpage link—via a
 - **GIVEN** a single-page application updates a link element's `href` between user clicks
 - **WHEN** the user clicks that link after the update
 - **THEN** restoration returns the `href` to the updated pre-gesture value rather than an earlier click's value
+
+#### Scenario: Monitoring cancels overlapping clicks on one link
+- **WHEN** two clicks mutate the same link before their monitored requests are cancelled
+- **THEN** the manager undoes the cancelled mutations in reverse gesture order, regardless of the order in which cancellation messages arrive
+- **AND** it leaves the current `href` alone if the page has since changed it independently

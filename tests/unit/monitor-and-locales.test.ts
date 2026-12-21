@@ -51,6 +51,7 @@ describe('src/background/monitor.ts', () => {
 		await DownloadHistory.clear()
 		await webextEnv.setStorage({
 			monitorDownload: false,
+			normalizeRepeatedQueryUrls: true,
 			monitorDownloadType: 'askForOptions',
 			monitorDownloadMinSize: 1024,
 			monitorLinksWithoutRange: false,
@@ -478,6 +479,38 @@ describe('src/background/monitor.ts', () => {
 			}
 		})
 
+		it('keeps the original URLs in both monitor modes when normalization is off', async () => {
+			await localSettings.initialization
+			await Task.initialization
+			webextEnv.resetRecorded()
+			await webextEnv.setStorage({
+				normalizeRepeatedQueryUrls: false,
+				monitorDownloadType: 'downloadDirectly',
+				monitorLinksWithoutRange: true,
+			})
+			const directUrl = 'https://example.com/dl/direct?click=1?click=1'
+			assert.deepEqual(await monitorDownloadListener(makeDetails({ url: directUrl })), { cancel: true })
+			assert.equal((Task as any).list[0].data.url, directUrl)
+			assert.equal((Task as any).list[0].data.submittedUrl, directUrl)
+
+			await webextEnv.setStorage({ monitorDownloadType: 'askForOptions' })
+			const promptUrl = 'https://example.com/dl/prompt?click=1?click=1'
+			const result = monitorDownloadListener(makeDetails({ requestId: 'req-no-normalization', url: promptUrl }))
+			await new Promise(r => setTimeout(r, 10))
+			const popupUrl = new URL(recorded.windowsCreateCalls[0].url)
+			assert.equal(popupUrl.searchParams.get('url'), promptUrl)
+			let disconnect: (() => void) | undefined
+			webextEnv.events.runtimeOnConnect.dispatch({
+				name: popupUrl.searchParams.get('portName'),
+				onDisconnect: { addListener: (fn: () => void) => { disconnect = fn } },
+				onMessage: { addListener: () => { } },
+			})
+			await new Promise(r => setTimeout(r, 0))
+			assert.ok(disconnect)
+			disconnect()
+			assert.deepEqual(await result, { cancel: true })
+		})
+
 		it('registers cross-platform monitor restore scripts and dispatches restore messages on cancel', async () => {
 			await localSettings.initialization
 			await Task.initialization
@@ -688,19 +721,20 @@ describe('src/background/monitor.ts', () => {
 				composedPath: () => [link],
 			}
 			for (const l of [...docListeners]) if (l.type === 'click' && l.capture) l.fn(event)
-			link.setAttribute('href', 'https://example.com/dl/1?submit=1')
+			const clickedUrl = 'https://example.com/dl/1?submit=1?submit=1'
+			link.setAttribute('href', clickedUrl)
 			for (const l of [...docListeners]) if (l.type === 'click' && !l.capture) l.fn(event)
 			for (const l of [...winListeners]) if (l.type === 'click') l.fn(event)
 
 			// Before background cancel message, DOM href remains post-click value
-			assert.equal(link.getAttribute('href'), 'https://example.com/dl/1?submit=1')
+			assert.equal(link.getAttribute('href'), clickedUrl)
 			assert.equal(warnings.length, 0)
 
 			// Foreign sender is ignored
 			for (const fn of msgListeners) {
-				fn({ type: 'mdm-restore-monitored-link-href', url: 'https://example.com/dl/1?submit=1' }, { id: 'other' })
+				fn({ type: 'mdm-restore-monitored-link-href', url: clickedUrl }, { id: 'other' })
 			}
-			assert.equal(link.getAttribute('href'), 'https://example.com/dl/1?submit=1')
+			assert.equal(link.getAttribute('href'), clickedUrl)
 
 			// Redirected download: only originalUrl matches the clicked href
 			for (const fn of msgListeners) {
@@ -708,7 +742,7 @@ describe('src/background/monitor.ts', () => {
 					type: 'mdm-restore-monitored-link-href',
 					url: 'https://cdn.example/f.zip',
 					submittedUrl: 'https://cdn.example/f.zip',
-					originalUrl: 'https://example.com/dl/1?submit=1',
+					originalUrl: clickedUrl,
 				}, { id: 'mdm@test' })
 			}
 			assert.equal(link.getAttribute('href'), 'https://example.com/dl/1')

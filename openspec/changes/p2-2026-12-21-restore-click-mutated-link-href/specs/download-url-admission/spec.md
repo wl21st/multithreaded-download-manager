@@ -3,7 +3,7 @@
 ## ADDED Requirements
 
 ### Requirement: Sanitize invalid repeated-question-mark query suffixes before admission
-Before duplicate matching, task creation, or history persistence on any platform, the manager SHALL collapse invalid repeated-question-mark query suffixes (for example, `?click=1?click=1` or `?submit=1?submit=1`) to a single suffix generically across any parameter name and log a credential-safe warning. Distinct nested question-mark query segments and standard ampersand-separated query parameters SHALL remain unchanged.
+By default the manager SHALL collapse consecutive identical trailing `?`-delimited query segments before duplicate matching, task creation, or history persistence, and log a credential-safe warning. Users SHALL be able to disable normalization in General options independently of link restoration.
 
 #### Scenario: Already-compounded repeated query suffix is sanitized before task creation and history
 - **WHEN** any submission path (plain click, download monitor, context menu, add dialog, or task edit) submits an HTTP(S) URL with repeated `?`-delimited trailing query segments such as `https://example.com/dl/1?click=1?click=1?click=1` or `https://example.com/dl/1?submit=1?submit=1`
@@ -23,3 +23,8 @@ Before duplicate matching, task creation, or history persistence on any platform
 #### Scenario: Valid URLs with distinct nested question marks or standard ampersand parameters are untouched
 - **WHEN** a submitted URL has a distinct nested `?` inside a query value (such as `https://proxy.example/dl?next=https://cdn.example/f?a=1`) or standard `&`-separated query parameters (such as `https://example.com/dl/1?tag=a&tag=a`)
 - **THEN** the manager preserves the URL unchanged and logs no sanitization warning
+
+#### Scenario: Disabled normalization preserves repeated query segments
+- **GIVEN** repeated-query normalization is disabled
+- **WHEN** a download or URL edit submits `https://example.com/download?key=part?key=part`
+- **THEN** the original query is used for duplicate matching, downloading, and persistence without a normalization warning

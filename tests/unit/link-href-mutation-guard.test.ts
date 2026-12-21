@@ -181,7 +181,7 @@ describe('LinkHrefMutationGuard', () => {
 		assert.equal(link.getAttribute('href'), 'https://example.com/dl/v2')
 	})
 
-	it('records and restores monitored clicks matching cancelled URLs (ignoring fragments and repeated ?)', () => {
+	it('matches monitored URLs ignoring fragments but preserving the exact query', () => {
 		const { MockElement, guard, warnings, dispatch } = loadGuard({ monitoredTimeoutMs: 5000 })
 		const link = new MockElement('https://example.com/dl/1')
 
@@ -194,8 +194,8 @@ describe('LinkHrefMutationGuard', () => {
 		assert.equal(guard.restoreForMonitoredUrl('https://example.com/other'), false)
 		assert.equal(link.getAttribute('href'), 'https://example.com/dl/1?submit=1')
 
-		// Matching cancelled URL (even if repeated ? collapsed) restores DOM href
-		assert.equal(guard.restoreForMonitoredUrl('https://example.com/dl/1?submit=1?submit=1'), true)
+		assert.equal(guard.restoreForMonitoredUrl('https://example.com/dl/1?submit=1?submit=1'), false)
+		assert.equal(guard.restoreForMonitoredUrl('https://example.com/dl/1?submit=1'), true)
 		assert.equal(link.getAttribute('href'), 'https://example.com/dl/1')
 		assert.equal(warnings.length, 1)
 	})
@@ -257,19 +257,56 @@ describe('LinkHrefMutationGuard', () => {
 		assert.equal(scheduled.size, 0)
 	})
 
-	it('restores when only an alternate URL (original pre-redirect URL) matches', () => {
+	it('does not restore over a page update after the click', () => {
+		const { MockElement, guard, dispatch } = loadGuard()
+		const link = new MockElement('/dl/v1')
+
+		dispatch('click', link)
+		link.setAttribute('href', '/dl/v1?submit=1')
+		guard.recordMonitoredClick(link, 'https://page.example/dl/v1?submit=1')
+		link.setAttribute('href', '/dl/v2')
+		assert.equal(guard.restoreForMonitoredUrl('https://page.example/dl/v1?submit=1'), false)
+		assert.equal(link.getAttribute('href'), '/dl/v2')
+	})
+
+	for (const newestFirst of [false, true]) {
+		it(`restores overlapping monitored clicks when cancellations arrive ${newestFirst ? 'newest' : 'oldest'} first`, () => {
+			const { MockElement, guard, dispatch } = loadGuard()
+			const link = new MockElement('/file')
+			const firstHref = '/file?click=1'
+			const secondHref = `${firstHref}?click=1?click=1`
+			const firstUrl = new URL(firstHref, link.baseURI).href
+			const secondUrl = new URL(secondHref, link.baseURI).href
+
+			dispatch('pointerdown', link)
+			dispatch('click', link)
+			link.setAttribute('href', firstHref)
+			assert.equal(guard.recordMonitoredClick(link, firstUrl), true)
+			dispatch('pointerdown', link)
+			dispatch('click', link)
+			link.setAttribute('href', secondHref)
+			assert.equal(guard.recordMonitoredClick(link, secondUrl), true)
+
+			assert.equal(guard.restoreForMonitoredUrl(newestFirst ? secondUrl : firstUrl), newestFirst)
+			assert.equal(link.getAttribute('href'), newestFirst ? firstHref : secondHref)
+			assert.equal(guard.restoreForMonitoredUrl(newestFirst ? firstUrl : secondUrl), true)
+			assert.equal(link.getAttribute('href'), '/file')
+		})
+	}
+
+	it('keeps a page update between two monitored clicks even if the earlier click is cancelled', () => {
 		const { MockElement, guard, dispatch } = loadGuard()
 		const link = new MockElement('https://example.com/dl/1')
-
 		dispatch('click', link)
 		link.setAttribute('href', 'https://example.com/dl/1?submit=1')
 		guard.recordMonitoredClick(link, 'https://example.com/dl/1?submit=1')
 
-		assert.equal(guard.restoreForMonitoredUrl(
-			'https://cdn.example/file.zip',
-			'https://cdn.example/file.zip',
-			'https://example.com/dl/1?submit=1',
-		), true)
-		assert.equal(link.getAttribute('href'), 'https://example.com/dl/1')
+		link.setAttribute('href', 'https://example.com/dl/2')
+		dispatch('click', link)
+		link.setAttribute('href', 'https://example.com/dl/2?submit=1')
+		guard.recordMonitoredClick(link, 'https://example.com/dl/2?submit=1')
+		assert.equal(guard.restoreForMonitoredUrl('https://example.com/dl/1?submit=1'), false)
+		assert.equal(guard.restoreForMonitoredUrl('https://example.com/dl/2?submit=1'), true)
+		assert.equal(link.getAttribute('href'), 'https://example.com/dl/2')
 	})
 })

@@ -243,6 +243,23 @@ describe('Option+Shift+Click history override (content & background)', () => {
 		assert.equal(override.feedbackText, undefined)
 	})
 
+	it('takes a new snapshot after an ignored click on the same link', async () => {
+		const { MockElement, sentMessages, dispatchMouseDown, dispatchClick } = await loadContentScript({
+			plainClickDownload: false,
+			optionClickDownload: true,
+		})
+		const link = new MockElement('/v1')
+		dispatchMouseDown(link)
+		assert.equal((await dispatchClick({ link })).prevented, false)
+		link.setAttribute('href', '/v2')
+
+		dispatchMouseDown(link)
+		link.setAttribute('href', '/v2?click=1?click=1?click=1')
+		assert.equal((await dispatchClick({ link, altKey: true })).prevented, true)
+		assert.equal(link.getAttribute('href'), '/v2')
+		assert.equal(sentMessages[0].url, new URL('/v2?click=1?click=1?click=1', link.baseURI).href)
+	})
+
 	it('forwards ignoreHistory through handleWebpageMenuAction and buildOptionsDialogUrl', async () => {
 		const dialogUrl = new URL(buildOptionsDialogUrl(
 			'moz-extension://id/dialog/edit.html',

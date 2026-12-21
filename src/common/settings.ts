@@ -69,6 +69,7 @@ export class Settings extends mergeInitData(Object, { ...new NetworkOptions() })
 	removeFailedTasksOnStart = false
 	cascadeBuiltinTask = true
 	keepCompletedTasksContent = false
+	normalizeRepeatedQueryUrls = true
 	simultaneousTasks: number | '' = DEFAULT_SIMULTANEOUS_TASKS
 	hostDownloadLimits: HostDownloadLimit[] = []
 	monitorDownload = false

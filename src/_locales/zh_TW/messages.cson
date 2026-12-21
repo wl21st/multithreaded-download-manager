@@ -140,6 +140,8 @@ newTaskAtTop:
 	message: '新任務顯示在最上方'
 removeCompletedTasksOnStart:
 	message: '瀏覽器啟動時清除已完成的任務'
+normalizeRepeatedQueryUrls:
+	message: '合併下載網址中重複的查詢後綴'
 monitorDownload:
 	message: '監管下載'
 monitorDownloadDesc:

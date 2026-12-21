@@ -665,4 +665,32 @@ describe('BackgroundRemote & registerRemoteHandler / remoteProxy integration', (
 			console.warn = origWarn
 		}
 	})
+
+	it('preserves repeated query suffixes for admission, history, and edits when normalization is off', async () => {
+		await webextEnv.setStorage({ normalizeRepeatedQueryUrls: false })
+		try {
+			const single = 'https://example.com/dl/1?click=1'
+			const repeated = `${single}?click=1?click=1`
+			const created = await Task.createAdmitted({ ...TaskData.default(), url: repeated, state: 'paused' })
+			assert.equal(created.outcome, 'created')
+			if (created.outcome !== 'created') throw new Error('Task creation failed')
+			const task = Task.get(created.taskId)!
+			assert.equal(task.data.url, repeated)
+			assert.equal(task.data.submittedUrl, repeated)
+			assert.equal(await Task.isDuplicateUrl({ url: repeated }), true)
+			assert.equal(await Task.isDuplicateUrl({ url: single }), false)
+			await DownloadHistory.flushPendingWrites()
+			const history = await backgroundRemote.queryDownloadHistory({})
+			assert.ok(history)
+			const rows = await backgroundRemote.getDownloadHistoryByIds(history.allIds)
+			assert.ok(rows?.some(row => row.url === repeated))
+
+			const edited = 'https://example.com/dl/2?submit=1?submit=1'
+			assert.deepEqual(await backgroundRemote.editTaskData(task.id, { url: edited }), { outcome: 'updated' })
+			assert.equal(task.data.url, edited)
+			assert.equal(task.data.submittedUrl, edited)
+		} finally {
+			await webextEnv.setStorage({ normalizeRepeatedQueryUrls: true })
+		}
+	})
 })

@@ -150,6 +150,8 @@ removeCompletedTasksOnStart:
 	message: 'Supprimer les tâches terminées au démarrage du navigateur'
 showOptionsInDedicatedTab:
 	message: 'Afficher la page des paramètres dans un onglet dédié'
+normalizeRepeatedQueryUrls:
+	message: 'Réduire les suffixes de requête répétés dans les URL de téléchargement'
 monitorDownload:
 	message: 'Moniteur de téléchargements'
 monitorDownloadDesc:

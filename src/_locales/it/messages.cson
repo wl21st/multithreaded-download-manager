@@ -150,6 +150,8 @@ removeCompletedTasksOnStart:
 	message: 'Rimuovi attività completate all\'avvio del browser'
 showOptionsInDedicatedTab:
 	message: 'Mostra la pagina delle impostazioni in una nuova scheda'
+normalizeRepeatedQueryUrls:
+	message: 'Riduci i suffissi di query ripetuti negli URL di download'
 monitorDownload:
 	message: 'Monitora download'
 monitorDownloadDesc:

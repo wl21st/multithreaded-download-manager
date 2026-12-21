@@ -1,13 +1,21 @@
 interface LinkHrefSnapshot {
 	element: Element
-	hadHref: boolean
 	href: string | null
 }
 
 interface MonitoredLinkSnapshot extends LinkHrefSnapshot {
+	postClickHref: string
 	resolvedUrl: string
-	timestamp: number
+	cancelled: boolean
 }
+
+interface MonitoredLinkClicks {
+	clicks: MonitoredLinkSnapshot[]
+	expiresAt: number
+	timer: ReturnType<typeof setTimeout>
+}
+
+type LinkGesturePhase = 'pointerdown' | 'mousedown' | 'click'
 
 interface LinkHrefMutationGuardOptions {
 	warn?: (message: string) => void
@@ -29,20 +37,19 @@ var LinkHrefMutationGuard = class LinkHrefMutationGuard {
 	private readonly monitoredTimeoutMs: number
 	private doc?: Document
 	private win?: Window
-	private snapshot?: LinkHrefSnapshot
-	private monitored?: MonitoredLinkSnapshot
-	private monitoredTimer?: ReturnType<typeof setTimeout>
+	private snapshot?: LinkHrefSnapshot & { phase: LinkGesturePhase }
+	private readonly monitored = new Map<Element, MonitoredLinkClicks>()
 
 	private readonly onPointerDown = (event: Event) => {
-		this.captureSnapshot(event)
+		this.captureSnapshot(event, 'pointerdown')
 	}
 
 	private readonly onMouseDown = (event: Event) => {
-		this.captureSnapshot(event)
+		this.captureSnapshot(event, 'mousedown')
 	}
 
 	private readonly onClickCapture = (event: Event) => {
-		this.captureSnapshot(event)
+		this.captureSnapshot(event, 'click')
 	}
 
 	private readonly onPointerCancel = () => {
@@ -82,19 +89,17 @@ var LinkHrefMutationGuard = class LinkHrefMutationGuard {
 			this.win = undefined
 		}
 		this.clearSnapshot()
-		this.clearMonitored()
+		for (const link of this.monitored.keys()) this.clearMonitored(link)
 	}
 
 	clearSnapshot(): void {
 		this.snapshot = undefined
 	}
 
-	clearMonitored(): void {
-		if (this.monitoredTimer !== undefined) {
-			clearTimeout(this.monitoredTimer)
-			this.monitoredTimer = undefined
-		}
-		this.monitored = undefined
+	private clearMonitored(link: Element): void {
+		const pending = this.monitored.get(link)
+		if (pending) clearTimeout(pending.timer)
+		this.monitored.delete(link)
 	}
 
 	restoreIfMutated(link: Element, reason = 'click-shortcut'): boolean {
@@ -107,46 +112,60 @@ var LinkHrefMutationGuard = class LinkHrefMutationGuard {
 	recordMonitoredClick(link: Element, resolvedUrl: string): boolean {
 		if (!this.snapshot || this.snapshot.element !== link) return false
 		const snapshot = this.snapshot
-		this.snapshot = undefined
-		if (!this.isMutated(snapshot)) return false
-		this.clearMonitored()
-		this.monitored = {
+		this.clearSnapshot()
+		const postClickHref = link.getAttribute('href')
+		const url = this.normalizeForComparison(resolvedUrl)
+		if (postClickHref === null || postClickHref === snapshot.href || !url) return false
+
+		const now = Date.now()
+		const pending = this.monitored.get(link)
+		const latest = pending?.clicks[pending.clicks.length - 1]
+		// Carry earlier gestures forward only if this one started from their last mutation.
+		const clicks = pending && now < pending.expiresAt && latest?.postClickHref === snapshot.href
+			? pending.clicks : []
+		clicks.push({
 			...snapshot,
-			resolvedUrl,
-			timestamp: Date.now(),
-		}
-		const schedule = this.win?.setTimeout ?? setTimeout
-		this.monitoredTimer = schedule(() => {
-			this.clearMonitored()
-		}, this.monitoredTimeoutMs)
+			postClickHref,
+			resolvedUrl: url,
+			cancelled: false,
+		})
+		this.clearMonitored(link)
+		this.monitored.set(link, {
+			clicks,
+			expiresAt: now + this.monitoredTimeoutMs,
+			timer: setTimeout(() => this.monitored.delete(link), this.monitoredTimeoutMs),
+		})
 		return true
 	}
 
-	restoreForMonitoredUrl(cancelledUrl: string, ...alternateUrls: Array<string | undefined>): boolean {
-		if (!this.monitored) return false
-		if (Date.now() - this.monitored.timestamp > this.monitoredTimeoutMs) {
-			this.clearMonitored()
-			return false
+	restoreForMonitoredUrl(cancelledUrl: string): boolean {
+		const url = this.normalizeForComparison(cancelledUrl)
+		if (!url) return false
+		const now = Date.now()
+		let match: { click: MonitoredLinkSnapshot; clicks: MonitoredLinkSnapshot[] } | undefined
+		for (const [link, { clicks, expiresAt }] of this.monitored) {
+			const latest = clicks[clicks.length - 1]
+			if (now >= expiresAt || !link.isConnected || link.getAttribute('href') !== latest.postClickHref) {
+				this.clearMonitored(link)
+				continue
+			}
+			const click = clicks.find(click => !click.cancelled && click.resolvedUrl === url)
+			if (!click) continue
+			// The request URL alone can't identify which of two links was cancelled.
+			if (match) return false
+			match = { click, clicks }
 		}
-		if (this.monitored.element.isConnected === false) {
-			this.clearMonitored()
-			return false
-		}
+		if (!match) return false
 
-		const monitoredKey = this.normalizeForComparison(this.monitored.resolvedUrl)
-		if (!monitoredKey) {
-			this.clearMonitored()
-			return false
+		const { click, clicks } = match
+		click.cancelled = true
+		// Unwind only the cancelled tail; a newer click may still be allowed to navigate.
+		let snapshot: MonitoredLinkSnapshot | undefined
+		while (clicks[clicks.length - 1]?.cancelled) {
+			snapshot = clicks.pop()
 		}
-
-		const candidateKey = this.normalizeForComparison(cancelledUrl)
-		const keys = [candidateKey, ...alternateUrls.map(url => url ? this.normalizeForComparison(url) : null)]
-		if (!keys.includes(monitoredKey)) {
-			return false
-		}
-
-		const snapshot = this.monitored
-		this.clearMonitored()
+		if (clicks.length === 0) this.clearMonitored(click.element)
+		if (!snapshot) return false
 		return this.restoreSnapshot(snapshot, 'monitor-download')
 	}
 
@@ -156,45 +175,38 @@ var LinkHrefMutationGuard = class LinkHrefMutationGuard {
 			target instanceof Element && target.matches('a, area'))
 	}
 
-	private captureSnapshot(event: Event): void {
+	private captureSnapshot(event: Event, phase: LinkGesturePhase): void {
 		const mouseEvent = event as MouseEvent
 		if (!event.isTrusted || mouseEvent.button !== 0) return
 		const link = this.findLink(event)
 		if (!link) {
-			if (event.type === 'pointerdown' || event.type === 'mousedown') {
-				this.clearSnapshot()
-			}
+			this.clearSnapshot()
 			return
 		}
-		if (this.snapshot && this.snapshot.element === link) {
-			return
+		const previous = this.snapshot
+		const followsPointerDown = phase === 'mousedown' && previous?.phase === 'pointerdown'
+		const followsPress = phase === 'click' && mouseEvent.detail !== 0 && previous?.phase !== 'click'
+		if (previous?.element === link && (followsPointerDown || followsPress)) {
+			previous.phase = phase
+		} else {
+			this.snapshot = { element: link, href: link.getAttribute('href'), phase }
 		}
-		this.snapshot = {
-			element: link,
-			hadHref: link.hasAttribute('href'),
-			href: link.getAttribute('href'),
-		}
-	}
-
-	private isMutated(snapshot: LinkHrefSnapshot): boolean {
-		return snapshot.element.hasAttribute('href') !== snapshot.hadHref ||
-			snapshot.element.getAttribute('href') !== snapshot.href
 	}
 
 	private restoreSnapshot(snapshot: LinkHrefSnapshot, reason: string): boolean {
-		if (!this.isMutated(snapshot)) return false
 		const currentHref = snapshot.element.getAttribute('href')
-		if (snapshot.hadHref) {
-			snapshot.element.setAttribute('href', snapshot.href ?? '')
-		} else {
+		if (currentHref === snapshot.href) return false
+		if (snapshot.href === null) {
 			snapshot.element.removeAttribute('href')
+		} else {
+			snapshot.element.setAttribute('href', snapshot.href)
 		}
 		const fromText = currentHref === null
 			? '<absent>'
 			: this.formatUrlForLog(currentHref, snapshot.element.baseURI)
-		const toText = snapshot.hadHref
-			? this.formatUrlForLog(snapshot.href ?? '', snapshot.element.baseURI)
-			: '<absent>'
+		const toText = snapshot.href === null
+			? '<absent>'
+			: this.formatUrlForLog(snapshot.href, snapshot.element.baseURI)
 		this.warn(`[MDM] Restored click-mutated link href (${reason}): ${fromText} -> ${toText}`)
 		return true
 	}
@@ -217,17 +229,6 @@ var LinkHrefMutationGuard = class LinkHrefMutationGuard {
 			const parsed = new URL(rawUrl.trim(), this.win?.location?.href)
 			if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null
 			parsed.hash = ''
-			if (parsed.search.length >= 2 && parsed.search.startsWith('?')) {
-				const segments = parsed.search.slice(1).split('?')
-				while (
-					segments.length >= 2 &&
-					segments[segments.length - 1] !== '' &&
-					segments[segments.length - 1] === segments[segments.length - 2]
-				) {
-					segments.pop()
-				}
-				parsed.search = `?${segments.join('?')}`
-			}
 			return parsed.href
 		} catch {
 			return null

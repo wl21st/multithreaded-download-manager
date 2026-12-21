@@ -15,3 +15,8 @@
 
 - [x] 3.1 Extend `tests/firefox-option-click-download-smoke.py` with click-mutated links (both `?click=1` and `?submit=1` handlers) and verify in live Firefox that repeat plain-clicks submit a single suffix, restore the anchor's DOM `href` to its original value, log a warning, and detect the second click as a duplicate without adding a second task or issuing a second HTTP request. Verify via `npm run build && uv run --with selenium python tests/firefox-option-click-download-smoke.py`.
 - [x] 3.2 Run the full repository verification suite (`npm run check`) and verify typecheck, lint (zero warnings), all unit/integration tests, and production build pass cleanly.
+
+## 4. Review fixes
+
+- [x] 4.1 Add a default-on General option for repeated-query normalization and verify the off setting preserves the original URL in task admission, edits, and both monitor modes.
+- [x] 4.2 Start a fresh snapshot for each gesture, preserve intervening page updates, and restore overlapping monitored clicks in reverse gesture order.

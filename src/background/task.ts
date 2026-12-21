@@ -30,6 +30,7 @@ function taskCreationFailure(error: unknown): TaskCreationResult {
 }
 
 function sanitizeCandidateUrls<T extends Readonly<Pick<TaskData, 'url' | 'submittedUrl'>>>(data: T): T {
+	if (S.normalizeRepeatedQueryUrls === false) return data
 	const urlResult = repeatedQueryUrlSanitizer.sanitize(data.url)
 	const submittedUrlResult = data.submittedUrl !== undefined
 		? (data.submittedUrl === data.url ? urlResult : repeatedQueryUrlSanitizer.sanitize(data.submittedUrl))
@@ -362,15 +363,14 @@ export abstract class Task<Data extends TaskData = TaskData> {
 	async editDataAdmitted(data: Partial<Data>): Promise<TaskEditResult> {
 		if (!TaskData.isEditable(this.data)) return { outcome: 'readonly' }
 		if (!this.data.finalizationReady && data.url !== undefined) {
-			const sanitizedUrl = repeatedQueryUrlSanitizer.sanitize(data.url)
-			if (sanitizedUrl.changed) {
-				data = { ...data, url: sanitizedUrl.url }
-			}
-			const nextKey = getURLMatchingKey(data.url!)
+			const nextUrl = S.normalizeRepeatedQueryUrls === false
+				? data.url : repeatedQueryUrlSanitizer.sanitize(data.url).url
+			if (nextUrl !== data.url) data = { ...data, url: nextUrl }
+			const nextKey = getURLMatchingKey(nextUrl)
 			const ownKeys = new Set(getTaskURLMatchingKeys(this.data))
 			if (nextKey && !ownKeys.has(nextKey)) {
 				const decision = await Task.urlAdmissionGuard.checkCandidate(
-					{ url: data.url, submittedUrl: data.url },
+					{ url: nextUrl, submittedUrl: nextUrl },
 					{ excludeTaskId: this.id, excludeHistoryId: this.data.historyId },
 				)
 				if (!decision.allowed) {

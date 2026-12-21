@@ -150,6 +150,8 @@ removeCompletedTasksOnStart:
 	message: '浏览器启动时清除已完成的任务'
 showOptionsInDedicatedTab:
 	message: '在单独的标签页中显示扩展选项'
+normalizeRepeatedQueryUrls:
+	message: '合并下载网址中重复的查询后缀'
 monitorDownload:
 	message: '监视下载'
 monitorDownloadDesc:

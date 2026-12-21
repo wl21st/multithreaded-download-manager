@@ -168,12 +168,14 @@ export function monitorDownloadListener({
 		(contentDispositionHeader.value || '').trimStart())
 	if (!cachedMarkerHeader && !isAttachment && !contentTypeIncluded) return {}
 
-	const sanitizedUrl = repeatedQueryUrlSanitizer.sanitize(url).url
+	const normalizeUrls = S.normalizeRepeatedQueryUrls !== false
+	const sanitizedUrl = normalizeUrls ? repeatedQueryUrlSanitizer.sanitize(url).url : url
 	// A form action can redirect different submissions to different downloads.
 	const rawSubmittedUrl = redirect && !redirect.redirectedToGet ? redirect.submittedUrl : url
-	const submittedUrl = rawSubmittedUrl === url
-		? sanitizedUrl
-		: repeatedQueryUrlSanitizer.sanitize(rawSubmittedUrl).url
+	let submittedUrl = sanitizedUrl
+	if (rawSubmittedUrl !== url) {
+		submittedUrl = normalizeUrls ? repeatedQueryUrlSanitizer.sanitize(rawSubmittedUrl).url : rawSubmittedUrl
+	}
 	// First URL of a redirect chain, i.e. the one the clicked link pointed at.
 	const originalUrl = redirect?.submittedUrl ?? url
 	const paramData = { url: sanitizedUrl, referrer: originUrl || '' }

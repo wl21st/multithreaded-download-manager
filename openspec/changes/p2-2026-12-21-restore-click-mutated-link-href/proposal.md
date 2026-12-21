@@ -28,4 +28,4 @@ When MDM intercepts a webpage link click and prevents browser navigation—eithe
 - Content scripts: new `src/content/link-href-mutation-guard.ts` (dedicated `LinkHrefMutationGuard` class), new `src/content/monitor-href-restore.ts` (cross-platform monitor restore listener), and updated `src/content/option-click-download.ts`.
 - Common & background modules: new `src/common/repeated-query-url-sanitizer.ts` (dedicated `RepeatedQueryUrlSanitizer` class), updated `src/background/option-click-download.ts`, `src/background/monitor.ts`, and `src/background/task.ts`.
 - Tests: new unit tests for both guard/sanitizer classes, updated `tests/unit/option-click-download.test.ts`, `tests/unit/monitor-and-locales.test.ts`, `tests/integration/background-rpc.test.ts`, and `tests/firefox-option-click-download-smoke.py`.
-- No manifest permission changes or new user-facing settings.
+- No manifest permission changes. General options include a default-on setting to collapse repeated query suffixes; turning it off preserves the original query in subsequent downloads and edits.

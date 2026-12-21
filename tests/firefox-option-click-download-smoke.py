@@ -23,7 +23,7 @@ FAILED = 'Could not add the download'
 
 PAGE = b'''<!doctype html><title>Option-click fixture</title>
 <p><a id="file" href="/file.bin"><span>Download</span></a></p>
-<p><a id="mutated-click" href="/mutated-click.bin" onclick="this.setAttribute('href', this.getAttribute('href') + '?click=1')">Mutated click</a></p>
+<p><a id="mutated-click" href="/mutated-click.bin" onclick="this.setAttribute('href', this.getAttribute('href') + '?click=1?click=1?click=1')">Mutated click</a></p>
 <p><a id="mutated-submit" href="/mutated-submit.bin" onclick="this.setAttribute('href', this.getAttribute('href') + '?submit=1')">Mutated submit</a></p>
 <p><a id="fail" href="/fail.bin">Fail admission</a></p>
 <p><a id="page" href="/ordinary.html">Ordinary link</a></p>
@@ -92,6 +92,14 @@ def verify(driver, extension, destination, server, driver_log):
         ''', addon)
     driver.get(f'moz-extension://{uuid}/options/options.html')
     options_tab = driver.current_window_handle
+    normalize_checkbox = wait.until(lambda d: d.find_element(By.CSS_SELECTOR, '[data-key="normalizeRepeatedQueryUrls"]'))
+    wait.until(lambda _: normalize_checkbox.is_selected())
+    for enabled in (False, True):
+        normalize_checkbox.click()
+        wait.until(lambda d: d.execute_async_script('''
+            const done = arguments[0];
+            browser.storage.local.get('normalizeRepeatedQueryUrls').then(value => done(value.normalizeRepeatedQueryUrls));
+        ''') is enabled)
     driver.find_element(By.CSS_SELECTOR, 'x-tab:has([data-i18n="interface"])').click()
     plain_checkbox = wait.until(lambda d: d.find_element(By.CSS_SELECTOR, '[data-key="plainClickDownload"]'))
     plain_filename_select = wait.until(lambda d: d.find_element(By.CSS_SELECTOR, 'select[data-key="plainClickFilenameMode"]'))
