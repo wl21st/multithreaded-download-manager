@@ -5,7 +5,7 @@ import { isWebExtOOPDisabled } from "./webext-oop.js";
 const windowSizes: Record<string, [number, number]> = {
 	'/dialog/create.html': [700, 600],
 	'/dialog/edit.html': [700, 320],
-	'/panel/panel.html': [500, 350],
+	'/panel/panel.html': [640, 480],
 }
 
 const dialogWindowIds = new Map<number, /*pathname*/string>()
@@ -31,21 +31,30 @@ export async function openPopupWindow(url: string) {
 	const { pathname } = new URL(url, location.href)
 	let [width, height] = windowSizes[pathname] || [500, 600]
 	let left: number | undefined, top: number | undefined
-	if (S.windowSize === 'remember' || S.windowPosition === 'remember') {
+	const isPanelWindow = pathname === '/panel/panel.html'
+	const rememberSize = isPanelWindow || S.windowSize === 'remember'
+	const rememberPosition = isPanelWindow || S.windowPosition === 'remember'
+	let restoredPosition = false
+	if (rememberSize || rememberPosition) {
 		const value = localStorage.getItem(`windowExtents.${pathname}`)
 		if (value) {
-			const extents = JSON.parse(value)
-			if (S.windowSize === 'remember' &&
-				typeof extents.width === 'number' && typeof extents.height === 'number') {
-				({ width, height } = extents)
-			}
-			if (S.windowPosition === 'remember' &&
-				typeof extents.left === 'number' && typeof extents.top === 'number') {
-				({ left, top } = extents)
-			}
+			try {
+				const extents = JSON.parse(value)
+				if (rememberSize &&
+					typeof extents.width === 'number' && typeof extents.height === 'number') {
+					width = isPanelWindow ? Math.max(240, extents.width) : extents.width
+					height = isPanelWindow ? Math.max(200, extents.height) : extents.height
+				}
+				if (rememberPosition &&
+					typeof extents.left === 'number' && typeof extents.top === 'number') {
+					left = extents.left
+					top = extents.top
+					restoredPosition = true
+				}
+			} catch { }
 		}
 	}
-	if (S.windowPosition === 'parentCenter') {
+	if (!restoredPosition && S.windowPosition === 'parentCenter') {
 		const centerAt = await browser.windows.getLastFocused()
 		left = Math.max(0, centerAt.left! +
 			Math.floor((centerAt.width! - width) / 2))

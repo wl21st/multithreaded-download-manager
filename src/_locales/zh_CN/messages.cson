@@ -684,3 +684,20 @@ historyNextPage:
 	message: "下一页"
 historyPageInfo:
 	message: "第 $1 / $2 页"
+# 下载面板界面改进
+skipConfirmDeleteFile:
+	message: "删除已下载文件时跳过确认"
+skipConfirmRemoveTask:
+	message: "移除未完成下载条目时跳过确认"
+emptyFilteredTasks:
+	message: "没有匹配的下载任务。"
+taskFilterPlaceholder:
+	message: "筛选任务…"
+clearTaskFilter:
+	message: "清除筛选"
+taskFilterHistory:
+	message: "最近筛选"
+removeFilterHistoryItem:
+	message: "从历史记录移除"
+clearFilterHistory:
+	message: "清空历史"

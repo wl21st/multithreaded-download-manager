@@ -50,7 +50,7 @@
   },
   "src/common/base.ts": {
     "@typescript-eslint/no-floating-promises": {
-      "count": 3
+      "count": 2
     }
   },
   "src/content/option-click-download.ts": {

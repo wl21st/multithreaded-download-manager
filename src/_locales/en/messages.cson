@@ -684,3 +684,20 @@ historyNextPage:
 	message: "Next"
 historyPageInfo:
 	message: "Page $1 of $2"
+# Download panel UI improvements
+skipConfirmDeleteFile:
+	message: "Skip confirmation when deleting downloaded files"
+skipConfirmRemoveTask:
+	message: "Skip confirmation when removing unfinished download entries"
+emptyFilteredTasks:
+	message: "No matching download tasks."
+taskFilterPlaceholder:
+	message: "Filter tasks…"
+clearTaskFilter:
+	message: "Clear filter"
+taskFilterHistory:
+	message: "Recent filters"
+removeFilterHistoryItem:
+	message: "Remove from history"
+clearFilterHistory:
+	message: "Clear history"

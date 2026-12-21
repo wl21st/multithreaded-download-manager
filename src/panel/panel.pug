@@ -7,6 +7,7 @@ append body
 	#tasks-wrapper
 		#tasks
 		#empty-tasks(data-i18n='emptyTasks')
+		#empty-filtered-tasks(data-i18n='emptyFilteredTasks' hidden)
 	#toolbar
 		button#create(data-i18n-title='createDownload')
 			svg.icon: use(href='../icons/photon-icons.svg#new')
@@ -34,6 +35,17 @@ append body
 			svg.icon: use(href='../icons/photon-icons.svg#history')
 		button#options(data-i18n-title='options')
 			svg.icon: use(href='../icons/photon-icons.svg#preferences')
+		#task-filter
+			input#task-filter-input(type='text' autocomplete='off' spellcheck='false'
+				data-i18n-placeholder='taskFilterPlaceholder' data-i18n-aria-label='taskFilterPlaceholder'
+				role='combobox' aria-autocomplete='list' aria-controls='task-filter-history-list' aria-expanded='false')
+			button#task-filter-clear(type='button' data-i18n-title='clearTaskFilter' hidden)
+				svg.icon: use(href='../icons/photon-icons.svg#close')
+			button#task-filter-history-toggle(type='button' data-i18n-title='taskFilterHistory'
+				aria-haspopup='listbox' aria-controls='task-filter-history-list' aria-expanded='false') ▾
+			#task-filter-history(hidden)
+				ul#task-filter-history-list(role='listbox')
+				button#task-filter-history-clear(type='button' data-i18n='clearFilterHistory')
 	#info-bars
 		#native-helper-unavailable.error-bar.icon-text(hidden)
 			svg.icon: use(href='../icons/photon-icons.svg#cancel')

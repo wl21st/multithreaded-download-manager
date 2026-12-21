@@ -2,35 +2,55 @@ import { registerRemoteHandler } from "../util/webext/remote.js";
 import { applyI18n, applyI18nAttr, M } from "../util/webext/i18n.js";
 import {
 	DownloadState, TaskData, TaskProgress, TaskProgressItems, TaskSyncBootstrapItem,
-	taskActions, TaskActionDetail, taskActionPrefix, MultithreadedTaskData, TaskProgressItem, filenameSearchPrefix
+	taskActions, TaskActionDetail, taskActionPrefix, MultithreadedTaskData, filenameSearchPrefix
 } from "../common/task-data.js"
 import { importTemplate } from "../util/dom.js";
 import { formatSize, backgroundRemote, formatTimeSpan } from "../common/common.js";
 import { remoteSettings } from "../common/settings.js";
 import { createPanelEditModal } from "./edit-modal.js";
+import {
+	initPanelConfirmationFlags,
+	shouldConfirmDeleteFile,
+	shouldConfirmRemoveTask,
+	shouldConfirmRemoveTasks,
+} from "./panel-confirmations.js";
+import { matchesTaskKeywords } from "./panel-filter.js";
+import { createPanelFilterController, getPanelFilterElements } from "./panel-filter-ui.js";
+import { buildActivateWindowUpdate, detectPanelMode } from "./panel-window.js";
+
+const { flags: confirmationFlags } = initPanelConfirmationFlags()
+const emptyFilteredTasksEl = document.getElementById('empty-filtered-tasks')
+let activeFilterKeywords: string[] = []
 
 applyI18n()
 applyI18nAttr('title')
 applyI18nAttr('placeholder')
+applyI18nAttr('aria-label')
 
 const editModalEl = document.getElementById('edit-task-modal')
 const panelEditModal = editModalEl ? createPanelEditModal(editModalEl) : undefined
 
+let todayFormat: Intl.DateTimeFormat | undefined
+let thisYearFormat: Intl.DateTimeFormat | undefined
+let olderDateFormat: Intl.DateTimeFormat | undefined
+
 function formatCompletedDate(date: Date) {
+	if (Number.isNaN(date.getTime())) return date.toLocaleString()
 	const now = new Date()
-	let format: Intl.DateTimeFormatOptions
-	if (date.getFullYear() === now.getFullYear()) {
-		if (date.getMonth() === now.getMonth() &&
-			date.getDate() === now.getDate())
-			format = { hour12: false, hour: '2-digit', minute: '2-digit' }
-		else
-			format = { month: 'short', day: 'numeric' }
-	} else
-		format = { year: 'numeric', month: 'short', day: 'numeric' }
-	return date.toLocaleString(undefined, format)
+	if (date.getFullYear() !== now.getFullYear()) {
+		olderDateFormat ??= new Intl.DateTimeFormat(undefined, { year: 'numeric', month: 'short', day: 'numeric' })
+		return olderDateFormat.format(date)
+	}
+	if (date.getMonth() === now.getMonth() && date.getDate() === now.getDate()) {
+		todayFormat ??= new Intl.DateTimeFormat(undefined, { hour12: false, hour: '2-digit', minute: '2-digit' })
+		return todayFormat.format(date)
+	}
+	thisYearFormat ??= new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' })
+	return thisYearFormat.format(date)
 }
 
 const pendingWriteMaskColor = 'rgba(255, 255, 255, 0.4)'
+const progressRenderIntervalMs = 1000
 
 const stateIcons = {
 	downloading: '../icons/extra-icons.svg#play',
@@ -44,10 +64,27 @@ const stateIcons = {
 const taskActionsObject = Object.fromEntries(taskActions.filter(
 	([key]) => typeof key === 'string') as [string, TaskActionDetail][])
 
+let taskTemplate: HTMLTemplateElement | undefined
+
+function getTaskTemplate() {
+	if (taskTemplate) return taskTemplate
+	taskTemplate = document.getElementById('x-task-template') as HTMLTemplateElement
+	for (const button of taskTemplate.content.querySelectorAll<HTMLButtonElement>('.task-action')) {
+		const action = button.dataset.action as keyof I18nMessages
+		const shiftAction = taskActionsObject[action].shift
+		button.title = shiftAction ?
+			M('actionTitleWithShift', M[action], M[shiftAction]) : M[action]
+	}
+	return taskTemplate
+}
+
+const byteSymbol = M.byteSymbol
+
 class XTaskElement extends HTMLElement {
 	static readonly parent = document.getElementById('tasks')! as HTMLElement
 	private static enableTaskSelection = false
 	private static selectionStart: XTaskElement | undefined
+	private static visibleTaskCount = 0
 	private static selectionToolButtons = [...document.querySelectorAll(
 		'#toolbar .selection-tool')] as HTMLButtonElement[]
 	static get(taskId: number) {
@@ -57,9 +94,56 @@ class XTaskElement extends HTMLElement {
 	static getAll() {
 		return [...this.parent.querySelectorAll('.task') as NodeListOf<XTaskElement>]
 	}
+	static getVisible() {
+		return [...this.parent.querySelectorAll('.task:not([hidden])') as NodeListOf<XTaskElement>]
+	}
 	static getSelected() {
 		return [...this.parent.querySelectorAll(
 			'.task.selected') as NodeListOf<XTaskElement>]
+	}
+
+	static updateEmptyFilteredState() {
+		if (!emptyFilteredTasksEl) return
+		const hidden = this.visibleTaskCount > 0 || !this.parent.firstElementChild
+		if (emptyFilteredTasksEl.hidden !== hidden) emptyFilteredTasksEl.hidden = hidden
+	}
+
+	static appendTask(task: XTaskElement, atTop: boolean) {
+		task.hidden = !matchesTaskKeywords(task.data, activeFilterKeywords)
+		this.parent[atTop ? 'prepend' : 'append'](task)
+		if (!task.hidden) this.visibleTaskCount++
+	}
+
+	static applyFilter(keywords: readonly string[]) {
+		activeFilterKeywords = [...keywords]
+		let selectionChanged = false
+		this.visibleTaskCount = 0
+		for (const task of this.getAll()) {
+			task.hidden = !matchesTaskKeywords(task.data, activeFilterKeywords)
+			if (task.hidden) {
+				if (this.deselectHiddenTask(task)) selectionChanged = true
+			} else {
+				this.visibleTaskCount++
+			}
+		}
+		if (selectionChanged) this.updateSelectionToolButtons()
+		this.updateEmptyFilteredState()
+	}
+
+	private static deselectHiddenTask(task: XTaskElement) {
+		if (this.selectionStart === task) this.selectionStart = undefined
+		if (!task.classList.contains('selected')) return false
+		task.classList.remove('selected')
+		return true
+	}
+
+	private static applyFilterToTask(task: XTaskElement) {
+		const hidden = !matchesTaskKeywords(task.data, activeFilterKeywords)
+		if (task.hidden === hidden) return
+		task.hidden = hidden
+		this.visibleTaskCount += hidden ? -1 : 1
+		if (hidden && this.deselectHiddenTask(task)) this.updateSelectionToolButtons()
+		this.updateEmptyFilteredState()
 	}
 
 	private static updateSelectionToolButtons() {
@@ -69,8 +153,9 @@ class XTaskElement extends HTMLElement {
 	}
 
 	static toggleSelectAll() {
-		const willSelect = !!this.parent.querySelector('.task:not(.selected)')
-		for (const t of this.getAll()) t.classList.toggle('selected', willSelect)
+		const visible = this.getVisible()
+		const willSelect = visible.some(t => !t.classList.contains('selected'))
+		for (const t of visible) t.classList.toggle('selected', willSelect)
 		this.updateSelectionToolButtons()
 	}
 
@@ -83,12 +168,12 @@ class XTaskElement extends HTMLElement {
 
 	readonly taskId!: number
 
-	init(taskId: number, data: TaskData) {
+	init(taskId: number, data: TaskData, progress?: TaskProgress) {
 		void ((this.taskId as number) = taskId)
 		this.classList.add('task')
-		this.appendChild(importTemplate('x-task-template'))
+		this.appendChild(importTemplate(getTaskTemplate()))
 		this.id = 'x-task-' + this.taskId
-		this.update(data)
+		this.update(data, progress)
 
 		this.addEventListener('dblclick', ({ target, shiftKey }) => {
 			if (this.contains((target as Element).closest('button'))) return
@@ -100,14 +185,6 @@ class XTaskElement extends HTMLElement {
 				}
 			}
 		})
-
-		for (const button of this.querySelectorAll(
-			'.task-action') as NodeListOf<HTMLElement>) {
-			const action = button.dataset.action as keyof I18nMessages
-			const shiftAction = taskActionsObject[action].shift
-			button.title = shiftAction ?
-				M('actionTitleWithShift', M[action], M[shiftAction]) : M[action]
-		}
 
 		this.querySelector('.legacy-action-migrate')!.addEventListener('click', async () => {
 			const res = await backgroundRemote.migrateLegacyTask(this.taskId)
@@ -124,6 +201,7 @@ class XTaskElement extends HTMLElement {
 		})
 
 		this.addEventListener('click', ({ target, shiftKey, ctrlKey }) => {
+			if (taskFilter?.getQuery().trim()) void taskFilter.commitCurrentQuery()
 			const actionButton = (target as HTMLElement).closest(
 				'.task-action') as HTMLButtonElement | null
 			if (actionButton) {
@@ -132,17 +210,18 @@ class XTaskElement extends HTMLElement {
 			} else if (XTaskElement.enableTaskSelection) {
 				// make sure selectionStart is valid (should not run)
 				if (XTaskElement.selectionStart &&
-					XTaskElement.selectionStart.parentNode !== XTaskElement.parent)
+					(XTaskElement.selectionStart.parentNode !== XTaskElement.parent ||
+						XTaskElement.selectionStart.hidden))
 					XTaskElement.selectionStart = undefined
 				if (shiftKey && XTaskElement.selectionStart) {
 					if (!ctrlKey) for (const v of XTaskElement.getSelected())
 						v.classList.remove('selected')
-					const allTasks = XTaskElement.getAll()
-					const start = allTasks.indexOf(XTaskElement.selectionStart)
-					const end = allTasks.indexOf(this)
+					const visibleTasks = XTaskElement.getVisible()
+					const start = visibleTasks.indexOf(XTaskElement.selectionStart)
+					const end = visibleTasks.indexOf(this)
 					for (let i = Math.max(Math.min(start, end), 0);
 						i <= Math.max(start, end); ++i)
-						allTasks[i].classList.add('selected')
+						visibleTasks[i].classList.add('selected')
 				} else {
 					if (ctrlKey) {
 						this.classList.toggle('selected')
@@ -162,11 +241,13 @@ class XTaskElement extends HTMLElement {
 	}
 
 	remove() { // specifically called in TaskSyncRemote.remove
+		if (this.parentNode === XTaskElement.parent && !this.hidden) XTaskElement.visibleTaskCount--
 		super.remove()
 		if (XTaskElement.selectionStart === this)
 			XTaskElement.selectionStart = undefined
 		if (this.classList.contains('selected'))
 			XTaskElement.updateSelectionToolButtons()
+		XTaskElement.updateEmptyFilteredState()
 	}
 
 	readonly data: Readonly<TaskData> = {} as TaskData
@@ -174,7 +255,7 @@ class XTaskElement extends HTMLElement {
 		items: [], currentSize: 0, currentThreads: 0, currentWarnings: 0
 	}
 
-	update(data: Partial<TaskData>) {
+	update(data: Partial<TaskData>, initialProgress?: TaskProgress) {
 		Object.assign(this.data, data)
 
 		if (data.filename !== undefined ||
@@ -198,8 +279,8 @@ class XTaskElement extends HTMLElement {
 				const notice = legacyRow.querySelector('.legacy-notice') as HTMLElement
 				const stagedBytes = this.data.legacyStagedBytes || 0
 				const requiredBytes = Math.max(stagedBytes, this.data.totalSize || 0)
-				const stagedText = formatSize(stagedBytes) + M.byteSymbol
-				const requiredText = formatSize(requiredBytes) + M.byteSymbol
+				const stagedText = formatSize(stagedBytes) + byteSymbol
+				const requiredText = formatSize(requiredBytes) + byteSymbol
 				notice.textContent = M('legacyStorageNotice', this.data.legacyStorageAPI || 'IndexedDB', stagedText, requiredText)
 				const finishBtn = legacyRow.querySelector('.legacy-action-finish') as HTMLButtonElement
 				finishBtn.hidden = !this.data.finalizationReady
@@ -208,8 +289,8 @@ class XTaskElement extends HTMLElement {
 
 		if (data.totalSize !== undefined) {
 			this.querySelector('.total-size')!.textContent =
-				formatSize(data.totalSize) + M.byteSymbol
-			this.updateProgressTexts()
+				formatSize(data.totalSize) + byteSymbol
+			if (!initialProgress) this.updateProgressTexts()
 		}
 
 		if (data.state !== undefined) {
@@ -217,8 +298,9 @@ class XTaskElement extends HTMLElement {
 			const iconUse = this.querySelector('.state-icon use') as SVGUseElement
 			iconUse.setAttribute('href', stateIcons[data.state])
 			iconUse.style.color = DownloadState.colors[data.state]
-			this.drawProgress(this.progress.items, true)
+			if (!initialProgress) this.drawProgress(this.progress.items, true)
 		}
+		if (initialProgress) this.updateProgress(initialProgress)
 
 		if (data.state !== undefined || data.canResume !== undefined) {
 			for (const button of this.querySelectorAll(
@@ -241,15 +323,19 @@ class XTaskElement extends HTMLElement {
 			this.querySelector('.max-threads')!.textContent = this.data.canResume ?
 				(this.data as MultithreadedTaskData).maxThreads + '' : '-'
 		}
+
+		if (this.parentNode === XTaskElement.parent && ('filename' in data || 'url' in data)) {
+			XTaskElement.applyFilterToTask(this)
+		}
 	}
 
 	private updateProgressTexts() {
 		const { currentSize, averageSpeed, currentThreads } = this.progress
 		this.querySelector('.average-speed')!.textContent =
 			(averageSpeed ? formatSize(averageSpeed) : '-- ')
-			+ M.byteSymbol + '/s'
+			+ byteSymbol + '/s'
 		this.querySelector('.current-size')!.textContent =
-			formatSize(currentSize) + M.byteSymbol
+			formatSize(currentSize) + byteSymbol
 		this.querySelector('.current-threads')!.textContent = currentThreads + ''
 
 		if (this.data.totalSize) {
@@ -277,18 +363,20 @@ class XTaskElement extends HTMLElement {
 		this.updateProgressTexts()
 	}
 
+	private progressContext?: CanvasRenderingContext2D
+
 	private drawProgress(items: TaskProgressItems, clear: boolean) {
-		const canvas = this.querySelector('.progress-canvas') as HTMLCanvasElement
-		const context = canvas.getContext('2d')!
-		const { width, height } = canvas
-
-		if (clear) context.clearRect(0, 0, width, height)
-
 		const { totalSize } = this.data
-		if (!totalSize /* 0 | undefined */) return
+		const ranges = totalSize ? Object.entries(items) : []
+		if (!ranges.length && !(clear && this.progressContext)) return
 
-		for (const [key, { currentSize, writtenSize }] of
-			Object.entries(items as Record<any, TaskProgressItem>)) {
+		const context = this.progressContext ??=
+			this.querySelector<HTMLCanvasElement>('.progress-canvas')!.getContext('2d')!
+		const { width, height } = context.canvas
+		if (clear) context.clearRect(0, 0, width, height)
+		if (!totalSize) return
+
+		for (const [key, { currentSize, writtenSize }] of ranges) {
 			const position = Number(key)
 			context.fillStyle = DownloadState.colors[this.data.state]
 
@@ -379,13 +467,13 @@ class XTaskElement extends HTMLElement {
 	}
 
 	action_remove() {
-		if (this.data.state !== 'completed' && !confirm(M.confirmRemove)) return
+		if (shouldConfirmRemoveTask(this.data.state, confirmationFlags) && !confirm(M.confirmRemove)) return
 		void backgroundRemote.callTaskMethod(this.taskId, 'remove')
 	}
 
 	async action_deleteFile() {
 		if (this.data.state === 'completed') {
-			if (!confirm(M.confirmDeleteFile)) return
+			if (shouldConfirmDeleteFile(this.data.state, confirmationFlags) && !confirm(M.confirmDeleteFile)) return
 			const res = await backgroundRemote.deleteTaskFile(this.taskId)
 			if (res && res.ok) return
 			if (res && res.code !== 'FILE_NOT_FOUND') {
@@ -400,33 +488,62 @@ customElements.define('x-task', XTaskElement)
 
 export class TaskSyncRemote {
 	private initialized = false
+	private readonly pendingProgress = new Map<number, TaskProgress>()
+	private progressTimer?: number
 
 	init(value: TaskSyncBootstrapItem[]) {
 		if (this.initialized) return
 		this.initialized = true
-		for (const { id, data, progress } of value) {
-			this.create(id, data, false)
-			this.progress(id, progress)
-		}
+		for (const { id, data, progress } of value)
+			XTaskElement.appendTask(new XTaskElement().init(id, data, progress), false)
+		XTaskElement.updateEmptyFilteredState()
 	}
 
 	create(id: number, data: TaskData, atTop: boolean) {
 		if (!this.initialized) return
-		XTaskElement.parent[atTop ? 'prepend' : 'append'](
-			new XTaskElement().init(id, data))
+		XTaskElement.appendTask(new XTaskElement().init(id, data), atTop)
+		XTaskElement.updateEmptyFilteredState()
 	}
 
 	update(id: number, data: Partial<TaskData>) {
 		const task = XTaskElement.get(id)
-		if (task) task.update(data)
+		if (!task) return
+		if (data.state !== undefined || data.totalSize !== undefined || 'filename' in data || 'url' in data) {
+			const pending = this.pendingProgress.get(id)
+			if (pending) {
+				this.pendingProgress.delete(id)
+				task.updateProgress(pending)
+			}
+		}
+		task.update(data)
 	}
 
 	progress(id: number, value: TaskProgress) {
 		const task = XTaskElement.get(id)
-		if (task) task.updateProgress(value)
+		if (!task) return
+
+		// A message may update only some chunks. Merge those before replacing the totals.
+		const buffered = value.reset ? undefined : this.pendingProgress.get(id)
+		const progress = buffered
+			? { ...value, items: Object.assign(buffered.items, value.items) }
+			: value
+		if (value.reset || task.data.state !== 'downloading') {
+			this.pendingProgress.delete(id)
+			task.updateProgress(progress)
+			return
+		}
+
+		this.pendingProgress.set(id, buffered ? progress : { ...progress, items: { ...progress.items } })
+		this.progressTimer ??= window.setTimeout(() => {
+			this.progressTimer = undefined
+			for (const [taskId, pending] of this.pendingProgress)
+				XTaskElement.get(taskId)?.updateProgress(pending)
+			this.pendingProgress.clear()
+		}, progressRenderIntervalMs)
 	}
 
 	remove(id: number) {
+		this.pendingProgress.delete(id)
 		panelEditModal?.handleTaskRemoved(id)
 		const task = XTaskElement.get(id)
 		if (task) task.remove()
@@ -439,14 +556,28 @@ export class TaskSyncRemote {
 }
 registerRemoteHandler(new TaskSyncRemote)
 
+const isToolbarPopup = Boolean(
+	typeof browser.extension?.getViews === 'function' &&
+	browser.extension.getViews({ type: 'popup' }).includes(window)
+)
+if (isToolbarPopup) {
+	document.documentElement.dataset.panelMode = 'popup'
+}
 browser.windows.getCurrent().then(async ({ type }) => {
+	const tab = await browser.tabs.getCurrent()
+	document.documentElement.dataset.panelMode = detectPanelMode(type, Boolean(tab), isToolbarPopup)
 	const activate = async () => {
-		const tab = await browser.tabs.getCurrent()
-		void browser.tabs.update(tab.id!, { active: true })
-		void browser.windows.update(tab.windowId!, { focused: true })
+		const currentTab = await browser.tabs.getCurrent()
+		if (currentTab?.id !== undefined) {
+			void browser.tabs.update(currentTab.id, { active: true })
+		}
+		if (currentTab?.windowId !== undefined) {
+			const win = await browser.windows.get(currentTab.windowId)
+			void browser.windows.update(currentTab.windowId, buildActivateWindowUpdate(win?.state))
+		}
 		return true
 	}
-	if (type === 'normal' && (await browser.tabs.getCurrent()) /* not sidebar */)
+	if (type === 'normal' && tab /* not sidebar */)
 		TaskSyncRemote.prototype.activateTab = activate
 	if (type === 'popup') TaskSyncRemote.prototype.activateWindow = activate
 })
@@ -481,20 +612,34 @@ document.getElementById('pause-selected')!.addEventListener('click', () => {
 
 document.getElementById('remove-selected')!.addEventListener('click', () => {
 	const tasks = XTaskElement.getSelected()
-	if (tasks.some(t => t.data.state !== 'completed'))
+	if (shouldConfirmRemoveTasks(tasks.map(t => t.data.state), confirmationFlags))
 		if (!confirm(M.confirmRemove))
 			return
 	for (const t of tasks) backgroundRemote.callTaskMethod(t.taskId, 'remove')
 })
 
+document.getElementById('toolbar')!.addEventListener('click', event => {
+	const target = event.target as Element | null
+	if (target?.closest('button') && !target.closest('#task-filter') && taskFilter?.getQuery().trim()) {
+		void taskFilter.commitCurrentQuery()
+	}
+}, true)
+
+const filterElements = getPanelFilterElements(document)
+const taskFilter = filterElements
+	? createPanelFilterController(filterElements, keywords => {
+		XTaskElement.applyFilter(keywords)
+	})
+	: undefined
+
 document.getElementById('clear-completed-tasks')!.addEventListener('click', () => {
-	XTaskElement.getAll().filter(t => t.data.state === 'completed')
+	XTaskElement.getVisible().filter(t => t.data.state === 'completed')
 		.forEach(t => t.action_remove())
 })
 
 document.getElementById('clear-failed-tasks')!.addEventListener('click', () => {
-	const tasks = () => XTaskElement.getAll().filter(t => t.data.state === 'failed')
-	if (!tasks().length || !confirm(M.confirmRemove)) return
+	const tasks = () => XTaskElement.getVisible().filter(t => t.data.state === 'failed')
+	if (!tasks().length || (!confirmationFlags.skipConfirmRemoveTask && !confirm(M.confirmRemove))) return
 	tasks().forEach(t => backgroundRemote.callTaskMethod(t.taskId, 'remove'))
 })
 
@@ -568,7 +713,7 @@ const contextMenuEventProcessed = new WeakSet<Event>()
 
 document.body.addEventListener('contextmenu', event => {
 	const target = event.target as Element
-	if (!target || editModalEl?.contains(target)) return
+	if (!target || editModalEl?.contains(target) || target.closest('#task-filter-input')) return
 
 	browser.menus.overrideContext({ showDefaults: false })
 	contextMenuTarget = undefined
