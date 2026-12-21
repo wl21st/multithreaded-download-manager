@@ -3,7 +3,9 @@ import assert from 'node:assert/strict'
 import {
 	PANEL_FILTER_HISTORY_MAX,
 	filterHistorySuggestions,
+	matchesTaskFilter,
 	matchesTaskKeywords,
+	matchesTaskState,
 	normalizeFilterHistory,
 	parseFilterKeywords,
 	recordFilterHistory,
@@ -84,5 +86,36 @@ describe('panel keyword filter helpers', () => {
 		])
 		assert.deepEqual(filterHistorySuggestions(history, 'iso 24'), ['Ubuntu 24.04 ISO'])
 		assert.deepEqual(filterHistorySuggestions(history, 'arch'), [])
+	})
+
+	it('matches task states with active grouping downloading, saving, and queued', () => {
+		assert.equal(matchesTaskState(undefined, 'all'), true)
+		assert.equal(matchesTaskState(undefined, 'active'), false)
+		assert.equal(matchesTaskState('downloading', 'all'), true)
+		assert.equal(matchesTaskState('downloading', 'active'), true)
+		assert.equal(matchesTaskState('saving', 'active'), true)
+		assert.equal(matchesTaskState('queued', 'active'), true)
+		assert.equal(matchesTaskState('paused', 'active'), false)
+		assert.equal(matchesTaskState('completed', 'active'), false)
+		assert.equal(matchesTaskState('failed', 'active'), false)
+
+		assert.equal(matchesTaskState('paused', 'paused'), true)
+		assert.equal(matchesTaskState('failed', 'paused'), false)
+		assert.equal(matchesTaskState('completed', 'completed'), true)
+		assert.equal(matchesTaskState('failed', 'failed'), true)
+	})
+
+	it('combines state and keyword filters with logical AND', () => {
+		const task = {
+			filename: 'Ubuntu-24.04-Desktop.iso',
+			url: 'https://releases.ubuntu.com/noble/ubuntu-24.04.iso',
+			state: 'failed' as const,
+		}
+		assert.equal(matchesTaskFilter(task, [], 'all'), true)
+		assert.equal(matchesTaskFilter(task, ['ubuntu'], 'failed'), true)
+		assert.equal(matchesTaskFilter(task, ['ubuntu', 'iso'], 'all'), true)
+		assert.equal(matchesTaskFilter(task, ['ubuntu'], 'active'), false)
+		assert.equal(matchesTaskFilter(task, ['fedora'], 'failed'), false)
+		assert.equal(matchesTaskFilter(task, ['ubuntu'], 'completed'), false)
 	})
 })

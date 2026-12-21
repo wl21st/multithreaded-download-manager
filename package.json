@@ -1,4 +1,5 @@
 {
+	"name": "multithreaded-download-manager",
 	"private": true,
 	"scripts": {
 		"build": "node build.js",

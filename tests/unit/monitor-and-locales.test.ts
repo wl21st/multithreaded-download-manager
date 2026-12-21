@@ -401,6 +401,15 @@ describe('src/_locales/* parity', () => {
 		'taskFilterHistory',
 		'removeFilterHistoryItem',
 		'clearFilterHistory',
+		'selectionCount',
+		'clearSelection',
+		'searchFilename',
+		'taskStateFilterLabel',
+		'stateFilterAll',
+		'stateFilterActive',
+		'stateFilterPaused',
+		'stateFilterCompleted',
+		'stateFilterFailed',
 	]
 	const baselineKeys = enKeys.filter(k =>
 		!recoveryKeys.includes(k) && !aboutKeys.includes(k) &&

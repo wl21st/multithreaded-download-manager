@@ -1,5 +1,9 @@
+import { DownloadState } from '../common/task-data.js'
+
 export const PANEL_FILTER_HISTORY_KEY = 'panelFilterHistory'
 export const PANEL_FILTER_HISTORY_MAX = 20
+
+export type TaskStateFilter = 'all' | 'active' | 'paused' | 'completed' | 'failed'
 
 export type PanelFilterHistoryChange =
 	| { type: 'record' | 'remove'; query: string }
@@ -8,6 +12,25 @@ export type PanelFilterHistoryChange =
 export interface FilterableTask {
 	filename?: string
 	url?: string
+	state?: DownloadState
+}
+
+export function matchesTaskState(
+	state: DownloadState | undefined,
+	filter: TaskStateFilter
+): boolean {
+	if (filter === 'all') return true
+	if (!state) return false
+	if (filter === 'active') return DownloadState.isProgressing(state)
+	return state === filter
+}
+
+export function matchesTaskFilter(
+	task: FilterableTask,
+	keywords: readonly string[],
+	stateFilter: TaskStateFilter = 'all'
+): boolean {
+	return matchesTaskState(task.state, stateFilter) && matchesTaskKeywords(task, keywords)
 }
 
 export function parseFilterKeywords(query: string): string[] {
