@@ -14,13 +14,30 @@ import {
 	shouldConfirmRemoveTask,
 	shouldConfirmRemoveTasks,
 } from "./panel-confirmations.js";
-import { matchesTaskKeywords } from "./panel-filter.js";
+import { matchesTaskFilter, TaskStateFilter } from "./panel-filter.js";
 import { createPanelFilterController, getPanelFilterElements } from "./panel-filter-ui.js";
+import {
+	getSelectionActionEligibility,
+	getSelectionShortcutAction,
+	resolveContextMenuTargets,
+} from "./panel-selection.js";
 import { buildActivateWindowUpdate, detectPanelMode } from "./panel-window.js";
 
 const { flags: confirmationFlags } = initPanelConfirmationFlags()
 const emptyFilteredTasksEl = document.getElementById('empty-filtered-tasks')
+const selectionBarEl = document.getElementById('selection-bar')
+const selectionCountEl = document.getElementById('selection-count')
+const startSelectedBtn = document.getElementById('start-selected') as HTMLButtonElement | null
+const pauseSelectedBtn = document.getElementById('pause-selected') as HTMLButtonElement | null
+const removeSelectedBtn = document.getElementById('remove-selected') as HTMLButtonElement | null
+const searchFilenameButton = document.getElementById('search-filename') as HTMLButtonElement
+const clearSelectionBtn = document.getElementById('clear-selection') as HTMLButtonElement | null
+const stateFilterBarEl = document.getElementById('task-state-filter')
+const stateFilterChips = stateFilterBarEl
+	? [...stateFilterBarEl.querySelectorAll<HTMLButtonElement>('.state-filter-chip')]
+	: []
 let activeFilterKeywords: string[] = []
+let activeFilterState: TaskStateFilter = 'all'
 
 applyI18n()
 applyI18nAttr('title')
@@ -85,8 +102,9 @@ class XTaskElement extends HTMLElement {
 	private static enableTaskSelection = false
 	private static selectionStart: XTaskElement | undefined
 	private static visibleTaskCount = 0
-	private static selectionToolButtons = [...document.querySelectorAll(
-		'#toolbar .selection-tool')] as HTMLButtonElement[]
+	static isSelectionEnabled() {
+		return this.enableTaskSelection
+	}
 	static get(taskId: number) {
 		return document.getElementById('x-task-' + taskId) as XTaskElement | null
 	}
@@ -109,17 +127,18 @@ class XTaskElement extends HTMLElement {
 	}
 
 	static appendTask(task: XTaskElement, atTop: boolean) {
-		task.hidden = !matchesTaskKeywords(task.data, activeFilterKeywords)
+		task.hidden = !matchesTaskFilter(task.data, activeFilterKeywords, activeFilterState)
 		this.parent[atTop ? 'prepend' : 'append'](task)
 		if (!task.hidden) this.visibleTaskCount++
 	}
 
-	static applyFilter(keywords: readonly string[]) {
-		activeFilterKeywords = [...keywords]
+	static applyFilter(keywords?: readonly string[], stateFilter?: TaskStateFilter) {
+		if (keywords !== undefined) activeFilterKeywords = [...keywords]
+		if (stateFilter !== undefined) activeFilterState = stateFilter
 		let selectionChanged = false
 		this.visibleTaskCount = 0
 		for (const task of this.getAll()) {
-			task.hidden = !matchesTaskKeywords(task.data, activeFilterKeywords)
+			task.hidden = !matchesTaskFilter(task.data, activeFilterKeywords, activeFilterState)
 			if (task.hidden) {
 				if (this.deselectHiddenTask(task)) selectionChanged = true
 			} else {
@@ -138,18 +157,40 @@ class XTaskElement extends HTMLElement {
 	}
 
 	private static applyFilterToTask(task: XTaskElement) {
-		const hidden = !matchesTaskKeywords(task.data, activeFilterKeywords)
-		if (task.hidden === hidden) return
+		const hidden = !matchesTaskFilter(task.data, activeFilterKeywords, activeFilterState)
+		if (task.hidden === hidden) return false
 		task.hidden = hidden
 		this.visibleTaskCount += hidden ? -1 : 1
 		if (hidden && this.deselectHiddenTask(task)) this.updateSelectionToolButtons()
 		this.updateEmptyFilteredState()
+		return true
 	}
 
 	private static updateSelectionToolButtons() {
-		const hasSelected = !!this.parent.querySelector('.task.selected')
-		for (const btn of this.selectionToolButtons)
-			btn.disabled = !hasSelected
+		const selected = this.getSelected()
+		const hasSelected = selected.length > 0
+		if (selectionBarEl) {
+			selectionBarEl.hidden = !this.enableTaskSelection || !hasSelected
+		}
+		if (selectionCountEl) {
+			selectionCountEl.textContent = hasSelected ? M('selectionCount', String(selected.length)) : ''
+		}
+		const eligibility = getSelectionActionEligibility(selected.map(t => t.data))
+		if (startSelectedBtn) startSelectedBtn.disabled = !eligibility.canStart
+		if (pauseSelectedBtn) pauseSelectedBtn.disabled = !eligibility.canPause
+		if (removeSelectedBtn) removeSelectedBtn.disabled = !eligibility.canRemove
+		searchFilenameButton.disabled = !hasSelected
+	}
+
+	static selectAllVisible() {
+		for (const t of this.getVisible()) t.classList.add('selected')
+		this.updateSelectionToolButtons()
+	}
+
+	static clearSelection() {
+		for (const t of this.getSelected()) t.classList.remove('selected')
+		this.selectionStart = undefined
+		this.updateSelectionToolButtons()
 	}
 
 	static toggleSelectAll() {
@@ -324,8 +365,11 @@ class XTaskElement extends HTMLElement {
 				(this.data as MultithreadedTaskData).maxThreads + '' : '-'
 		}
 
-		if (this.parentNode === XTaskElement.parent && ('filename' in data || 'url' in data)) {
-			XTaskElement.applyFilterToTask(this)
+		if (this.parentNode === XTaskElement.parent && ('filename' in data || 'url' in data || 'state' in data)) {
+			const visibilityChanged = XTaskElement.applyFilterToTask(this)
+			if (!visibilityChanged && 'state' in data && this.classList.contains('selected')) {
+				XTaskElement.updateSelectionToolButtons()
+			}
 		}
 	}
 
@@ -596,26 +640,75 @@ document.getElementById('select-all')!.addEventListener('click', () => {
 	XTaskElement.toggleSelectAll()
 })
 
-document.getElementById('start-selected')!.addEventListener('click', () => {
-	for (const t of XTaskElement.getSelected())
-		backgroundRemote.callTaskMethod(t.taskId, 'start')
+startSelectedBtn?.addEventListener('click', () => {
+	for (const t of XTaskElement.getSelected()) {
+		if (t.isActionShown(taskActionsObject['start'])) {
+			void backgroundRemote.callTaskMethod(t.taskId, 'start')
+		}
+	}
 })
 
-document.getElementById('pause-selected')!.addEventListener('click', () => {
-	const tasks = XTaskElement.getSelected()
+pauseSelectedBtn?.addEventListener('click', () => {
+	const tasks = XTaskElement.getSelected().filter(t =>
+		t.isActionShown(taskActionsObject['pause']) ||
+		t.isActionShown(taskActionsObject['stop']))
 	if (tasks.some(t => t.isActionShown(taskActionsObject['stop'])
 		&& t.progress.currentSize))
 		if (!confirm(M.confirmPauseIsStop))
 			return
-	for (const t of tasks) backgroundRemote.callTaskMethod(t.taskId, 'pause')
+	for (const t of tasks) void backgroundRemote.callTaskMethod(t.taskId, 'pause')
 })
 
-document.getElementById('remove-selected')!.addEventListener('click', () => {
+removeSelectedBtn?.addEventListener('click', () => {
 	const tasks = XTaskElement.getSelected()
 	if (shouldConfirmRemoveTasks(tasks.map(t => t.data.state), confirmationFlags))
 		if (!confirm(M.confirmRemove))
 			return
-	for (const t of tasks) backgroundRemote.callTaskMethod(t.taskId, 'remove')
+	for (const t of tasks) void backgroundRemote.callTaskMethod(t.taskId, 'remove')
+})
+
+clearSelectionBtn?.addEventListener('click', () => {
+	XTaskElement.clearSelection()
+})
+
+for (const chip of stateFilterChips) {
+	chip.addEventListener('click', () => {
+		const next = (chip.dataset.stateFilter || 'all') as TaskStateFilter
+		if (next === activeFilterState) return
+		for (const c of stateFilterChips) {
+			c.setAttribute('aria-pressed', c === chip ? 'true' : 'false')
+		}
+		XTaskElement.applyFilter(undefined, next)
+	})
+}
+
+function isEditableElement(target: EventTarget | null): boolean {
+	if (!(target instanceof Element)) return false
+	if (target instanceof HTMLElement && target.isContentEditable) return true
+	return Boolean(target.closest('input, textarea, select'))
+}
+
+document.addEventListener('keydown', event => {
+	const action = getSelectionShortcutAction({
+		key: event.key,
+		ctrlKey: event.ctrlKey,
+		metaKey: event.metaKey,
+		altKey: event.altKey,
+		shiftKey: event.shiftKey,
+		enableTaskSelection: XTaskElement.isSelectionEnabled(),
+		hasSelection: XTaskElement.getSelected().length > 0,
+		isEditModalOpen: Boolean(editModalEl && !editModalEl.hidden),
+		isEditableTarget: isEditableElement(event.target),
+		isFilterInputFocused: document.activeElement === filterElements?.input,
+		isFilterHistoryOpen: Boolean(taskFilter?.isHistoryOpen()),
+	})
+	if (action === 'select-all') {
+		event.preventDefault()
+		XTaskElement.selectAllVisible()
+	} else if (action === 'clear-selection') {
+		event.preventDefault()
+		XTaskElement.clearSelection()
+	}
 })
 
 document.getElementById('toolbar')!.addEventListener('click', event => {
@@ -688,7 +781,6 @@ void async function () {
 		document.getElementById('firefox-75-warning')!.hidden = false
 }()
 
-const searchFilenameButton = document.getElementById('search-filename')!
 let filenameSearchMenuItems:
 	import('../background/filename-search').FilenameSearchMenuItem[] = []
 async function reloadFilenameSearch() {
@@ -720,11 +812,12 @@ document.body.addEventListener('contextmenu', event => {
 
 	contextMenuTask = target.closest('.task') as XTaskElement | null
 	if (contextMenuTask) contextMenuTarget = contextMenuTask
+	const menuTargets = resolveContextMenuTargets(contextMenuTask, XTaskElement.getSelected())
 	for (const [key, detail] of taskActions) {
 		let visible = false
-		if (contextMenuTask) {
+		if (menuTargets.length) {
 			if (typeof key === 'string') {
-				visible = !!contextMenuTask.isActionShown(detail)
+				visible = menuTargets.some(t => !!t.isActionShown(detail))
 			} else visible = true
 		}
 		void browser.menus.update(taskActionPrefix + key, { visible })
@@ -758,8 +851,26 @@ browser.menus.onClicked.addListener(({ targetElementId, menuItemId }) => {
 	if (typeof menuItemId !== 'string') return
 	if (menuItemId.startsWith(taskActionPrefix) && contextMenuTask) {
 		const key = menuItemId.slice(taskActionPrefix.length)
-		if (contextMenuTask.isActionShown(taskActionsObject[key]))
-			contextMenuTask.callAction(key, false)
+		const detail = taskActionsObject[key]
+		const targets = resolveContextMenuTargets(contextMenuTask, XTaskElement.getSelected())
+		const eligible = targets.filter(t => !!t.isActionShown(detail))
+		if (eligible.length === 1) {
+			eligible[0].callAction(key, false)
+		} else if (eligible.length > 1) {
+			if (key === 'remove') {
+				if (shouldConfirmRemoveTasks(eligible.map(t => t.data.state), confirmationFlags) &&
+					!confirm(M.confirmRemove)) return
+				for (const t of eligible) void backgroundRemote.callTaskMethod(t.taskId, 'remove')
+			} else if (key === 'stop') {
+				if (eligible.some(t => t.progress.currentSize) && !confirm(M.confirmPauseIsStop)) return
+				for (const t of eligible) void backgroundRemote.callTaskMethod(t.taskId, 'pause')
+			} else if (key === 'reset') {
+				if (eligible.some(t => t.progress.currentSize) && !confirm(M.confirmReset)) return
+				for (const t of eligible) void backgroundRemote.callTaskMethod(t.taskId, 'reset')
+			} else {
+				for (const t of eligible) t.callAction(key, false)
+			}
+		}
 	} else if (menuItemId.startsWith(filenameSearchPrefix) && contextMenuSearch) {
 		const item = filenameSearchMenuItems.find(v => v.id === menuItemId)
 		if (item) void backgroundRemote.searchFilename(

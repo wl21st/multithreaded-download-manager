@@ -176,8 +176,120 @@ tool-button(size)
 			right: 0
 
 	:root:not(.enable-selection) &
-		.if-enable-selection, .selection-tool
+		.if-enable-selection
 			display: none
+
+:root:not(.enable-selection) #selection-bar
+	display: none
+
+#selection-bar
+	display: flex
+	flex-wrap: wrap
+	align-items: center
+	gap: 4px 6px
+	padding: 4px 6px
+	background-color: #e8f2ff
+	border-top: 1px solid #b8d4f4
+	font-size: 0.9em
+
+	&[hidden]
+		display: none
+
+#selection-count
+	font-weight: 600
+	color: #004099
+	white-space: nowrap
+
+.selection-actions
+	display: flex
+	flex-wrap: wrap
+	align-items: center
+	gap: 4px
+	flex: 1 1 auto
+	min-width: 0
+
+.selection-action-btn
+	position: relative
+	display: inline-flex
+	align-items: center
+	gap: 4px
+	padding: 3px 8px
+	border: 1px solid #b8d4f4
+	border-radius: 3px
+	background-color: #fff
+	color: inherit
+	font-size: inherit
+	cursor: pointer
+	white-space: nowrap
+
+	& > .icon
+		width: 13px
+		height: 13px
+		flex: 0 0 auto
+
+	&[hidden]
+		display: none
+
+	&[disabled]
+		opacity: 0.45
+		cursor: default
+
+	&:not([disabled]):hover
+		background-color: #dceaff
+
+	&:not([disabled]):focus-visible
+		outline: 1px dotted #0060df
+
+	.context-menu-disabler
+		position: absolute
+		z-index: 1
+		top: 0
+		left: 0
+		bottom: 0
+		right: 0
+
+#clear-selection
+	tool-button(12px)
+	flex: 0 0 auto
+	align-items: center
+	justify-content: center
+	padding: 4px
+	border-radius: 3px
+	color: #333
+	cursor: pointer
+
+#task-state-filter
+	display: flex
+	flex-wrap: wrap
+	align-items: center
+	gap: 4px
+	padding: 3px 6px
+	background-color: #f7f7f9
+	border-top: 1px solid #e0e0e4
+
+.state-filter-chip
+	appearance: none
+	-webkit-appearance: none
+	border: 1px solid #c8c8cc
+	border-radius: 10px
+	background-color: #fff
+	color: #444
+	font-size: 0.85em
+	line-height: 1.2
+	padding: 2px 8px
+	cursor: pointer
+	white-space: nowrap
+
+	&:hover
+		background-color: #ececef
+
+	&:focus-visible
+		outline: 1px dotted #0060df
+
+	&[aria-pressed='true']
+		background-color: #0060df
+		border-color: #0060df
+		color: #fff
 
 #task-filter
 	flex: 1 1 130px

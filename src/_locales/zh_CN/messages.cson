@@ -701,3 +701,22 @@ removeFilterHistoryItem:
 	message: "从历史记录移除"
 clearFilterHistory:
 	message: "清空历史"
+# 选择栏与状态筛选标签
+selectionCount:
+	message: "已选择 $1 项"
+clearSelection:
+	message: "取消选择"
+searchFilename:
+	message: "搜索文件名"
+taskStateFilterLabel:
+	message: "按状态筛选"
+stateFilterAll:
+	message: "全部"
+stateFilterActive:
+	message: "进行中"
+stateFilterPaused:
+	message: "已暂停"
+stateFilterCompleted:
+	message: "已完成"
+stateFilterFailed:
+	message: "已失败"

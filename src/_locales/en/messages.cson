@@ -701,3 +701,22 @@ removeFilterHistoryItem:
 	message: "Remove from history"
 clearFilterHistory:
 	message: "Clear history"
+# Selection bar and state filter chips
+selectionCount:
+	message: "$1 selected"
+clearSelection:
+	message: "Clear selection"
+searchFilename:
+	message: "Search filename"
+taskStateFilterLabel:
+	message: "Filter by state"
+stateFilterAll:
+	message: "All"
+stateFilterActive:
+	message: "Active"
+stateFilterPaused:
+	message: "Paused"
+stateFilterCompleted:
+	message: "Completed"
+stateFilterFailed:
+	message: "Failed"
