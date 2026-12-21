@@ -13,6 +13,20 @@ Format conventions for build-time parsing (`scripts/release-meta.cjs`):
 
 ## [Unreleased]
 
+## [3.9.0] - 2026-12-20
+
+### Added
+- Persistent download history stored in IndexedDB with URL deduplication, so completed downloads block re-adding while removed incomplete tasks are marked failed.
+- "Ignore download history" override via a non-persistent dialog checkbox and Option+Shift+Click in both click modes.
+- History page with search, status/source/duplicate filters, paging, delete, and idempotent CSV import/export, plus a panel toolbar entry.
+- Keyword filter in the download panel.
+
+### Changed
+- Improved download panel confirmations and default window behavior.
+
+### Fixed
+- Resolved download panel performance and interaction regressions, with cached formatters/templates and throttled progress renders.
+
 ## [3.8.5] - 2026-12-16
 
 ### Changed
