@@ -4,6 +4,12 @@ on:
   release:
     types:
       - created
+  pull_request:
+    branches:
+      - master
+      - main
+    types:
+      - closed
   workflow_dispatch:
     inputs:
       tag:
@@ -15,24 +21,99 @@ permissions:
 
 jobs:
   build:
+    if: >-
+      github.event_name == 'release' ||
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.pull_request.merged == true &&
+       contains(github.event.pull_request.labels.*.name, 'release'))
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.event.release.tag_name || inputs.tag }}
+          ref: ${{ github.event.release.tag_name || inputs.tag || github.event.pull_request.merge_commit_sha }}
+          fetch-depth: 0
       - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
           cache: npm
       - run: npm ci
-      - run: npm run typecheck
-      - run: npm test
-      - run: node scripts/release-meta.cjs check-changelog
-      - run: npm run package:7z
-      - run: npm run package:source
-      - run: npm install -g web-ext
-      - run: npm run lint:ext
+      - id: trigger
+        name: Check release trigger (version and changelog updated)
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
+        run: |
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] || [ "$EVENT_NAME" = "release" ]; then
+            echo "should_release=true" >> "$GITHUB_OUTPUT"
+            echo "tag_name=${RELEASE_TAG}" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          COMPARE_REF="$BASE_SHA"
+          if [ -z "$COMPARE_REF" ] || ! git cat-file -e "${COMPARE_REF}^{commit}" 2>/dev/null; then
+            COMPARE_REF="HEAD^1"
+          fi
+
+          read_version() {
+            node -e '
+              const text = require("fs").readFileSync(0, "utf8");
+              const m = text.match(/^version:\s*["'\'']?([^"'\''\s]+)["'\'']?/m);
+              process.stdout.write(m ? m[1] : "");
+            '
+          }
+          is_newer_version() {
+            node -e '
+              const [base, head] = process.argv.slice(1);
+              const re = /^(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})$/;
+              if (!re.test(base) || !re.test(head)) process.exit(1);
+              const a = base.split(".").map(Number);
+              const b = head.split(".").map(Number);
+              for (let i = 0; i < 3; i++) {
+                if (b[i] !== a[i]) process.exit(b[i] > a[i] ? 0 : 1);
+              }
+              process.exit(1);
+            ' "$1" "$2"
+          }
+          BASE_VERSION=$(git show "${COMPARE_REF}:src/manifest.cson" | read_version)
+          HEAD_VERSION=$(read_version < src/manifest.cson)
+
+          if ! is_newer_version "$BASE_VERSION" "$HEAD_VERSION"; then
+            echo "::notice::Skipping release build: src/manifest.cson version must be strictly greater than base (${BASE_VERSION:-unknown} -> ${HEAD_VERSION:-unknown})."
+            echo "should_release=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if git diff --quiet "$COMPARE_REF" HEAD -- CHANGELOG.md; then
+            echo "::notice::Skipping release build: CHANGELOG.md was not updated."
+            echo "should_release=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if ! node scripts/release-meta.cjs check-changelog "$HEAD_VERSION"; then
+            echo "::notice::Skipping release build: CHANGELOG.md entry for ${HEAD_VERSION} is missing or invalid."
+            echo "should_release=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          echo "should_release=true" >> "$GITHUB_OUTPUT"
+          echo "tag_name=v${HEAD_VERSION}" >> "$GITHUB_OUTPUT"
+      - if: steps.trigger.outputs.should_release == 'true'
+        run: npm run typecheck
+      - if: steps.trigger.outputs.should_release == 'true'
+        run: npm test
+      - if: github.event_name != 'pull_request' && steps.trigger.outputs.should_release == 'true'
+        run: node scripts/release-meta.cjs check-changelog
+      - if: steps.trigger.outputs.should_release == 'true'
+        run: npm run package:7z
+      - if: steps.trigger.outputs.should_release == 'true'
+        run: npm run package:source
+      - if: steps.trigger.outputs.should_release == 'true'
+        run: npm install -g web-ext
+      - if: steps.trigger.outputs.should_release == 'true'
+        run: npm run lint:ext
       - id: meta
+        if: steps.trigger.outputs.should_release == 'true'
         run: |
           VERSION=$(node scripts/release-meta.cjs version)
           XPI_NAME=$(node scripts/release-meta.cjs xpi-name "${VERSION}")
@@ -42,19 +123,38 @@ jobs:
           echo "xpi_name=${XPI_NAME}" >> "$GITHUB_OUTPUT"
           echo "signed_xpi_name=${SIGNED_XPI_NAME}" >> "$GITHUB_OUTPUT"
           echo "source_zip_name=${SOURCE_ZIP_NAME}" >> "$GITHUB_OUTPUT"
-      - name: Upload unsigned XPI and source archive
+      - name: Ensure tag and GitHub release exist
+        if: github.event_name == 'pull_request' && steps.trigger.outputs.should_release == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG_NAME: ${{ github.event.release.tag_name || inputs.tag }}
+          TAG_NAME: ${{ steps.trigger.outputs.tag_name }}
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          if ! git rev-parse "$TAG_NAME" >/dev/null 2>&1; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git tag "$TAG_NAME"
+            git push origin "$TAG_NAME"
+          fi
+          if ! gh release view "$TAG_NAME" >/dev/null 2>&1; then
+            node scripts/release-meta.cjs notes "$VERSION" > notes.md
+            gh release create "$TAG_NAME" --title "$TAG_NAME" --notes-file notes.md
+          fi
+      - name: Upload unsigned XPI and source archive
+        if: steps.trigger.outputs.should_release == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG_NAME: ${{ steps.trigger.outputs.tag_name }}
           XPI_NAME: ${{ steps.meta.outputs.xpi_name }}
           SOURCE_ZIP_NAME: ${{ steps.meta.outputs.source_zip_name }}
         run: gh release upload "$TAG_NAME" "$XPI_NAME" "$SOURCE_ZIP_NAME" --clobber
       - name: Sign unlisted XPI via AMO and publish updates.json
+        if: steps.trigger.outputs.should_release == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           AMO_JWT_ISSUER: ${{ secrets.AMO_JWT_ISSUER }}
           AMO_JWT_SECRET: ${{ secrets.AMO_JWT_SECRET }}
-          TAG_NAME: ${{ github.event.release.tag_name || inputs.tag }}
+          TAG_NAME: ${{ steps.trigger.outputs.tag_name }}
           SIGNED_XPI_NAME: ${{ steps.meta.outputs.signed_xpi_name }}
           REPO: ${{ github.repository }}
         run: |
