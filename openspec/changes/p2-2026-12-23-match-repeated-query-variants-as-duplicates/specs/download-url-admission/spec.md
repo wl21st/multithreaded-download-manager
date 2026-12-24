@@ -2,8 +2,26 @@
 
 ## ADDED Requirements
 
+### Requirement: Preserve the original incoming URL in both queue and history DB
+Whether normalization is enabled or disabled, admission, monitoring, and task editing SHALL NOT rewrite the incoming URL. Queued tasks SHALL persist it in `TaskData.submittedUrl`, initialize `TaskData.url` to it for downloads (and pause/resume before redirect), and history DB rows SHALL persist it in `DownloadHistoryEntry.url` and raw `urlKey`.
+
+#### Scenario: Download and pause/resume use the original incoming URL when normalization is enabled
+- **GIVEN** normalization is enabled
+- **WHEN** `https://a.com/dl?click=1?click=1` is admitted for download
+- **THEN** the queued task stores `submittedUrl` as `https://a.com/dl?click=1?click=1` and initializes `url` to `https://a.com/dl?click=1?click=1`
+- **AND** the download request (and pause/resume before any redirect) uses `https://a.com/dl?click=1?click=1`
+- **AND** its history DB record stores `url` as `https://a.com/dl?click=1?click=1` and `urlKey` as the raw key for `https://a.com/dl?click=1?click=1`
+- **AND** its history DB record stores `normalizedUrlKey` as the normalized key for `https://a.com/dl?click=1`
+
+#### Scenario: Download and pause/resume use the original incoming URL when normalization is disabled
+- **GIVEN** normalization is disabled
+- **WHEN** `https://a.com/dl?click=1?click=1` is admitted for download
+- **THEN** the queued task stores `submittedUrl` as `https://a.com/dl?click=1?click=1` and initializes `url` to `https://a.com/dl?click=1?click=1`
+- **AND** the download request (and pause/resume before any redirect) uses `https://a.com/dl?click=1?click=1`
+- **AND** its history DB record stores `url` as `https://a.com/dl?click=1?click=1` and `urlKey` as the raw key for `https://a.com/dl?click=1?click=1`
+
 ### Requirement: Compare normalized URL keys on both sides when normalization is enabled
-While repeated-query normalization is enabled, duplicate admission SHALL compare the normalized incoming URL with the normalized keys of retained tasks and persistent history (submitted and final URLs) by exact equality. This SHALL include records saved before this behavior existed, while normalization was disabled, or through history import. Stored task and history URLs SHALL NOT be rewritten.
+While repeated-query normalization is enabled, duplicate admission SHALL compare the normalized incoming URL with the normalized keys of retained tasks and persistent history (submitted and final URLs) by exact equality. This SHALL include records saved before this behavior existed, while normalization was disabled, or through history import. Incoming and stored task and history URLs SHALL NOT be rewritten.
 
 #### Scenario: Single-suffix URL is blocked by a compounded history record
 - **GIVEN** normalization is enabled
@@ -90,6 +108,7 @@ While repeated-query normalization is disabled, duplicate admission SHALL NOT no
 - **THEN** it is a duplicate
 
 #### Scenario: Records written while enabled are matched raw after disabling
-- **GIVEN** normalization was enabled when `https://a.com/dl?click=1?click=1` was downloaded and stored as `https://a.com/dl?click=1`
-- **WHEN** normalization is disabled and `https://a.com/dl?click=1?click=1` is submitted
+- **GIVEN** normalization was enabled when `https://a.com/dl?click=1?click=1` was downloaded and stored with its original URL `https://a.com/dl?click=1?click=1`
+- **WHEN** normalization is disabled and `https://a.com/dl?click=1` is submitted
 - **THEN** it is not a duplicate of that record
+- **AND** when `https://a.com/dl?click=1?click=1` is submitted while normalization is disabled, it is a duplicate of that record

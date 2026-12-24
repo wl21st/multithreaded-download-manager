@@ -9,6 +9,7 @@
 
 - [ ] 2.1 Add the optional `normalizeRepeatedQuery` provider to `DuplicateUrlGuard`, applied to candidate, snapshot, and in-flight keys and forwarded as `{ normalized }` to `findBlockingStatus`; verify tests G1–G9
 - [ ] 2.2 Wire the provider in `src/background/task.ts` to `S.normalizeRepeatedQueryUrls !== false`, and forward `normalized` in the `findBlockingStatus` adapter; verify tests I1–I6 and M1–M2
+- [ ] 2.3 Stop rewriting incoming URLs in `src/background/task.ts` (`admitTasks`, `isDuplicateUrl`, `editDataAdmitted`) and `src/background/monitor.ts`, and ensure `TaskData.submittedUrl` is always populated with and preserves the raw original incoming URL (and `TaskData.url` starts as that same raw URL for `MultithreadedTask.createConnection` downloads and pause/resume) in both modes; verify tests I4, I7, and R5
 
 ## 3. Persistent history
 
@@ -81,9 +82,10 @@ Legend: `S` = `https://a.com/dl?click=1` (single), `D` = `…?click=1?click=1` (
 | I1 | ON: seed history row `D` downloaded (simulated legacy), `createAdmitted(S)` | `duplicate`; no new history row |
 | I2 | ON: restored task `D` via `Task.create(data, id)` paused; `createAdmitted(S)` and `isDuplicateUrl(S)` | duplicate / true; restored task URL still `D` |
 | I3 | OFF: create `D`, then switch ON; `isDuplicateUrl(S)` | true (records written while OFF match after enabling) |
-| I4 | ON: create `T` (stored as `S`), switch OFF; `isDuplicateUrl(D)` | false |
+| I4 | ON: create `T` (stored as raw `T` with `normalizedUrlKey` = `S` key), switch OFF; `isDuplicateUrl(D)` / `isDuplicateUrl(T)` | false / true; task URL still `T` |
 | I5 | ON: history `D` `failed` only; `createAdmitted(S)` | created |
 | I6 | ON: `editTaskData(other, { url: S })` while restored task `D` active | `duplicate` |
+| I7 | ON and OFF: create task with `D` | queue task has `submittedUrl === D` and initial `url === D` (used for download and pause/resume before redirect); history DB row has `url === D`, raw `urlKey`, and `normalizedUrlKey === S` key |
 
 ### Monitor — `tests/unit/monitor-and-locales.test.ts` (new)
 
@@ -100,9 +102,9 @@ Legend: `S` = `https://a.com/dl?click=1` (single), `D` = `…?click=1?click=1` (
 | R2 | `download-history.test.ts` › "… and upgrades v1 databases" | currently checks the v1→v2 upgrade; must assert the v1→v3 upgrade, the new indexes, and the backfilled normalized keys |
 | R3 | `url-admission.test.ts` › `historySource.findBlockingStatus` fake | must record `lookupOpts.normalized` so G7 can assert it; existing assertions unchanged |
 | R4 | `background-rpc.test.ts` › "preserves repeated query suffixes … when normalization is off" | still valid (OFF: `isDuplicateUrl(S)` false); extend with I3 (switch ON → true) |
-| R5 | `background-rpc.test.ts` › "sanitizes repeated-? query suffixes …" | still valid; add an assertion that the history row has `normalizedUrlKey` equal to `urlKey` |
+| R5 | `background-rpc.test.ts` › "sanitizes repeated-? query suffixes …" | update to assert the original incoming URL is preserved for download/task/history (`urlKey` = raw key) while `normalizedUrlKey` is collapsed and duplicate matching still blocks repeated-query variants |
 
-No existing assertion changes its expected value. The current tests only cover the direction where the stored URL is already single, plus OFF-mode raw matching, and both stay correct. The bug direction (stored `D`, incoming `S`, ON) has no test today; I1–I3, G1, H7, and M1 add it.
+Except for `R5` (which previously expected ingress URL sanitization when ON), no existing assertion changes its expected value. The bug direction (stored `D`, incoming `S`, ON) has no test today; I1–I3, G1, H7, and M1 add it.
 
 ## Workflow follow-up
 
