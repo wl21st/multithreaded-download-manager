@@ -413,7 +413,7 @@ describe('src/background/monitor.ts', () => {
 			assert.deepEqual(await failedPromptPromise, { cancel: true })
 		})
 
-		it('sanitizes repeated-? query suffixes in direct and askForOptions monitor paths', async () => {
+		it('preserves original URLs while matching repeated-? query variants in direct and askForOptions monitor paths (M1)', async () => {
 			await localSettings.initialization
 			await Task.initialization
 			await webextEnv.setStorage({
@@ -435,14 +435,24 @@ describe('src/background/monitor.ts', () => {
 				}))
 				assert.deepEqual(res1, { cancel: true })
 				assert.equal((Task as any).list.length, 1)
-				assert.equal((Task as any).list[0].data.url, cleanUrl)
-				assert.equal((Task as any).list[0].data.submittedUrl, cleanUrl)
-				assert.ok(warnings.some(msg => msg.includes('Collapsed 1 repeated query suffix')))
+				assert.equal((Task as any).list[0].data.url, compoundedUrl)
+				assert.equal((Task as any).list[0].data.submittedUrl, compoundedUrl)
+				assert.equal(warnings.length, 0)
 
 				// Keep task active (network fails immediately in unit test environment)
 				;(Task as any).list[0].data.state = 'queued'
 
-				// askForOptions path deduplicates compounded URL against existing single-suffix task
+				// M1: direct path deduplicates single-suffix URL against existing compounded task
+				webextEnv.resetRecorded()
+				const directDupRes = await monitorDownloadListener(makeDetails({
+					requestId: 'req-direct-dup',
+					url: cleanUrl,
+				}))
+				assert.deepEqual(directDupRes, { cancel: true })
+				assert.equal((Task as any).list.length, 1)
+				assert.equal(recorded.notificationsCreateCalls.length, 1)
+
+				// askForOptions path deduplicates compounded URL against existing compounded task
 				await webextEnv.setStorage({ monitorDownloadType: 'askForOptions' })
 				webextEnv.resetRecorded()
 				const dupRes = await monitorDownloadListener(makeDetails({
@@ -453,9 +463,8 @@ describe('src/background/monitor.ts', () => {
 				assert.equal(recorded.windowsCreateCalls.length, 0)
 				assert.equal(recorded.notificationsCreateCalls.length, 1)
 
-				// askForOptions prompt receives sanitized URL when non-duplicate
+				// askForOptions prompt receives original incoming URL when non-duplicate
 				const newCompounded = 'https://example.com/dl/2?click=1?click=1'
-				const newClean = 'https://example.com/dl/2?click=1'
 				webextEnv.resetRecorded()
 				const promptPromise = monitorDownloadListener(makeDetails({
 					requestId: 'req-sanitize-prompt',
@@ -464,7 +473,7 @@ describe('src/background/monitor.ts', () => {
 				await new Promise(r => setTimeout(r, 10))
 				assert.equal(recorded.windowsCreateCalls.length, 1)
 				const popupUrl = new URL(recorded.windowsCreateCalls[0].url)
-				assert.equal(popupUrl.searchParams.get('url'), newClean)
+				assert.equal(popupUrl.searchParams.get('url'), newCompounded)
 				let onDisconnectCb: (() => void) | undefined
 				webextEnv.events.runtimeOnConnect.dispatch({
 					name: popupUrl.searchParams.get('portName')!,
@@ -479,7 +488,7 @@ describe('src/background/monitor.ts', () => {
 			}
 		})
 
-		it('keeps the original URLs in both monitor modes when normalization is off', async () => {
+		it('keeps the original URLs in both monitor modes when normalization is off (M2)', async () => {
 			await localSettings.initialization
 			await Task.initialization
 			webextEnv.resetRecorded()
@@ -488,10 +497,21 @@ describe('src/background/monitor.ts', () => {
 				monitorDownloadType: 'downloadDirectly',
 				monitorLinksWithoutRange: true,
 			})
-			const directUrl = 'https://example.com/dl/direct?click=1?click=1'
+			const directSingle = 'https://example.com/dl/direct?click=1'
+			const directUrl = `${directSingle}?click=1`
 			assert.deepEqual(await monitorDownloadListener(makeDetails({ url: directUrl })), { cancel: true })
 			assert.equal((Task as any).list[0].data.url, directUrl)
 			assert.equal((Task as any).list[0].data.submittedUrl, directUrl)
+
+			// M2: when OFF, single-suffix URL creates a new task alongside existing compounded task D
+			;(Task as any).list[0].data.state = 'queued'
+			assert.deepEqual(await monitorDownloadListener(makeDetails({
+				requestId: 'req-direct-off-single',
+				url: directSingle,
+			})), { cancel: true })
+			assert.equal((Task as any).list.length, 2)
+			assert.ok((Task as any).list.some((t: any) => t.data.url === directSingle))
+			assert.ok((Task as any).list.some((t: any) => t.data.url === directUrl))
 
 			await webextEnv.setStorage({ monitorDownloadType: 'askForOptions' })
 			const promptUrl = 'https://example.com/dl/prompt?click=1?click=1'

@@ -1,4 +1,5 @@
 import { remoteProxy } from '../util/webext/remote.js';
+import { collapseRepeatedQuerySuffixes } from './repeated-query-url-sanitizer.js';
 
 export async function closeWindow() {
 	if (!browser.windows /* Android */ ||
@@ -44,23 +45,31 @@ function normalizePercentEncoding(value: string) {
 	})
 }
 
-export function getURLMatchingKey(url?: string) {
+export interface URLMatchingKeyOptions {
+	normalizeRepeatedQuery?: boolean
+}
+
+export function getURLMatchingKey(url?: string, options?: URLMatchingKeyOptions) {
 	try {
 		const parsed = new URL((url || '').trim())
 		if (!isValidProtocol(parsed.protocol)) return undefined
 		parsed.hash = ''
 		parsed.pathname = normalizePercentEncoding(parsed.pathname)
 		parsed.search = parsed.search ? normalizePercentEncoding(parsed.search) : ''
+		if (options?.normalizeRepeatedQuery) {
+			return collapseRepeatedQuerySuffixes(parsed.href).url
+		}
 		return parsed.href
 	} catch { return undefined }
 }
 
 export function getTaskURLMatchingKeys(
 	data: { submittedUrl?: string; url?: string },
+	options?: URLMatchingKeyOptions,
 ): string[] {
 	const keys: string[] = []
 	for (const candidate of [data.submittedUrl, data.url]) {
-		const key = getURLMatchingKey(candidate)
+		const key = getURLMatchingKey(candidate, options)
 		if (key && !keys.includes(key)) keys.push(key)
 	}
 	return keys

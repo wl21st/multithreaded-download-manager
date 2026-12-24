@@ -2,6 +2,12 @@ name: CI
 
 on:
   pull_request:
+    types:
+      - opened
+      - synchronize
+      - reopened
+      - labeled
+      - unlabeled
   push:
     branches:
       - master
@@ -16,11 +22,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - name: Check release branch naming on version bump
-        if: github.event_name == 'pull_request'
+      - name: Check version and changelog on release label
+        if: github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'release')
         env:
           BASE_REF: ${{ github.base_ref }}
-          HEAD_REF: ${{ github.head_ref }}
         run: |
           git fetch --no-tags --depth=1 origin "$BASE_REF"
           read_version() {
@@ -30,21 +35,43 @@ jobs:
               process.stdout.write(m ? m[1] : "");
             '
           }
+          is_newer_version() {
+            node -e '
+              const [base, head] = process.argv.slice(1);
+              const re = /^(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})$/;
+              if (!re.test(base) || !re.test(head)) process.exit(1);
+              const a = base.split(".").map(Number);
+              const b = head.split(".").map(Number);
+              for (let i = 0; i < 3; i++) {
+                if (b[i] !== a[i]) process.exit(b[i] > a[i] ? 0 : 1);
+              }
+              process.exit(1);
+            ' "$1" "$2"
+          }
           BASE_VERSION=$(git show "origin/${BASE_REF}:src/manifest.cson" | read_version)
           HEAD_VERSION=$(read_version < src/manifest.cson)
-          if [ -n "$BASE_VERSION" ] && [ -n "$HEAD_VERSION" ] && [ "$BASE_VERSION" != "$HEAD_VERSION" ]; then
-            EXPECTED="release/v${HEAD_VERSION}"
-            if [ "$HEAD_REF" != "$EXPECTED" ]; then
-              echo "::error::PR bumps src/manifest.cson version from ${BASE_VERSION} to ${HEAD_VERSION}, but branch '${HEAD_REF}' must be named '${EXPECTED}' so release-pr.yml publishes and signs the release."
-              exit 1
-            fi
+          if [ -z "$HEAD_VERSION" ]; then
+            echo "::error::Could not read version from src/manifest.cson."
+            exit 1
           fi
+          if ! is_newer_version "$BASE_VERSION" "$HEAD_VERSION"; then
+            echo "::error::PR has label 'release', but src/manifest.cson version (${HEAD_VERSION}) must be strictly greater than ${BASE_REF} (${BASE_VERSION:-unknown})."
+            exit 1
+          fi
+          if git diff --quiet "origin/${BASE_REF}" HEAD -- CHANGELOG.md; then
+            echo "::error::PR has label 'release', but CHANGELOG.md was not updated compared to ${BASE_REF}."
+            exit 1
+          fi
+          echo "Release label check passed: version ${BASE_VERSION} -> ${HEAD_VERSION} and CHANGELOG.md updated."
       - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
           cache: npm
       - run: npm ci
       - run: npm run typecheck
+      - name: Verify CHANGELOG entry for release label
+        if: github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'release')
+        run: node scripts/release-meta.cjs check-changelog
       - name: Lint TypeScript
         run: npm run lint
       - run: npm test

@@ -19,6 +19,54 @@ export function formatUrlForLog(rawUrl: string): string {
 	}
 }
 
+export function collapseRepeatedQuerySuffixes(rawUrl: string): RepeatedQuerySanitizeResult {
+	const trimmed = rawUrl.trim()
+	if (!trimmed) {
+		return { url: rawUrl, changed: false, removedRepeats: 0 }
+	}
+
+	let parsed: URL
+	try {
+		parsed = new URL(trimmed)
+	} catch {
+		return { url: rawUrl, changed: false, removedRepeats: 0 }
+	}
+
+	if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+		return { url: rawUrl, changed: false, removedRepeats: 0 }
+	}
+
+	if (parsed.search.length < 2 || !parsed.search.startsWith('?')) {
+		return { url: rawUrl, changed: false, removedRepeats: 0 }
+	}
+
+	const segments = parsed.search.slice(1).split('?')
+	if (segments.length < 2) {
+		return { url: rawUrl, changed: false, removedRepeats: 0 }
+	}
+
+	let removedRepeats = 0
+	while (
+		segments.length >= 2 &&
+		segments[segments.length - 1] !== '' &&
+		segments[segments.length - 1] === segments[segments.length - 2]
+	) {
+		segments.pop()
+		removedRepeats++
+	}
+
+	if (removedRepeats === 0) {
+		return { url: rawUrl, changed: false, removedRepeats: 0 }
+	}
+
+	parsed.search = `?${segments.join('?')}`
+	return {
+		url: parsed.href,
+		changed: true,
+		removedRepeats,
+	}
+}
+
 /**
  * Standalone, keyword-agnostic sanitizer that collapses consecutive identical
  * non-empty `?`-delimited trailing query segments in HTTP(S) URLs.
@@ -29,56 +77,17 @@ export class RepeatedQueryUrlSanitizer {
 	) { }
 
 	sanitize(rawUrl: string): RepeatedQuerySanitizeResult {
-		const trimmed = rawUrl.trim()
-		if (!trimmed) {
-			return { url: rawUrl, changed: false, removedRepeats: 0 }
+		const result = collapseRepeatedQuerySuffixes(rawUrl)
+		if (!result.changed) {
+			return result
 		}
 
-		let parsed: URL
-		try {
-			parsed = new URL(trimmed)
-		} catch {
-			return { url: rawUrl, changed: false, removedRepeats: 0 }
-		}
+		const originalForLog = formatUrlForLog(rawUrl.trim())
+		const sanitizedForLog = formatUrlForLog(result.url)
+		const suffixLabel = result.removedRepeats === 1 ? 'suffix' : 'suffixes'
+		this.warn(`[MDM] Collapsed ${result.removedRepeats} repeated query ${suffixLabel} in URL: ${originalForLog} -> ${sanitizedForLog}`)
 
-		if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-			return { url: rawUrl, changed: false, removedRepeats: 0 }
-		}
-
-		if (parsed.search.length < 2 || !parsed.search.startsWith('?')) {
-			return { url: rawUrl, changed: false, removedRepeats: 0 }
-		}
-
-		const segments = parsed.search.slice(1).split('?')
-		if (segments.length < 2) {
-			return { url: rawUrl, changed: false, removedRepeats: 0 }
-		}
-
-		let removedRepeats = 0
-		while (
-			segments.length >= 2 &&
-			segments[segments.length - 1] !== '' &&
-			segments[segments.length - 1] === segments[segments.length - 2]
-		) {
-			segments.pop()
-			removedRepeats++
-		}
-
-		if (removedRepeats === 0) {
-			return { url: rawUrl, changed: false, removedRepeats: 0 }
-		}
-
-		const originalForLog = formatUrlForLog(parsed.href)
-		parsed.search = `?${segments.join('?')}`
-		const sanitizedForLog = formatUrlForLog(parsed.href)
-		const suffixLabel = removedRepeats === 1 ? 'suffix' : 'suffixes'
-		this.warn(`[MDM] Collapsed ${removedRepeats} repeated query ${suffixLabel} in URL: ${originalForLog} -> ${sanitizedForLog}`)
-
-		return {
-			url: parsed.href,
-			changed: true,
-			removedRepeats,
-		}
+		return result
 	}
 }
 

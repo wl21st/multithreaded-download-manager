@@ -2,6 +2,9 @@ name: Release PR
 
 on:
   pull_request:
+    branches:
+      - master
+      - main
     types:
       - closed
 
@@ -11,47 +14,11 @@ permissions:
   actions: write
 
 jobs:
-  prepare:
-    if: >-
-      github.event.pull_request.merged == true &&
-      contains(github.event.pull_request.labels.*.name, 'release') &&
-      !startsWith(github.event.pull_request.head.ref, 'release/')
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-          ref: master
-      - uses: actions/setup-node@v7
-        with:
-          node-version-file: .nvmrc
-          cache: npm
-      - run: npm ci
-      - id: prepare
-        run: node scripts/prepare-release.cjs
-      - name: Open release PR
-        if: steps.prepare.outputs.release == 'true'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_REPO: ${{ github.repository }}
-          VERSION: ${{ steps.prepare.outputs.version }}
-          BUMP: ${{ steps.prepare.outputs.bump }}
-        run: |
-          BRANCH="release/v${VERSION}"
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git checkout -b "$BRANCH"
-          git add CHANGELOG.md src/manifest.cson
-          git commit -m "chore(release): v${VERSION}"
-          git push origin "$BRANCH"
-          gh pr create --base master --head "$BRANCH" \
-            --title "chore(release): v${VERSION}" \
-            --body "Automated ${BUMP} release PR for v${VERSION}. Merging publishes the tag, the GitHub release, and the signed XPI."
-
   publish:
     if: >-
       github.event.pull_request.merged == true &&
-      startsWith(github.event.pull_request.head.ref, 'release/')
+      startsWith(github.event.pull_request.head.ref, 'release/') &&
+      !contains(github.event.pull_request.labels.*.name, 'release')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7

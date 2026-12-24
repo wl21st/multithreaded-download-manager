@@ -613,14 +613,16 @@ describe('BackgroundRemote & registerRemoteHandler / remoteProxy integration', (
 		assert.equal(editable.data.url, failedUrl)
 	})
 
-	it('sanitizes repeated-? query suffixes before duplicate admission, edit, and history storage', async () => {
+	it('preserves original incoming URLs while matching repeated-? query variants as duplicates when ON (R5, I1–I2, I4–I7)', async () => {
 		const warnings: string[] = []
 		const origWarn = console.warn
 		console.warn = (...args: unknown[]) => { warnings.push(args.map(String).join(' ')) }
 		try {
 			const cleanUrl = 'https://example.com/dl/1?submit=1'
 			const compoundedUrl = 'https://example.com/dl/1?submit=1?submit=1'
+			const tripleUrl = 'https://example.com/dl/1?submit=1?submit=1?submit=1'
 
+			// I7 (ON): queue task and history preserve raw incoming URL; normalizedUrlKey is collapsed
 			const created = await Task.createAdmitted({
 				...TaskData.default(),
 				url: compoundedUrl,
@@ -629,44 +631,127 @@ describe('BackgroundRemote & registerRemoteHandler / remoteProxy integration', (
 			assert.equal(created.outcome, 'created')
 			if (created.outcome !== 'created') return
 			const task = Task.get(created.taskId)!
-			assert.equal(task.data.url, cleanUrl)
-			assert.equal(task.data.submittedUrl, cleanUrl)
-			assert.ok(warnings.some(msg => msg.includes('Collapsed 1 repeated query suffix')))
+			assert.equal(task.data.url, compoundedUrl)
+			assert.equal(task.data.submittedUrl, compoundedUrl)
+			assert.equal(warnings.length, 0)
 
-			// Subsequent compounded submission matches the sanitized single-suffix task as duplicate
-			const dup = await Task.createAdmitted({
-				...TaskData.default(),
-				url: 'https://example.com/dl/1?submit=1?submit=1?submit=1',
-				state: 'paused',
-			})
-			assert.deepEqual(dup, { outcome: 'duplicate' })
+			const histRow = await DownloadHistory.getEntry(task.data.historyId!)
+			assert.equal(histRow?.url, compoundedUrl)
+			assert.equal(histRow?.urlKey, compoundedUrl)
+			assert.equal(histRow?.normalizedUrlKey, cleanUrl)
 
-			// isDuplicateUrl also sanitizes before checking
+			// Subsequent single and triple variants are duplicates
+			assert.deepEqual(await Task.createAdmitted({
+				...TaskData.default(), url: cleanUrl, state: 'paused',
+			}), { outcome: 'duplicate' })
+			assert.deepEqual(await Task.createAdmitted({
+				...TaskData.default(), url: tripleUrl, state: 'paused',
+			}), { outcome: 'duplicate' })
+
+			// isDuplicateUrl matches repeated-query variants
+			assert.equal(await Task.isDuplicateUrl({ url: cleanUrl }), true)
 			assert.equal(await Task.isDuplicateUrl({ url: compoundedUrl }), true)
 
-			// Editing another task to the compounded URL detects the duplicate
+			// Editing another task to the single or compounded URL detects the duplicate
 			const other = await Task.create({
 				...TaskData.default(),
 				url: 'https://example.com/dl/2',
 				state: 'paused',
 			})
-			const editDup = await backgroundRemote.editTaskData(other.id, { url: compoundedUrl })
+			const editDup = await backgroundRemote.editTaskData(other.id, { url: cleanUrl })
 			assert.deepEqual(editDup, { outcome: 'duplicate' })
 			assert.equal(other.data.url, 'https://example.com/dl/2')
 
-			// Editing to a new compounded URL stores the sanitized URL
-			const editClean = await backgroundRemote.editTaskData(other.id, {
+			// Editing to a new compounded URL preserves the original URL
+			const editRaw = await backgroundRemote.editTaskData(other.id, {
 				url: 'https://example.com/dl/3?click=1?click=1',
 			})
-			assert.deepEqual(editClean, { outcome: 'updated' })
-			assert.equal(other.data.url, 'https://example.com/dl/3?click=1')
-			assert.equal(other.data.submittedUrl, 'https://example.com/dl/3?click=1')
+			assert.deepEqual(editRaw, { outcome: 'updated' })
+			assert.equal(other.data.url, 'https://example.com/dl/3?click=1?click=1')
+			assert.equal(other.data.submittedUrl, 'https://example.com/dl/3?click=1?click=1')
+
+			// I1: seeded legacy downloaded history row D blocks S with no new row created
+			const legacyD = 'https://legacy.example/dl?click=1?click=1'
+			const legacyS = 'https://legacy.example/dl?click=1'
+			await DownloadHistory.addEntry({
+				urlKey: legacyD,
+				url: legacyD,
+				host: 'legacy.example',
+				filename: 'legacy.bin',
+				status: 'downloaded',
+				totalSize: 100,
+				createdDate: '2026-12-01T00:00:00.000Z',
+				updatedDate: '2026-12-01T00:01:00.000Z',
+				completedDate: '2026-12-01T00:01:00.000Z',
+				referrer: null,
+				imported: false,
+				importDate: null,
+			})
+			const beforeCount = (await DownloadHistory.query({})).total
+			assert.deepEqual(await Task.createAdmitted({
+				...TaskData.default(), url: legacyS, state: 'paused',
+			}), { outcome: 'duplicate' })
+			assert.equal((await DownloadHistory.query({})).total, beforeCount)
+
+			// I2 & I6: restored task D paused blocks S on admission, isDuplicateUrl, and editTaskData; URL stays D
+			const restoredD = 'https://restored.example/dl?click=1?click=1'
+			const restoredS = 'https://restored.example/dl?click=1'
+			const restored = await Task.create({
+				...TaskData.default(), url: restoredD, state: 'paused',
+			}, 9200)
+			assert.deepEqual(await Task.createAdmitted({
+				...TaskData.default(), url: restoredS, state: 'paused',
+			}), { outcome: 'duplicate' })
+			assert.equal(await Task.isDuplicateUrl({ url: restoredS }), true)
+			assert.deepEqual(await backgroundRemote.editTaskData(other.id, { url: restoredS }), { outcome: 'duplicate' })
+			assert.equal(restored.data.url, restoredD)
+
+			// I5: failed-only history D admits S
+			const failedD = 'https://failed-hist.example/dl?click=1?click=1'
+			const failedS = 'https://failed-hist.example/dl?click=1'
+			await DownloadHistory.addEntry({
+				urlKey: failedD,
+				url: failedD,
+				host: 'failed-hist.example',
+				filename: 'fail.bin',
+				status: 'failed',
+				totalSize: null,
+				createdDate: '2026-12-01T00:00:00.000Z',
+				updatedDate: '2026-12-01T00:01:00.000Z',
+				completedDate: null,
+				referrer: null,
+				imported: false,
+				importDate: null,
+			})
+			assert.equal((await Task.createAdmitted({
+				...TaskData.default(), url: failedS, state: 'paused',
+			})).outcome, 'created')
+
+			// I4: create T while ON (stored raw T), switch OFF -> D false, T true, URL still T
+			const tS = 'https://toggle.example/dl?click=1'
+			const tD = `${tS}?click=1`
+			const tT = `${tS}?click=1?click=1`
+			const createdT = await Task.createAdmitted({
+				...TaskData.default(), url: tT, state: 'paused',
+			})
+			assert.equal(createdT.outcome, 'created')
+			if (createdT.outcome !== 'created') return
+			const taskT = Task.get(createdT.taskId)!
+			assert.equal(taskT.data.url, tT)
+			await webextEnv.setStorage({ normalizeRepeatedQueryUrls: false })
+			try {
+				assert.equal(await Task.isDuplicateUrl({ url: tD }), false)
+				assert.equal(await Task.isDuplicateUrl({ url: tT }), true)
+				assert.equal(taskT.data.url, tT)
+			} finally {
+				await webextEnv.setStorage({ normalizeRepeatedQueryUrls: true })
+			}
 		} finally {
 			console.warn = origWarn
 		}
 	})
 
-	it('preserves repeated query suffixes for admission, history, and edits when normalization is off', async () => {
+	it('preserves repeated query suffixes for admission, history, and edits when normalization is off (R4, I3, I7)', async () => {
 		await webextEnv.setStorage({ normalizeRepeatedQueryUrls: false })
 		try {
 			const single = 'https://example.com/dl/1?click=1'
@@ -683,7 +768,15 @@ describe('BackgroundRemote & registerRemoteHandler / remoteProxy integration', (
 			const history = await backgroundRemote.queryDownloadHistory({})
 			assert.ok(history)
 			const rows = await backgroundRemote.getDownloadHistoryByIds(history.allIds)
-			assert.ok(rows?.some(row => row.url === repeated))
+			const matchingRow = rows?.find(row => row.url === repeated)
+			assert.ok(matchingRow)
+			assert.equal(matchingRow?.urlKey, repeated)
+			assert.equal(matchingRow?.normalizedUrlKey, single)
+
+			// I3: switching ON matches the record written while OFF
+			await webextEnv.setStorage({ normalizeRepeatedQueryUrls: true })
+			assert.equal(await Task.isDuplicateUrl({ url: single }), true)
+			await webextEnv.setStorage({ normalizeRepeatedQueryUrls: false })
 
 			const edited = 'https://example.com/dl/2?submit=1?submit=1'
 			assert.deepEqual(await backgroundRemote.editTaskData(task.id, { url: edited }), { outcome: 'updated' })
