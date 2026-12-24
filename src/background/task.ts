@@ -100,7 +100,10 @@ export abstract class Task<Data extends TaskData = TaskData> {
 			}
 		}
 		try {
-			await DownloadHistory.reconcileOrphanedActiveEntries(activeHistoryIds)
+			const reconciled = await DownloadHistory.reconcileOrphanedActiveEntries(activeHistoryIds)
+			if (reconciled > 0) {
+				console.warn(`Marked ${reconciled} orphaned active download history entries as failed`)
+			}
 		} catch (error) {
 			console.error('Failed to reconcile orphaned download history entries:', error)
 		}
