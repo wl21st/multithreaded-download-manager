@@ -92,6 +92,18 @@ export abstract class Task<Data extends TaskData = TaskData> {
 		for (const constructor of Task.typeMap.values()) {
 			constructor.onTasksRestored?.()
 		}
+
+		const activeHistoryIds = new Set<number>()
+		for (const task of Task.list) {
+			if (task.data.historyId !== undefined && task.data.state !== 'failed') {
+				activeHistoryIds.add(task.data.historyId)
+			}
+		}
+		try {
+			await DownloadHistory.reconcileOrphanedActiveEntries(activeHistoryIds)
+		} catch (error) {
+			console.error('Failed to reconcile orphaned download history entries:', error)
+		}
 	})()
 
 	readonly id!: number
@@ -284,7 +296,10 @@ export abstract class Task<Data extends TaskData = TaskData> {
 				this.historySyncFailed = false
 				return
 			}
-			const updated = await DownloadHistory.syncTaskUpdate(this.data.historyId, snapshot, patch)
+			const effectivePatch: Partial<TaskData> = this.historySyncFailed
+				? { ...patch, state: snapshot.state }
+				: patch
+			const updated = await DownloadHistory.syncTaskUpdate(this.data.historyId, snapshot, effectivePatch)
 			if (!updated && snapshot.state === 'completed') {
 				const historyId = await DownloadHistory.seedFromTask(snapshot)
 				if (historyId !== undefined) {

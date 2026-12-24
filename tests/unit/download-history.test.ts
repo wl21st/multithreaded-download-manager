@@ -645,4 +645,110 @@ describe('src/background/download-history.ts (DownloadHistoryStore)', () => {
 			indexedDB.deleteDatabase(v2DbName)
 		}
 	})
+
+	it('repairs stale active history rows when removing a failed task without overwriting downloaded or already-failed rows', async () => {
+		const base = {
+			host: 'cdn.example',
+			filename: 'file.bin',
+			totalSize: null,
+			createdDate: '2026-12-01T10:00:00.000Z',
+			updatedDate: '2026-12-01T10:00:00.000Z',
+			completedDate: null,
+			referrer: null,
+			imported: false,
+			importDate: null,
+		}
+		const staleDownloadingId = await store.addEntry({
+			...base,
+			urlKey: 'https://cdn.example/stale-dl.bin',
+			url: 'https://cdn.example/stale-dl.bin',
+			status: 'downloading',
+		})
+		const alreadyFailedId = await store.addEntry({
+			...base,
+			urlKey: 'https://cdn.example/already-failed.bin',
+			url: 'https://cdn.example/already-failed.bin',
+			status: 'failed',
+		})
+		const downloadedId = await store.addEntry({
+			...base,
+			urlKey: 'https://cdn.example/done.bin',
+			url: 'https://cdn.example/done.bin',
+			status: 'downloaded',
+			completedDate: '2026-12-01T10:05:00.000Z',
+		})
+
+		await store.markIncompleteRemovedAsFailed(staleDownloadingId, 'failed')
+		await store.markIncompleteRemovedAsFailed(alreadyFailedId, 'failed')
+		await store.markIncompleteRemovedAsFailed(downloadedId, 'failed')
+
+		assert.equal((await store.getEntry(staleDownloadingId))?.status, 'failed')
+		assert.equal((await store.getEntry(alreadyFailedId))?.status, 'failed')
+		assert.equal((await store.getEntry(alreadyFailedId))?.updatedDate, '2026-12-01T10:00:00.000Z')
+		assert.equal((await store.getEntry(downloadedId))?.status, 'downloaded')
+		assert.equal(await store.findBlockingHistoryStatus(['https://cdn.example/stale-dl.bin']), undefined)
+	})
+
+	it('reconciles orphaned active native history entries while keeping active, imported, and downloaded rows', async () => {
+		const base = {
+			host: 'cdn.example',
+			filename: 'file.bin',
+			totalSize: null,
+			createdDate: '2026-12-01T10:00:00.000Z',
+			updatedDate: '2026-12-01T10:00:00.000Z',
+			completedDate: null,
+			referrer: null,
+			imported: false,
+			importDate: null,
+		}
+		const orphanQueuedId = await store.addEntry({
+			...base,
+			urlKey: 'https://cdn.example/orphan-q.bin',
+			url: 'https://cdn.example/orphan-q.bin',
+			status: 'queued',
+		})
+		const orphanDownloadingId = await store.addEntry({
+			...base,
+			urlKey: 'https://cdn.example/orphan-d.bin',
+			url: 'https://cdn.example/orphan-d.bin',
+			status: 'downloading',
+		})
+		const orphanPausedId = await store.addEntry({
+			...base,
+			urlKey: 'https://cdn.example/orphan-p.bin',
+			url: 'https://cdn.example/orphan-p.bin',
+			status: 'paused',
+		})
+		const livePausedId = await store.addEntry({
+			...base,
+			urlKey: 'https://cdn.example/live-p.bin',
+			url: 'https://cdn.example/live-p.bin',
+			status: 'paused',
+		})
+		const importedPausedId = await store.addEntry({
+			...base,
+			urlKey: 'https://cdn.example/imported-p.bin',
+			url: 'https://cdn.example/imported-p.bin',
+			status: 'paused',
+			imported: true,
+			importDate: '2026-12-01T10:00:00.000Z',
+		})
+		const downloadedId = await store.addEntry({
+			...base,
+			urlKey: 'https://cdn.example/done.bin',
+			url: 'https://cdn.example/done.bin',
+			status: 'downloaded',
+			completedDate: '2026-12-01T10:05:00.000Z',
+		})
+
+		const reconciled = await store.reconcileOrphanedActiveEntries(new Set([livePausedId]))
+		assert.equal(reconciled, 3)
+
+		assert.equal((await store.getEntry(orphanQueuedId))?.status, 'failed')
+		assert.equal((await store.getEntry(orphanDownloadingId))?.status, 'failed')
+		assert.equal((await store.getEntry(orphanPausedId))?.status, 'failed')
+		assert.equal((await store.getEntry(livePausedId))?.status, 'paused')
+		assert.equal((await store.getEntry(importedPausedId))?.status, 'paused')
+		assert.equal((await store.getEntry(downloadedId))?.status, 'downloaded')
+	})
 })

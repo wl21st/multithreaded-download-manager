@@ -478,11 +478,50 @@ export class DownloadHistoryStore {
 		historyId: number,
 		currentState: DownloadState,
 	): Promise<void> {
-		if (currentState === 'completed' || currentState === 'failed') return
-		await this.trackWrite(this.updateEntry(historyId, {
-			status: 'failed',
-			updatedDate: new Date().toISOString(),
-		}))
+		if (currentState === 'completed') return
+		await this.trackWrite((async () => {
+			const db = await this.openDatabase()
+			const tx = db.transaction(DOWNLOAD_HISTORY_STORE_NAME, 'readwrite')
+			const store = tx.objectStore(DOWNLOAD_HISTORY_STORE_NAME)
+			const existing = await idbRequest<StoredHistoryEntry | undefined>(store.get(historyId))
+			if (!existing || existing.status === 'downloaded' || existing.status === 'failed') {
+				await idbTransaction(tx)
+				return
+			}
+			existing.status = 'failed'
+			existing.updatedDate = new Date().toISOString()
+			await Promise.all([idbTransaction(tx), idbRequest(store.put(existing))])
+		})())
+	}
+
+	async reconcileOrphanedActiveEntries(
+		activeHistoryIds: ReadonlySet<number>,
+	): Promise<number> {
+		await this.flushPendingWrites()
+		return this.trackWrite((async () => {
+			const db = await this.openDatabase()
+			const tx = db.transaction(DOWNLOAD_HISTORY_STORE_NAME, 'readwrite')
+			const store = tx.objectStore(DOWNLOAD_HISTORY_STORE_NAME)
+			const statusIndex = store.index(DOWNLOAD_HISTORY_INDEXES.byStatus)
+			const nowIso = new Date().toISOString()
+			let updated = 0
+
+			for (const status of ['queued', 'downloading', 'paused'] as const) {
+				for await (const cursor of idbCursorRequest(
+					statusIndex.openCursor(status) as IDBRequest<IDBCursorWithValue | null>,
+				)) {
+					const row = cursor.value as StoredHistoryEntry
+					if (row.imported || activeHistoryIds.has(row.id)) continue
+					row.status = 'failed'
+					row.updatedDate = nowIso
+					cursor.update(row)
+					updated++
+				}
+			}
+
+			await idbTransaction(tx)
+			return updated
+		})())
 	}
 
 	private async computeUrlCounts(store: IDBObjectStore): Promise<Map<string, number>> {
