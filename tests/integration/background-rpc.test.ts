@@ -238,8 +238,6 @@ describe('BackgroundRemote & registerRemoteHandler / remoteProxy integration', (
 			...TaskData.default(), url: stuckFailedURL, state: 'paused',
 		})).outcome, 'duplicate')
 		stuckFailed.remove()
-		await DownloadHistory.flushPendingWrites()
-		await new Promise(r => setTimeout(r, 10))
 		assert.equal((await DownloadHistory.getEntry(stuckHistoryId))?.status, 'failed')
 		assert.equal((await Task.createAdmitted({
 			...TaskData.default(), url: stuckFailedURL, state: 'paused',
@@ -578,6 +576,30 @@ describe('BackgroundRemote & registerRemoteHandler / remoteProxy integration', (
 			}), { outcome: 'duplicate' })
 		} finally {
 			DownloadHistory.recordTaskCreated = origRecordCreated
+			DownloadHistory.syncTaskUpdate = origSyncUpdate
+			console.error = origError
+		}
+	})
+
+	it('converges history state on the next sync after a transient write failure', async () => {
+		const origSyncUpdate = DownloadHistory.syncTaskUpdate.bind(DownloadHistory)
+		const origError = console.error
+		console.error = () => { }
+		try {
+			const url = 'https://persist.example/converge.zip'
+			const task = await Task.create({ ...TaskData.default(), url, state: 'downloading' })
+			const historyId = task.data.historyId!
+			DownloadHistory.syncTaskUpdate = async () => { throw new Error('sync write failed') }
+			;(task as any).update({ state: 'failed', error: 'err' })
+			await DownloadHistory.flushPendingWrites()
+			assert.equal((await DownloadHistory.getEntry(historyId))?.status, 'downloading')
+
+			DownloadHistory.syncTaskUpdate = origSyncUpdate
+			;(task as any).update({ filename: 'converged.zip' })
+			await DownloadHistory.flushPendingWrites()
+			assert.equal((await DownloadHistory.getEntry(historyId))?.status, 'failed')
+			task.remove()
+		} finally {
 			DownloadHistory.syncTaskUpdate = origSyncUpdate
 			console.error = origError
 		}

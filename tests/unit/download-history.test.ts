@@ -751,4 +751,39 @@ describe('src/background/download-history.ts (DownloadHistoryStore)', () => {
 		assert.equal((await store.getEntry(importedPausedId))?.status, 'paused')
 		assert.equal((await store.getEntry(downloadedId))?.status, 'downloaded')
 	})
+
+	it('does not bump updatedDate or count rows when reconcile has nothing to repair', async () => {
+		const base = {
+			host: 'cdn.example', filename: 'file.bin', totalSize: null,
+			createdDate: '2026-12-01T10:00:00.000Z', updatedDate: '2026-12-01T10:00:00.000Z',
+			completedDate: null, referrer: null, imported: false, importDate: null,
+		}
+		const liveId = await store.addEntry({
+			...base, urlKey: 'https://cdn.example/live.bin', url: 'https://cdn.example/live.bin', status: 'downloading',
+		})
+		const failedId = await store.addEntry({
+			...base, urlKey: 'https://cdn.example/f.bin', url: 'https://cdn.example/f.bin', status: 'failed',
+		})
+		assert.equal(await store.reconcileOrphanedActiveEntries(new Set([liveId])), 0)
+		assert.equal((await store.getEntry(liveId))?.status, 'downloading')
+		assert.equal((await store.getEntry(liveId))?.updatedDate, base.updatedDate)
+		assert.equal((await store.getEntry(failedId))?.updatedDate, base.updatedDate)
+		assert.equal(await store.reconcileOrphanedActiveEntries(new Set()), 1)
+		assert.equal(await store.reconcileOrphanedActiveEntries(new Set()), 0)
+	})
+
+	it('markIncompleteRemovedAsFailed ignores completed state and missing rows', async () => {
+		const base = {
+			host: 'cdn.example', filename: 'file.bin', totalSize: null,
+			createdDate: '2026-12-01T10:00:00.000Z', updatedDate: '2026-12-01T10:00:00.000Z',
+			completedDate: null, referrer: null, imported: false, importDate: null,
+		}
+		const id = await store.addEntry({
+			...base, urlKey: 'https://cdn.example/c.bin', url: 'https://cdn.example/c.bin', status: 'downloading',
+		})
+		await store.markIncompleteRemovedAsFailed(id, 'completed')
+		assert.equal((await store.getEntry(id))?.status, 'downloading')
+		await store.markIncompleteRemovedAsFailed(999999, 'paused')
+		assert.equal(await store.getEntry(999999), undefined)
+	})
 })
