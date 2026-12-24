@@ -226,6 +226,25 @@ describe('BackgroundRemote & registerRemoteHandler / remoteProxy integration', (
 			...TaskData.default(), url: removableURL, state: 'paused',
 		})).outcome, 'created')
 
+		// Removing a failed task whose history row stayed stuck in a blocking status repairs it
+		const stuckFailedURL = 'https://example.com/stuck-failed-history.zip'
+		const stuckFailed = await Task.create({
+			...TaskData.default(), url: stuckFailedURL, state: 'downloading',
+		})
+		const stuckHistoryId = stuckFailed.data.historyId!
+		;(stuckFailed.data as any).state = 'failed'
+		assert.equal((await DownloadHistory.getEntry(stuckHistoryId))?.status, 'downloading')
+		assert.equal((await Task.createAdmitted({
+			...TaskData.default(), url: stuckFailedURL, state: 'paused',
+		})).outcome, 'duplicate')
+		stuckFailed.remove()
+		await DownloadHistory.flushPendingWrites()
+		await new Promise(r => setTimeout(r, 10))
+		assert.equal((await DownloadHistory.getEntry(stuckHistoryId))?.status, 'failed')
+		assert.equal((await Task.createAdmitted({
+			...TaskData.default(), url: stuckFailedURL, state: 'paused',
+		})).outcome, 'created')
+
 		const restoredDuplicate = await Task.create({
 			...TaskData.default(), url: concurrentURL, state: 'paused',
 		}, 9100)
