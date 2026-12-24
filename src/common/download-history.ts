@@ -46,8 +46,10 @@ export type DownloadHistoryDuplicateFilter = 'all' | 'deduplicated' | 'duplicate
 export interface DownloadHistoryEntry {
 	id: number
 	urlKey: string
+	normalizedUrlKey?: string
 	url: string
 	finalUrlKey?: string | null
+	normalizedFinalUrlKey?: string | null
 	finalUrl?: string | null
 	host: string
 	filename: string
@@ -345,6 +347,7 @@ export function parseHistoryCsv(
 			invalid++
 			continue
 		}
+		const normalizedUrlKey = getURLMatchingKey(rawUrl, { normalizeRepeatedQuery: true }) ?? urlKey
 
 		const status = normalizeHistoryStatus(statusIdx !== -1 ? row[statusIdx] : undefined) ?? 'downloaded'
 		const rawFilename = filenameIdx !== -1 ? (row[filenameIdx] ?? '').trim() : ''
@@ -357,6 +360,7 @@ export function parseHistoryCsv(
 
 		records.push({
 			urlKey,
+			normalizedUrlKey,
 			url: rawUrl,
 			host: getHistoryHostFromUrlKey(urlKey),
 			filename: rawFilename,

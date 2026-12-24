@@ -2,26 +2,26 @@
 
 ## 1. Normalized URL matching keys
 
-- [ ] 1.1 Extract a pure, non-logging `collapseRepeatedQuerySuffixes` from `RepeatedQueryUrlSanitizer`; verify tests U1–U3 and that existing sanitizer tests pass unchanged
-- [ ] 1.2 Add a `normalizeRepeatedQuery` option to `getURLMatchingKey`/`getTaskURLMatchingKeys` (default false); verify tests C1–C6
+- [x] 1.1 Extract a pure, non-logging `collapseRepeatedQuerySuffixes` from `RepeatedQueryUrlSanitizer`; verify tests U1–U3 and that existing sanitizer tests pass unchanged
+- [x] 1.2 Add a `normalizeRepeatedQuery` option to `getURLMatchingKey`/`getTaskURLMatchingKeys` (default false); verify tests C1–C6
 
 ## 2. Admission guard and retained tasks
 
-- [ ] 2.1 Add the optional `normalizeRepeatedQuery` provider to `DuplicateUrlGuard`, applied to candidate, snapshot, and in-flight keys and forwarded as `{ normalized }` to `findBlockingStatus`; verify tests G1–G9
-- [ ] 2.2 Wire the provider in `src/background/task.ts` to `S.normalizeRepeatedQueryUrls !== false`, and forward `normalized` in the `findBlockingStatus` adapter; verify tests I1–I6 and M1–M2
-- [ ] 2.3 Stop rewriting incoming URLs in `src/background/task.ts` (`admitTasks`, `isDuplicateUrl`, `editDataAdmitted`) and `src/background/monitor.ts`, and ensure `TaskData.submittedUrl` is always populated with and preserves the raw original incoming URL (and `TaskData.url` starts as that same raw URL for `MultithreadedTask.createConnection` downloads and pause/resume) in both modes; verify tests I4, I7, and R5
+- [x] 2.1 Add the optional `normalizeRepeatedQuery` provider to `DuplicateUrlGuard`, applied to candidate, snapshot, and in-flight keys and forwarded as `{ normalized }` to `findBlockingStatus`; verify tests G1–G9
+- [x] 2.2 Wire the provider in `src/background/task.ts` to `S.normalizeRepeatedQueryUrls !== false`, and forward `normalized` in the `findBlockingStatus` adapter; verify tests I1–I6 and M1–M2
+- [x] 2.3 Stop rewriting incoming URLs in `src/background/task.ts` (`admitTasks`, `isDuplicateUrl`, `editDataAdmitted`) and `src/background/monitor.ts`, and ensure `TaskData.submittedUrl` is always populated with and preserves the raw original incoming URL (and `TaskData.url` starts as that same raw URL for `MultithreadedTask.createConnection` downloads and pause/resume) in both modes; verify tests I4, I7, and R5
 
 ## 3. Persistent history
 
-- [ ] 3.1 Add the `normalizedUrlKey`/`normalizedFinalUrlKey` fields and `by_normalizedUrlKey_status`/`by_normalizedFinalUrlKey_status` indexes, and fill them in `toStoredRecord`, `buildRecordFromTask`, the task-sync URL patch, and the CSV import builder; verify tests H1–H4 and H9
-- [ ] 3.2 Bump `DOWNLOAD_HISTORY_DB_VERSION` to 3 with a cursor backfill; verify tests H5–H6 and revised test R2
-- [ ] 3.3 Make `findBlockingHistoryStatus`/`hasDownloaded` use the normalized indexes when `normalized` is set; verify tests H7–H8 and H10
+- [x] 3.1 Add the `normalizedUrlKey`/`normalizedFinalUrlKey` fields and `by_normalizedUrlKey_status`/`by_normalizedFinalUrlKey_status` indexes, and fill them in `toStoredRecord`, `buildRecordFromTask`, the task-sync URL patch, and the CSV import builder; verify tests H1–H4 and H9
+- [x] 3.2 Bump `DOWNLOAD_HISTORY_DB_VERSION` to 3 with a cursor backfill; verify tests H5–H6 and revised test R2
+- [x] 3.3 Make `findBlockingHistoryStatus`/`hasDownloaded` use the normalized indexes when `normalized` is set; verify tests H7–H8 and H10
 
 ## 4. Docs and integration checks
 
-- [ ] 4.1 Add a CHANGELOG `Unreleased` entry (symmetric normalized matching; history DB v3, which older builds can't open); verify the entry is present under `## [Unreleased]`
-- [ ] 4.2 Run `npm run typecheck`, `npm run lint`, `npm test`, `npm run lint:ext`; verify all pass
-- [ ] 4.3 Run `openspec validate p2-2026-12-23-match-repeated-query-variants-as-duplicates --strict`; verify it passes
+- [x] 4.1 Add a CHANGELOG `Unreleased` entry (symmetric normalized matching; history DB v3, which older builds can't open); verify the entry is present under `## [Unreleased]`
+- [x] 4.2 Run `npm run typecheck`, `npm run lint`, `npm test`, `npm run lint:ext`; verify all pass
+- [x] 4.3 Run `openspec validate p2-2026-12-23-match-repeated-query-variants-as-duplicates --strict`; verify it passes
 
 ## Test coverage
 

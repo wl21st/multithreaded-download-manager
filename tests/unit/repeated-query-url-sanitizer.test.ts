@@ -1,6 +1,9 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { RepeatedQueryUrlSanitizer } from '../../src/common/repeated-query-url-sanitizer.js'
+import {
+	RepeatedQueryUrlSanitizer,
+	collapseRepeatedQuerySuffixes,
+} from '../../src/common/repeated-query-url-sanitizer.js'
 
 describe('RepeatedQueryUrlSanitizer', () => {
 	it('collapses repeated trailing ?-delimited query segments generically', () => {
@@ -134,5 +137,62 @@ describe('RepeatedQueryUrlSanitizer', () => {
 			removedRepeats: 1,
 		})
 		assert.equal(warnings.length, 1)
+	})
+
+	it('collapseRepeatedQuerySuffixes matches sanitize() without invoking logger (U1–U3)', () => {
+		const warnings: string[] = []
+		const origWarn = console.warn
+		console.warn = (...args: unknown[]) => { warnings.push(args.map(String).join(' ')) }
+		try {
+			const sanitizer = new RepeatedQueryUrlSanitizer(message => warnings.push(message))
+			// U1: repeated trailing segments and hash fragments
+			for (const input of [
+				'https://a.com/dl?click=1?click=1',
+				'https://a.com/dl?click=1?click=1?click=1',
+				'https://a.com/dl?id=42?submit=1?submit=1',
+				'https://a.com/dl?click=1?click=1#frag',
+			]) {
+				const pure = collapseRepeatedQuerySuffixes(input)
+				const logged = sanitizer.sanitize(input)
+				assert.deepEqual(pure, logged)
+				assert.equal(pure.changed, true)
+			}
+			// Clear warnings from sanitizer calls, then verify pure helper never logs
+			warnings.length = 0
+			assert.deepEqual(collapseRepeatedQuerySuffixes('https://a.com/dl?click=1?click=1'), {
+				url: 'https://a.com/dl?click=1',
+				changed: true,
+				removedRepeats: 1,
+			})
+			assert.equal(warnings.length, 0)
+
+			// U2: non-identical, non-trailing, ampersand, and nested queries unchanged
+			for (const input of [
+				'https://a.com/dl?a?b?a',
+				'https://a.com/dl?click=1?click=2',
+				'https://a.com/dl?tag=a&tag=a',
+				'https://a.com/dl?next=https://x/f?a=1',
+			]) {
+				assert.deepEqual(collapseRepeatedQuerySuffixes(input), {
+					url: input,
+					changed: false,
+					removedRepeats: 0,
+				})
+			}
+
+			// U3: non-HTTP(S), unparseable, and whitespace-padded URLs match sanitize()
+			for (const input of [
+				'ftp://example.com/file.zip?click=1?click=1',
+				'data:text/plain,hello?click=1?click=1',
+				'not a url',
+				'  https://a.com/dl?click=1?click=1  ',
+			]) {
+				const pure = collapseRepeatedQuerySuffixes(input)
+				warnings.length = 0
+				assert.deepEqual(pure, sanitizer.sanitize(input))
+			}
+		} finally {
+			console.warn = origWarn
+		}
 	})
 })

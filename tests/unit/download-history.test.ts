@@ -185,6 +185,7 @@ describe('src/background/download-history.ts (DownloadHistoryStore)', () => {
 
 	it('creates the object store with autoIncrement id and all lean secondary indexes', async () => {
 		const db = await store.init()
+		assert.equal(db.version, 3)
 		assert.ok(db.objectStoreNames.contains(DOWNLOAD_HISTORY_STORE_NAME))
 		const tx = db.transaction(DOWNLOAD_HISTORY_STORE_NAME, 'readonly')
 		const os = tx.objectStore(DOWNLOAD_HISTORY_STORE_NAME)
@@ -194,6 +195,8 @@ describe('src/background/download-history.ts (DownloadHistoryStore)', () => {
 			assert.ok(os.indexNames.contains(indexName), `missing index ${indexName}`)
 		}
 		assert.deepEqual(os.index(DOWNLOAD_HISTORY_INDEXES.byUrlKeyStatus).keyPath, ['urlKey', 'status'])
+		assert.deepEqual(os.index(DOWNLOAD_HISTORY_INDEXES.byNormalizedUrlKeyStatus).keyPath, ['normalizedUrlKey', 'status'])
+		assert.deepEqual(os.index(DOWNLOAD_HISTORY_INDEXES.byNormalizedFinalUrlKeyStatus).keyPath, ['normalizedFinalUrlKey', 'status'])
 	})
 
 	it('retains multiple rows per URL so override failure never erases prior downloaded record', async () => {
@@ -349,7 +352,7 @@ describe('src/background/download-history.ts (DownloadHistoryStore)', () => {
 		assert.equal(searchFinal.total, 1)
 		assert.equal(searchFinal.items[0].id, id)
 
-		// v1 -> v2 upgrade creates by_finalUrlKey_status without losing existing rows
+		// v1 -> v3 upgrade creates finalUrlKey and normalized indexes and backfills existing rows (R2, H6)
 		const upgradeDbName = `download_history_v1_${Date.now()}_${Math.random().toString(36).slice(2)}`
 		try {
 			await new Promise<void>((resolve, reject) => {
@@ -367,7 +370,8 @@ describe('src/background/download-history.ts (DownloadHistoryStore)', () => {
 				req.onsuccess = () => {
 					const db = req.result
 					const tx = db.transaction(DOWNLOAD_HISTORY_STORE_NAME, 'readwrite')
-					tx.objectStore(DOWNLOAD_HISTORY_STORE_NAME).add({
+					const os = tx.objectStore(DOWNLOAD_HISTORY_STORE_NAME)
+					os.add({
 						urlKey: 'https://v1.example/a.zip',
 						url: 'https://v1.example/a.zip',
 						host: 'v1.example',
@@ -382,6 +386,21 @@ describe('src/background/download-history.ts (DownloadHistoryStore)', () => {
 						importDate: null,
 						importedIndex: 0,
 					})
+					os.add({
+						urlKey: 'https://v1.example/dl?click=1?click=1',
+						url: 'https://v1.example/dl?click=1?click=1',
+						host: 'v1.example',
+						filename: 'dl.zip',
+						status: 'downloaded',
+						totalSize: 200,
+						createdDate: '2026-12-01T00:00:00.000Z',
+						updatedDate: '2026-12-01T00:02:00.000Z',
+						completedDate: '2026-12-01T00:02:00.000Z',
+						referrer: null,
+						imported: false,
+						importDate: null,
+						importedIndex: 0,
+					})
 					tx.oncomplete = () => { db.close(); resolve() }
 					tx.onerror = () => reject(tx.error)
 				}
@@ -391,10 +410,15 @@ describe('src/background/download-history.ts (DownloadHistoryStore)', () => {
 			const upgraded = new DownloadHistoryStore(upgradeDbName)
 			try {
 				const db = await upgraded.init()
+				assert.equal(db.version, 3)
 				const os = db.transaction(DOWNLOAD_HISTORY_STORE_NAME, 'readonly')
 					.objectStore(DOWNLOAD_HISTORY_STORE_NAME)
 				assert.ok(os.indexNames.contains(DOWNLOAD_HISTORY_INDEXES.byFinalUrlKeyStatus))
+				assert.ok(os.indexNames.contains(DOWNLOAD_HISTORY_INDEXES.byNormalizedUrlKeyStatus))
+				assert.ok(os.indexNames.contains(DOWNLOAD_HISTORY_INDEXES.byNormalizedFinalUrlKeyStatus))
 				assert.equal(await upgraded.hasDownloaded('https://v1.example/a.zip'), true)
+				assert.equal(await upgraded.hasDownloaded('https://v1.example/dl?click=1'), false)
+				assert.equal(await upgraded.hasDownloaded('https://v1.example/dl?click=1', { normalized: true }), true)
 			} finally {
 				upgraded.close()
 			}
@@ -441,5 +465,184 @@ describe('src/background/download-history.ts (DownloadHistoryStore)', () => {
 		void store.markIncompleteRemovedAsFailed(ids.get('queued')!, 'queued')
 		assert.equal(await store.findBlockingHistoryStatus(['https://status.example/queued.bin']), undefined)
 		assert.equal((await store.getEntry(ids.get('queued')!))?.status, 'failed')
+	})
+
+	it('stores normalizedUrlKey/normalizedFinalUrlKey on all writes, upgrades v2->v3, and queries normalized indexes (H1–H5, H7–H8, H10)', async () => {
+		const S = 'https://a.com/dl?click=1'
+		const D = `${S}?click=1`
+		const F = 'https://cdn.a.com/f?t=x'
+		const FD = `${F}?t=x`
+
+		// H1: recordTaskCreated with D stores raw urlKey and collapsed normalizedUrlKey
+		const id1 = await store.recordTaskCreated({
+			type: 'MultithreadedTask',
+			url: D,
+			submittedUrl: D,
+			filename: 'd.bin',
+			filenameTemplate: '*name*',
+			state: 'completed',
+			creationDate: new Date('2026-12-20T00:00:00.000Z'),
+			completedDate: new Date('2026-12-20T00:01:00.000Z'),
+			inum: 1,
+		})
+		const entry1 = await store.getEntry(id1!)
+		assert.equal(entry1?.url, D)
+		assert.equal(entry1?.urlKey, D)
+		assert.equal(entry1?.normalizedUrlKey, S)
+		assert.equal(entry1?.normalizedFinalUrlKey, undefined)
+
+		// H10: hasDownloaded normalized vs raw default
+		assert.equal(await store.hasDownloaded(S, { normalized: true }), true)
+		assert.equal(await store.hasDownloaded(S), false)
+
+		// H2: redirected task stores normalizedFinalUrlKey
+		const id2 = await store.recordTaskCreated({
+			type: 'MultithreadedTask',
+			url: FD,
+			submittedUrl: D,
+			filename: 'f.bin',
+			filenameTemplate: '*name*',
+			state: 'downloaded' as any,
+			creationDate: new Date('2026-12-20T00:00:00.000Z'),
+			inum: 1,
+		})
+		const entry2 = await store.getEntry(id2!)
+		assert.equal(entry2?.urlKey, D)
+		assert.equal(entry2?.normalizedUrlKey, S)
+		assert.equal(entry2?.finalUrlKey, FD)
+		assert.equal(entry2?.normalizedFinalUrlKey, F)
+
+		// H3: syncTaskUpdate URL patch updates both raw and normalized keys
+		const D2 = 'https://b.com/dl?submit=1?submit=1'
+		const S2 = 'https://b.com/dl?submit=1'
+		await store.syncTaskUpdate(
+			id1!,
+			{
+				type: 'MultithreadedTask',
+				url: D2,
+				submittedUrl: D2,
+				filename: 'd2.bin',
+				filenameTemplate: '*name*',
+				state: 'completed',
+				creationDate: new Date('2026-12-20T00:00:00.000Z'),
+				inum: 1,
+			},
+			{ url: D2, submittedUrl: D2 },
+		)
+		const patched = await store.getEntry(id1!)
+		assert.equal(patched?.url, D2)
+		assert.equal(patched?.urlKey, D2)
+		assert.equal(patched?.normalizedUrlKey, S2)
+		assert.equal(patched?.normalizedFinalUrlKey, undefined)
+
+		// H4: CSV import writes normalizedUrlKey and re-import is idempotent
+		const csvUrl = 'https://csv.example/get?click=1?click=1'
+		const csvNorm = 'https://csv.example/get?click=1'
+		const csv = `url,status\n${csvUrl},downloaded`
+		assert.deepEqual(await store.importCsv(csv, '2026-12-20T01:00:00.000Z'), {
+			imported: 1, skippedDuplicates: 0, invalid: 0,
+		})
+		const csvRows = await store.query({ source: 'imported' })
+		assert.equal(csvRows.items[0].urlKey, csvUrl)
+		assert.equal(csvRows.items[0].normalizedUrlKey, csvNorm)
+		assert.deepEqual(await store.importCsv(csv, '2026-12-20T02:00:00.000Z'), {
+			imported: 0, skippedDuplicates: 1, invalid: 0,
+		})
+
+		// H7 & H8: findBlockingHistoryStatus normalized vs raw default, all blocking statuses, failed ignored, excludeId
+		for (const status of ['downloaded', 'queued', 'downloading', 'paused', 'failed'] as const) {
+			const statusBase = `https://norm-status.example/${status}?k=1`
+			const statusDup = `${statusBase}?k=1`
+			const sid = await store.addEntry({
+				urlKey: statusDup,
+				url: statusDup,
+				host: 'norm-status.example',
+				filename: `${status}.bin`,
+				status,
+				totalSize: null,
+				createdDate: '2026-12-20T00:00:00.000Z',
+				updatedDate: '2026-12-20T00:00:00.000Z',
+				completedDate: status === 'downloaded' ? '2026-12-20T00:01:00.000Z' : null,
+				referrer: null,
+				imported: false,
+				importDate: null,
+			})
+			assert.equal(
+				await store.findBlockingHistoryStatus([statusBase], { normalized: true }),
+				status === 'failed' ? undefined : status,
+			)
+			assert.equal(await store.findBlockingHistoryStatus([statusBase]), undefined)
+			if (status !== 'failed') {
+				assert.equal(
+					await store.findBlockingHistoryStatus([statusBase], { normalized: true, excludeId: sid }),
+					undefined,
+				)
+			}
+		}
+
+		// H5: v2 -> v3 upgrade backfills normalizedUrlKey and normalizedFinalUrlKey
+		const v2DbName = `download_history_v2_${Date.now()}_${Math.random().toString(36).slice(2)}`
+		try {
+			await new Promise<void>((resolve, reject) => {
+				const req = indexedDB.open(v2DbName, 2)
+				req.onupgradeneeded = () => {
+					const db = req.result
+					const os = db.createObjectStore(DOWNLOAD_HISTORY_STORE_NAME, { keyPath: 'id', autoIncrement: true })
+					os.createIndex(DOWNLOAD_HISTORY_INDEXES.byUrlKeyStatus, ['urlKey', 'status'])
+					os.createIndex(DOWNLOAD_HISTORY_INDEXES.byFinalUrlKeyStatus, ['finalUrlKey', 'status'])
+					os.createIndex(DOWNLOAD_HISTORY_INDEXES.byUrlKey, 'urlKey')
+					os.createIndex(DOWNLOAD_HISTORY_INDEXES.byHost, 'host')
+					os.createIndex(DOWNLOAD_HISTORY_INDEXES.byStatus, 'status')
+					os.createIndex(DOWNLOAD_HISTORY_INDEXES.byUpdatedDate, 'updatedDate')
+					os.createIndex(DOWNLOAD_HISTORY_INDEXES.byImported, 'importedIndex')
+				}
+				req.onsuccess = () => {
+					const db = req.result
+					const tx = db.transaction(DOWNLOAD_HISTORY_STORE_NAME, 'readwrite')
+					const os = tx.objectStore(DOWNLOAD_HISTORY_STORE_NAME)
+					os.add({
+						urlKey: D, url: D, host: 'a.com', filename: 'd.bin', status: 'downloaded',
+						totalSize: 100, createdDate: '2026-12-01T00:00:00.000Z',
+						updatedDate: '2026-12-01T00:01:00.000Z', completedDate: '2026-12-01T00:01:00.000Z',
+						referrer: null, imported: false, importDate: null, importedIndex: 0,
+					})
+					os.add({
+						urlKey: 'https://origin.example/go', url: 'https://origin.example/go',
+						finalUrlKey: FD, finalUrl: FD, host: 'origin.example', filename: 'f.bin', status: 'downloaded',
+						totalSize: 100, createdDate: '2026-12-01T00:00:00.000Z',
+						updatedDate: '2026-12-01T00:02:00.000Z', completedDate: '2026-12-01T00:02:00.000Z',
+						referrer: null, imported: false, importDate: null, importedIndex: 0,
+					})
+					os.add({
+						urlKey: 'https://plain.example/x.bin', url: 'https://plain.example/x.bin',
+						host: 'plain.example', filename: 'x.bin', status: 'downloaded',
+						totalSize: 100, createdDate: '2026-12-01T00:00:00.000Z',
+						updatedDate: '2026-12-01T00:03:00.000Z', completedDate: '2026-12-01T00:03:00.000Z',
+						referrer: null, imported: false, importDate: null, importedIndex: 0,
+					})
+					tx.oncomplete = () => { db.close(); resolve() }
+					tx.onerror = () => reject(tx.error)
+				}
+				req.onerror = () => reject(req.error)
+			})
+
+			const upgradedV2 = new DownloadHistoryStore(v2DbName)
+			try {
+				const db = await upgradedV2.init()
+				assert.equal(db.version, 3)
+				const os = db.transaction(DOWNLOAD_HISTORY_STORE_NAME, 'readonly')
+					.objectStore(DOWNLOAD_HISTORY_STORE_NAME)
+				assert.ok(os.indexNames.contains(DOWNLOAD_HISTORY_INDEXES.byNormalizedUrlKeyStatus))
+				assert.ok(os.indexNames.contains(DOWNLOAD_HISTORY_INDEXES.byNormalizedFinalUrlKeyStatus))
+				assert.equal(await upgradedV2.hasDownloaded(S, { normalized: true }), true)
+				assert.equal(await upgradedV2.hasDownloaded(F, { normalized: true }), true)
+				assert.equal(await upgradedV2.hasDownloaded('https://plain.example/x.bin', { normalized: true }), true)
+				assert.equal(await upgradedV2.hasDownloaded(S), false)
+			} finally {
+				upgradedV2.close()
+			}
+		} finally {
+			indexedDB.deleteDatabase(v2DbName)
+		}
 	})
 })

@@ -107,6 +107,56 @@ describe('src/common/common.ts', () => {
 				getTaskURLMatchingKeys({ submittedUrl: 'about:blank', url: 'https://example.com/ok.bin' }),
 				['https://example.com/ok.bin'])
 		})
+
+		it('supports optional repeated-query normalization for matching keys (C1–C6)', () => {
+			const S = 'https://a.com/dl?click=1'
+			const D = `${S}?click=1`
+			const T = `${S}?click=1?click=1`
+
+			// C1: default preserves repeated suffixes
+			assert.equal(getURLMatchingKey(D), D)
+
+			// C2: normalized collapses D and T to S
+			assert.equal(getURLMatchingKey(D, { normalizeRepeatedQuery: true }), S)
+			assert.equal(getURLMatchingKey(T, { normalizeRepeatedQuery: true }), S)
+
+			// C3: normalized combines with existing RFC 3986 / WHATWG normalization
+			assert.equal(
+				getURLMatchingKey('HTTPS://A.COM:443/dl?click=%31?click=%31#frag', { normalizeRepeatedQuery: true }),
+				S,
+			)
+			assert.equal(
+				getURLMatchingKey('HTTPS://A.COM:443/dl/%7Euser?click=1?click=1#frag', { normalizeRepeatedQuery: true }),
+				'https://a.com/dl/~user?click=1',
+			)
+
+			// C4: non-identical, non-trailing, and ampersand repeats stay unchanged
+			for (const url of [
+				'https://a.com/dl?a?b?a',
+				'https://a.com/dl?tag=a&tag=a',
+				'https://a.com/dl?click=1?click=2',
+			]) {
+				assert.equal(getURLMatchingKey(url, { normalizeRepeatedQuery: true }), url)
+			}
+
+			// C5: distinct normalized submittedUrl and final url keys are deduped
+			assert.deepEqual(
+				getTaskURLMatchingKeys(
+					{ submittedUrl: D, url: 'https://cdn.a.com/f?t=x?t=x' },
+					{ normalizeRepeatedQuery: true },
+				),
+				[S, 'https://cdn.a.com/f?t=x'],
+			)
+
+			// C6: submittedUrl D and final url S collapse to a single key
+			assert.deepEqual(
+				getTaskURLMatchingKeys(
+					{ submittedUrl: D, url: S },
+					{ normalizeRepeatedQuery: true },
+				),
+				[S],
+			)
+		})
 	})
 
 	describe('toHyphenCase', () => {

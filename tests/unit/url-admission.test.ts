@@ -13,14 +13,19 @@ function createInMemoryGuard(options: {
 	history?: Map<string, { id: number; status: HistoryRecordStatus }[]>
 	throwOnHistory?: Error
 	onHistoryError?: (error: unknown) => void
+	normalizeRepeatedQuery?: () => boolean
 } = {}) {
 	const tasks = options.tasks ?? []
 	const history = options.history ?? new Map<string, { id: number; status: HistoryRecordStatus }[]>()
-	const historyLookups: { keys: readonly string[]; excludeHistoryId?: number }[] = []
+	const historyLookups: { keys: readonly string[]; excludeHistoryId?: number; normalized?: boolean }[] = []
 
 	const historySource: PersistentHistorySource = {
 		async findBlockingStatus(urlKeys, lookupOpts) {
-			historyLookups.push({ keys: [...urlKeys], excludeHistoryId: lookupOpts?.excludeHistoryId })
+			historyLookups.push({
+				keys: [...urlKeys],
+				excludeHistoryId: lookupOpts?.excludeHistoryId,
+				normalized: lookupOpts?.normalized,
+			})
 			if (options.throwOnHistory) throw options.throwOnHistory
 			const priority: HistoryRecordStatus[] = ['downloaded', 'queued', 'downloading', 'paused', 'failed']
 			for (const status of priority) {
@@ -41,6 +46,7 @@ function createInMemoryGuard(options: {
 		{ getTasks: () => tasks },
 		historySource,
 		options.onHistoryError,
+		options.normalizeRepeatedQuery ? { normalizeRepeatedQuery: options.normalizeRepeatedQuery } : undefined,
 	)
 
 	return { guard, tasks, history, historyLookups }
@@ -296,5 +302,111 @@ describe('src/common/url-admission.ts (DuplicateUrlGuard standalone)', () => {
 		)
 		assert.equal(collideHistory.allowed, false)
 		if (!collideHistory.allowed) assert.equal(collideHistory.reason, 'history')
+	})
+
+	it('normalizes repeated-query keys symmetrically when enabled and keeps raw keys when disabled (G1–G9)', async () => {
+		const S = 'https://a.com/dl?click=1'
+		const D = `${S}?click=1`
+		const T = `${S}?click=1?click=1`
+
+		// G1: stored active D, incoming S, ON -> blocks (transient-active)
+		{
+			const { guard } = createInMemoryGuard({
+				tasks: [{ id: 1, url: D, state: 'queued' }],
+				normalizeRepeatedQuery: () => true,
+			})
+			const res = await guard.checkCandidate({ url: S })
+			assert.equal(res.allowed, false)
+			if (!res.allowed) assert.equal(res.reason, 'transient-active')
+		}
+
+		// G2: stored active S, incoming T, ON -> blocks
+		{
+			const { guard } = createInMemoryGuard({
+				tasks: [{ id: 1, url: S, state: 'downloading' }],
+				normalizeRepeatedQuery: () => true,
+			})
+			const res = await guard.checkCandidate({ url: T })
+			assert.equal(res.allowed, false)
+			if (!res.allowed) assert.equal(res.reason, 'transient-active')
+		}
+
+		// G3 & G4: stored active D, OFF -> S admitted, D blocked
+		{
+			const { guard } = createInMemoryGuard({
+				tasks: [{ id: 1, url: D, state: 'paused' }],
+				normalizeRepeatedQuery: () => false,
+			})
+			assert.equal((await guard.checkCandidate({ url: S })).allowed, true)
+			const res = await guard.checkCandidate({ url: D })
+			assert.equal(res.allowed, false)
+			if (!res.allowed) assert.equal(res.reason, 'transient-active')
+		}
+
+		// G5: in-flight D vs concurrent S, ON -> second is in-flight duplicate
+		{
+			const { guard } = createInMemoryGuard({ normalizeRepeatedQuery: () => true })
+			let releaseFirst!: () => void
+			const gate = new Promise<void>(resolve => { releaseFirst = resolve })
+			const batch = guard.admitBatch(
+				[{ url: D }, { url: S }],
+				{
+					create: async () => {
+						await gate
+						return 'created' as const
+					},
+					onDuplicate: (_item, decision) => decision.reason,
+					onError: () => 'error' as const,
+				},
+			)
+			await new Promise(r => setTimeout(r, 0))
+			releaseFirst()
+			assert.deepEqual(await batch, ['created', 'in-flight'])
+		}
+
+		// G6: completed task D, history throws, incoming S, ON -> blocks (completed-fallback)
+		{
+			const { guard } = createInMemoryGuard({
+				tasks: [{ id: 1, url: D, state: 'completed' }],
+				throwOnHistory: new Error('IDB down'),
+				normalizeRepeatedQuery: () => true,
+			})
+			const res = await guard.checkCandidate({ url: S })
+			assert.equal(res.allowed, false)
+			if (!res.allowed) assert.equal(res.reason, 'completed-fallback')
+		}
+
+		// G7 & G8: findBlockingStatus receives { normalized: true/false } and toggling takes effect immediately
+		{
+			let mode = false
+			const { guard, historyLookups } = createInMemoryGuard({
+				tasks: [{ id: 1, url: D, state: 'queued' }],
+				normalizeRepeatedQuery: () => mode,
+			})
+			const offCheck = await guard.checkCandidate({ url: D.replace('click=1', 'other=2') })
+			assert.equal(offCheck.allowed, true)
+			assert.equal(historyLookups[0].normalized, false)
+			assert.deepEqual(historyLookups[0].keys, ['https://a.com/dl?other=2?click=1'])
+
+			// G8: toggle OFF -> ON
+			assert.equal((await guard.checkCandidate({ url: S })).allowed, true)
+			mode = true
+			assert.equal((await guard.checkCandidate({ url: S })).allowed, false)
+
+			const onCheck = await guard.checkCandidate({ url: 'https://a.com/dl?other=2?other=2' })
+			assert.equal(onCheck.allowed, true)
+			const lastLookup = historyLookups[historyLookups.length - 1]
+			assert.equal(lastLookup.normalized, true)
+			assert.deepEqual(lastLookup.keys, ['https://a.com/dl?other=2'])
+		}
+
+		// G9: excludeTaskId of task D admits S (edit of self)
+		{
+			const { guard } = createInMemoryGuard({
+				tasks: [{ id: 42, url: D, state: 'paused' }],
+				normalizeRepeatedQuery: () => true,
+			})
+			assert.equal((await guard.checkCandidate({ url: S }, { excludeTaskId: 42 })).allowed, true)
+		}
 	})
 })

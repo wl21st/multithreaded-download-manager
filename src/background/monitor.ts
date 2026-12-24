@@ -8,7 +8,6 @@ import { CriticalSection } from "../util/promise.js";
 import {
 	getBuiltinActionContentType, cryptoRandomString, isValidProtocolURL
 } from "../common/common.js";
-import { repeatedQueryUrlSanitizer } from "../common/repeated-query-url-sanitizer.js";
 import { WEBPAGE_MENU_DOCUMENT_PATTERNS } from "./webpage-menu.js";
 
 type OnHeadersReceivedDetails = Parameters<Parameters<
@@ -168,17 +167,11 @@ export function monitorDownloadListener({
 		(contentDispositionHeader.value || '').trimStart())
 	if (!cachedMarkerHeader && !isAttachment && !contentTypeIncluded) return {}
 
-	const normalizeUrls = S.normalizeRepeatedQueryUrls !== false
-	const sanitizedUrl = normalizeUrls ? repeatedQueryUrlSanitizer.sanitize(url).url : url
 	// A form action can redirect different submissions to different downloads.
-	const rawSubmittedUrl = redirect && !redirect.redirectedToGet ? redirect.submittedUrl : url
-	let submittedUrl = sanitizedUrl
-	if (rawSubmittedUrl !== url) {
-		submittedUrl = normalizeUrls ? repeatedQueryUrlSanitizer.sanitize(rawSubmittedUrl).url : rawSubmittedUrl
-	}
+	const submittedUrl = redirect && !redirect.redirectedToGet ? redirect.submittedUrl : url
 	// First URL of a redirect chain, i.e. the one the clicked link pointed at.
 	const originalUrl = redirect?.submittedUrl ?? url
-	const paramData = { url: sanitizedUrl, referrer: originUrl || '' }
+	const paramData = { url, referrer: originUrl || '' }
 	const completeData = {
 		...TaskData.default(), ...paramData,
 		submittedUrl,
@@ -209,7 +202,7 @@ export function monitorDownloadListener({
 					console.error('Failed to create monitored download:', result.error)
 					return {}
 				}
-				notifyMonitoredHrefRestore(tabId, frameId, sanitizedUrl, submittedUrl, originalUrl)
+				notifyMonitoredHrefRestore(tabId, frameId, url, submittedUrl, originalUrl)
 				void closeBlankTab()
 				return { cancel: true }
 			})
@@ -225,7 +218,7 @@ export function monitorDownloadListener({
 		const params = popupURL.searchParams
 		params.set('portName', portName)
 		for (const [key, value] of Object.entries(paramData)) params.set(key, value)
-		if (submittedUrl !== sanitizedUrl) params.set('submittedUrl', submittedUrl)
+		if (submittedUrl !== url) params.set('submittedUrl', submittedUrl)
 		if (tabTitle) params.set('tabTitle', tabTitle)
 		if (completeData.substituteFilename) {
 			params.set('substituteFilename', completeData.substituteFilename)
@@ -267,7 +260,7 @@ export function monitorDownloadListener({
 		})
 		result.then(({ cancel }) => {
 			if (cancel) {
-				notifyMonitoredHrefRestore(tabId, frameId, sanitizedUrl, submittedUrl, originalUrl)
+				notifyMonitoredHrefRestore(tabId, frameId, url, submittedUrl, originalUrl)
 				void closeBlankTab()
 			}
 		})
@@ -284,7 +277,7 @@ export function monitorDownloadListener({
 		.then(async isDuplicate => {
 			if (isDuplicate) {
 				await Task.notifyDuplicates(1)
-				notifyMonitoredHrefRestore(tabId, frameId, sanitizedUrl, submittedUrl, originalUrl)
+				notifyMonitoredHrefRestore(tabId, frameId, url, submittedUrl, originalUrl)
 				void closeBlankTab()
 				return { cancel: true }
 			}
