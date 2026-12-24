@@ -11,6 +11,11 @@ Format conventions for build-time parsing (`scripts/release-meta.cjs`):
 - Entries: `- Single-line summary of the change`
 -->
 
+## [3.10.1] - 2026-12-24
+
+### Fixed
+- Reconcile stale queued/downloading/paused download history rows so failed URLs can be re-downloaded instead of being blocked as duplicates (#23)
+
 ## [3.10.0] - 2026-12-23
 
 ### Added
