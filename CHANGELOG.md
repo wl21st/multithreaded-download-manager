@@ -11,11 +11,16 @@ Format conventions for build-time parsing (`scripts/release-meta.cjs`):
 - Entries: `- Single-line summary of the change`
 -->
 
-## [Unreleased]
+## [3.10.0] - 2026-12-23
+
+### Added
+- Restore click-mutated link hrefs and sanitize repeated query suffixes (#19)
 
 ### Changed
-- Repeated-query URL normalization (`normalizeRepeatedQueryUrls`) now applies only to duplicate-matching keys on both sides instead of rewriting incoming URLs, preserving the original incoming URL in queued tasks (`submittedUrl` and initial `url` for downloads and pause/resume) and download history (`url` and raw `urlKey`).
-- Upgraded `download_history` IndexedDB schema to version 3 with `normalizedUrlKey`/`normalizedFinalUrlKey` fields and secondary indexes (backfilled automatically from existing records); older builds cannot open a v3 database (`VersionError`).
+- Repeated-query URL normalization (`normalizeRepeatedQueryUrls`) now applies only to duplicate-matching keys on both sides instead of rewriting incoming URLs, preserving the original incoming URL in queued tasks (`submittedUrl` and initial `url` for downloads and pause/resume) and download history (`url` and raw `urlKey`). (#22)
+- Upgraded `download_history` IndexedDB schema to version 3 with `normalizedUrlKey`/`normalizedFinalUrlKey` fields and secondary indexes (backfilled automatically from existing records); older builds cannot open a v3 database (`VersionError`). (#22)
+
+## [Unreleased]
 
 ## [3.9.2] - 2026-12-20
 
