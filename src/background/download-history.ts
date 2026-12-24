@@ -19,11 +19,13 @@ import { idbCursorRequest, idbRequest, idbTransaction } from '../util/storage.js
 
 export const DOWNLOAD_HISTORY_DB_NAME = 'download_history'
 export const DOWNLOAD_HISTORY_STORE_NAME = 'entries'
-export const DOWNLOAD_HISTORY_DB_VERSION = 2
+export const DOWNLOAD_HISTORY_DB_VERSION = 3
 
 export const DOWNLOAD_HISTORY_INDEXES = {
 	byUrlKeyStatus: 'by_urlKey_status',
 	byFinalUrlKeyStatus: 'by_finalUrlKey_status',
+	byNormalizedUrlKeyStatus: 'by_normalizedUrlKey_status',
+	byNormalizedFinalUrlKeyStatus: 'by_normalizedFinalUrlKey_status',
 	byUrlKey: 'by_urlKey',
 	byHost: 'by_host',
 	byStatus: 'by_status',
@@ -43,9 +45,21 @@ function toStoredRecord(
 		...input,
 		importedIndex: input.imported ? 1 : 0,
 	}
+	record.normalizedUrlKey =
+		input.normalizedUrlKey ||
+		getURLMatchingKey(input.url, { normalizeRepeatedQuery: true }) ||
+		getURLMatchingKey(input.urlKey, { normalizeRepeatedQuery: true }) ||
+		input.urlKey
 	if (!record.finalUrlKey || record.finalUrlKey === record.urlKey) {
 		delete record.finalUrlKey
 		delete record.finalUrl
+		delete record.normalizedFinalUrlKey
+	} else {
+		record.normalizedFinalUrlKey =
+			input.normalizedFinalUrlKey ||
+			getURLMatchingKey(record.finalUrl || undefined, { normalizeRepeatedQuery: true }) ||
+			getURLMatchingKey(record.finalUrlKey, { normalizeRepeatedQuery: true }) ||
+			record.finalUrlKey
 	}
 	return record
 }
@@ -85,9 +99,13 @@ function buildRecordFromTask(
 	const rawUrl = data.submittedUrl ?? data.url
 	const urlKey = getURLMatchingKey(rawUrl)
 	if (!urlKey) return undefined
+	const normalizedUrlKey = getURLMatchingKey(rawUrl, { normalizeRepeatedQuery: true }) ?? urlKey
 
 	const effectiveKey = getURLMatchingKey(data.url)
 	const hasDistinctFinalUrl = Boolean(effectiveKey && effectiveKey !== urlKey)
+	const normalizedFinalUrlKey = hasDistinctFinalUrl
+		? (getURLMatchingKey(data.url, { normalizeRepeatedQuery: true }) ?? effectiveKey!)
+		: undefined
 	const createdDate = toIsoDate(data.creationDate, nowIso)
 	const completedDate = optionalIsoDate(data.completedDate)
 	const status = mapTaskStateToHistoryStatus(data.state)
@@ -96,8 +114,9 @@ function buildRecordFromTask(
 
 	return {
 		urlKey,
+		normalizedUrlKey,
 		url: rawUrl,
-		...(hasDistinctFinalUrl ? { finalUrlKey: effectiveKey, finalUrl: data.url } : {}),
+		...(hasDistinctFinalUrl ? { finalUrlKey: effectiveKey, normalizedFinalUrlKey, finalUrl: data.url } : {}),
 		host: getHistoryHostFromUrlKey(urlKey),
 		filename: data.filename || '',
 		status,
@@ -154,6 +173,12 @@ export class DownloadHistoryStore {
 					if (!store.indexNames.contains(DOWNLOAD_HISTORY_INDEXES.byFinalUrlKeyStatus)) {
 						store.createIndex(DOWNLOAD_HISTORY_INDEXES.byFinalUrlKeyStatus, ['finalUrlKey', 'status'])
 					}
+					if (!store.indexNames.contains(DOWNLOAD_HISTORY_INDEXES.byNormalizedUrlKeyStatus)) {
+						store.createIndex(DOWNLOAD_HISTORY_INDEXES.byNormalizedUrlKeyStatus, ['normalizedUrlKey', 'status'])
+					}
+					if (!store.indexNames.contains(DOWNLOAD_HISTORY_INDEXES.byNormalizedFinalUrlKeyStatus)) {
+						store.createIndex(DOWNLOAD_HISTORY_INDEXES.byNormalizedFinalUrlKeyStatus, ['normalizedFinalUrlKey', 'status'])
+					}
 					if (!store.indexNames.contains(DOWNLOAD_HISTORY_INDEXES.byUrlKey)) {
 						store.createIndex(DOWNLOAD_HISTORY_INDEXES.byUrlKey, 'urlKey')
 					}
@@ -168,6 +193,38 @@ export class DownloadHistoryStore {
 					}
 					if (!store.indexNames.contains(DOWNLOAD_HISTORY_INDEXES.byImported)) {
 						store.createIndex(DOWNLOAD_HISTORY_INDEXES.byImported, 'importedIndex')
+					}
+
+					const cursorReq = store.openCursor()
+					cursorReq.onsuccess = () => {
+						const cursor = cursorReq.result
+						if (!cursor) return
+						const row = cursor.value as StoredHistoryEntry
+						let dirty = false
+						if (!row.normalizedUrlKey) {
+							const computed =
+								getURLMatchingKey(row.url, { normalizeRepeatedQuery: true }) ??
+								getURLMatchingKey(row.urlKey, { normalizeRepeatedQuery: true }) ??
+								row.urlKey
+							if (computed) {
+								row.normalizedUrlKey = computed
+								dirty = true
+							}
+						}
+						if (row.finalUrlKey && row.finalUrlKey !== row.urlKey && !row.normalizedFinalUrlKey) {
+							const computedFinal =
+								getURLMatchingKey(row.finalUrl || undefined, { normalizeRepeatedQuery: true }) ??
+								getURLMatchingKey(row.finalUrlKey, { normalizeRepeatedQuery: true }) ??
+								row.finalUrlKey
+							if (computedFinal) {
+								row.normalizedFinalUrlKey = computedFinal
+								dirty = true
+							}
+						}
+						if (dirty) {
+							cursor.update(row)
+						}
+						cursor.continue()
 					}
 				}
 				idbRequest(request).then(db => {
@@ -238,49 +295,67 @@ export class DownloadHistoryStore {
 		return stored ? toPublicEntry(stored) : undefined
 	}
 
-	async hasDownloaded(urlKey: string): Promise<boolean> {
+	async hasDownloaded(
+		urlKey: string,
+		options?: { normalized?: boolean },
+	): Promise<boolean> {
 		if (!urlKey) return false
 		await this.flushPendingWrites()
-		const normalizedKey = getURLMatchingKey(urlKey) ?? urlKey
+		const normalized = Boolean(options?.normalized)
+		const lookupKey = getURLMatchingKey(
+			urlKey,
+			normalized ? { normalizeRepeatedQuery: true } : undefined,
+		) ?? urlKey
 		const db = await this.openDatabase()
 		const tx = db.transaction(DOWNLOAD_HISTORY_STORE_NAME, 'readonly')
 		const store = tx.objectStore(DOWNLOAD_HISTORY_STORE_NAME)
-		const byUrlKeyStatus = store.index(DOWNLOAD_HISTORY_INDEXES.byUrlKeyStatus)
-		const byFinalUrlKeyStatus = store.index(DOWNLOAD_HISTORY_INDEXES.byFinalUrlKeyStatus)
-		const matchedPrimary = await idbRequest(byUrlKeyStatus.getKey([normalizedKey, 'downloaded']))
+		const byUrlKeyStatus = store.index(
+			normalized ? DOWNLOAD_HISTORY_INDEXES.byNormalizedUrlKeyStatus : DOWNLOAD_HISTORY_INDEXES.byUrlKeyStatus,
+		)
+		const byFinalUrlKeyStatus = store.index(
+			normalized ? DOWNLOAD_HISTORY_INDEXES.byNormalizedFinalUrlKeyStatus : DOWNLOAD_HISTORY_INDEXES.byFinalUrlKeyStatus,
+		)
+		const matchedPrimary = await idbRequest(byUrlKeyStatus.getKey([lookupKey, 'downloaded']))
 		if (matchedPrimary !== undefined) {
 			await idbTransaction(tx)
 			return true
 		}
-		const matchedFinal = await idbRequest(byFinalUrlKeyStatus.getKey([normalizedKey, 'downloaded']))
+		const matchedFinal = await idbRequest(byFinalUrlKeyStatus.getKey([lookupKey, 'downloaded']))
 		await idbTransaction(tx)
 		return matchedFinal !== undefined
 	}
 
 	async findBlockingHistoryStatus(
 		urlKeys: readonly string[],
-		options?: { excludeId?: number },
+		options?: { excludeId?: number; normalized?: boolean },
 	): Promise<DownloadHistoryStatus | undefined> {
 		await this.flushPendingWrites()
-		const normalizedKeys: string[] = []
+		const normalized = Boolean(options?.normalized)
+		const keyOpts = normalized ? { normalizeRepeatedQuery: true } : undefined
+		const lookupKeys: string[] = []
 		for (const raw of urlKeys) {
 			if (!raw) continue
-			const key = getURLMatchingKey(raw) ?? raw
-			if (!normalizedKeys.includes(key)) normalizedKeys.push(key)
+			const key = getURLMatchingKey(raw, keyOpts) ?? raw
+			if (!lookupKeys.includes(key)) lookupKeys.push(key)
 		}
-		if (!normalizedKeys.length) return undefined
+		if (!lookupKeys.length) return undefined
 
 		const excludeId = options?.excludeId
 		const db = await this.openDatabase()
 		const tx = db.transaction(DOWNLOAD_HISTORY_STORE_NAME, 'readonly')
 		const store = tx.objectStore(DOWNLOAD_HISTORY_STORE_NAME)
-		const indexes = [
-			store.index(DOWNLOAD_HISTORY_INDEXES.byUrlKeyStatus),
-			store.index(DOWNLOAD_HISTORY_INDEXES.byFinalUrlKeyStatus),
-		]
+		const indexes = normalized
+			? [
+				store.index(DOWNLOAD_HISTORY_INDEXES.byNormalizedUrlKeyStatus),
+				store.index(DOWNLOAD_HISTORY_INDEXES.byNormalizedFinalUrlKeyStatus),
+			]
+			: [
+				store.index(DOWNLOAD_HISTORY_INDEXES.byUrlKeyStatus),
+				store.index(DOWNLOAD_HISTORY_INDEXES.byFinalUrlKeyStatus),
+			]
 
 		for (const status of BLOCKING_HISTORY_STATUSES) {
-			for (const key of normalizedKeys) {
+			for (const key of lookupKeys) {
 				for (const index of indexes) {
 					if (excludeId !== undefined) {
 						const keys = await idbRequest<IDBValidKey[]>(index.getAllKeys([key, status]))
@@ -321,9 +396,21 @@ export class DownloadHistoryStore {
 			id,
 		}
 		updated.importedIndex = updated.imported ? 1 : 0
+		updated.normalizedUrlKey =
+			updated.normalizedUrlKey ||
+			getURLMatchingKey(updated.url, { normalizeRepeatedQuery: true }) ||
+			getURLMatchingKey(updated.urlKey, { normalizeRepeatedQuery: true }) ||
+			updated.urlKey
 		if (!updated.finalUrlKey || updated.finalUrlKey === updated.urlKey) {
 			delete updated.finalUrlKey
 			delete updated.finalUrl
+			delete updated.normalizedFinalUrlKey
+		} else {
+			updated.normalizedFinalUrlKey =
+				updated.normalizedFinalUrlKey ||
+				getURLMatchingKey(updated.finalUrl || undefined, { normalizeRepeatedQuery: true }) ||
+				getURLMatchingKey(updated.finalUrlKey, { normalizeRepeatedQuery: true }) ||
+				updated.finalUrlKey
 		}
 		await Promise.all([idbTransaction(tx), idbRequest(store.put(updated))])
 		return true
@@ -365,14 +452,17 @@ export class DownloadHistoryStore {
 				if (urlKey) {
 					historyPatch.url = rawUrl
 					historyPatch.urlKey = urlKey
+					historyPatch.normalizedUrlKey = getURLMatchingKey(rawUrl, { normalizeRepeatedQuery: true }) ?? urlKey
 					historyPatch.host = getHistoryHostFromUrlKey(urlKey)
 					const effectiveKey = getURLMatchingKey(data.url)
 					if (effectiveKey && effectiveKey !== urlKey) {
 						historyPatch.finalUrlKey = effectiveKey
 						historyPatch.finalUrl = data.url
+						historyPatch.normalizedFinalUrlKey = getURLMatchingKey(data.url, { normalizeRepeatedQuery: true }) ?? effectiveKey
 					} else {
 						historyPatch.finalUrlKey = undefined
 						historyPatch.finalUrl = undefined
+						historyPatch.normalizedFinalUrlKey = undefined
 					}
 					changed = true
 				}

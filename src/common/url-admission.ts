@@ -33,6 +33,11 @@ export interface TransientTaskSource {
 
 export interface HistoryLookupOptions {
 	excludeHistoryId?: number
+	normalized?: boolean
+}
+
+export interface DuplicateUrlGuardOptions {
+	normalizeRepeatedQuery?: () => boolean
 }
 
 export interface PersistentHistorySource {
@@ -103,20 +108,34 @@ export class DuplicateUrlGuard {
 		private readonly transientSource: TransientTaskSource,
 		private readonly historySource: PersistentHistorySource,
 		private readonly onHistoryError?: (error: unknown) => void,
+		private readonly options?: DuplicateUrlGuardOptions,
 	) { }
 
-	normalizeCandidateKeys(candidate: Readonly<UrlAdmissionCandidate>): string[] {
-		return getTaskURLMatchingKeys(candidate)
+	private shouldNormalizeRepeatedQuery(): boolean {
+		return Boolean(this.options?.normalizeRepeatedQuery?.())
 	}
 
-	private snapshotTransientKeys(excludeTaskId?: number): TransientKeySnapshot {
+	normalizeCandidateKeys(
+		candidate: Readonly<UrlAdmissionCandidate>,
+		normalized = this.shouldNormalizeRepeatedQuery(),
+	): string[] {
+		return getTaskURLMatchingKeys(
+			candidate,
+			normalized ? { normalizeRepeatedQuery: true } : undefined,
+		)
+	}
+
+	private snapshotTransientKeys(
+		excludeTaskId?: number,
+		normalized = this.shouldNormalizeRepeatedQuery(),
+	): TransientKeySnapshot {
 		const activeKeys = new Set<string>()
 		const unpersistedCompletedKeys = new Set<string>()
 		const completedFallbackKeys = new Set<string>()
 
 		for (const task of this.transientSource.getTasks()) {
 			if (excludeTaskId !== undefined && task.id === excludeTaskId) continue
-			const keys = this.normalizeCandidateKeys(task)
+			const keys = this.normalizeCandidateKeys(task, normalized)
 			if (!keys.length) continue
 			if (isBlockingTransientState(task.state)) {
 				for (const key of keys) activeKeys.add(key)
@@ -138,10 +157,11 @@ export class DuplicateUrlGuard {
 		candidate: Readonly<UrlAdmissionCandidate>,
 		options?: Pick<UrlAdmissionOptions, 'excludeTaskId'>,
 	): boolean {
-		const keys = this.normalizeCandidateKeys(candidate)
+		const normalized = this.shouldNormalizeRepeatedQuery()
+		const keys = this.normalizeCandidateKeys(candidate, normalized)
 		if (!keys.length) return false
 		if (keys.some(key => this.inFlightKeys.has(key))) return true
-		const { activeKeys } = this.snapshotTransientKeys(options?.excludeTaskId)
+		const { activeKeys } = this.snapshotTransientKeys(options?.excludeTaskId, normalized)
 		return keys.some(key => activeKeys.has(key))
 	}
 
@@ -149,6 +169,7 @@ export class DuplicateUrlGuard {
 		keys: string[],
 		snapshot: TransientKeySnapshot,
 		options?: UrlAdmissionOptions,
+		normalized = this.shouldNormalizeRepeatedQuery(),
 	): Promise<UrlAdmissionDecision> {
 		const ignoreHistory = Boolean(options?.ignoreHistory)
 		let blockedReason: Extract<UrlAdmissionBlockReason, 'history' | 'completed-unpersisted' | 'completed-fallback'> | undefined
@@ -156,12 +177,13 @@ export class DuplicateUrlGuard {
 
 		if (keys.length) {
 			try {
-				const matched = await this.historySource.findBlockingStatus(
-					keys,
-					options?.excludeHistoryId !== undefined
+				const lookupOptions: HistoryLookupOptions = {
+					normalized,
+					...(options?.excludeHistoryId !== undefined
 						? { excludeHistoryId: options.excludeHistoryId }
-						: undefined,
-				)
+						: {}),
+				}
+				const matched = await this.historySource.findBlockingStatus(keys, lookupOptions)
 				if (isBlockingHistoryRecordStatus(matched)) {
 					blockedReason = 'history'
 					historyStatus = matched
@@ -199,8 +221,9 @@ export class DuplicateUrlGuard {
 		candidate: Readonly<UrlAdmissionCandidate>,
 		options?: UrlAdmissionOptions,
 	): Promise<UrlAdmissionDecision> {
-		const keys = this.normalizeCandidateKeys(candidate)
-		const snapshot = this.snapshotTransientKeys(options?.excludeTaskId)
+		const normalized = this.shouldNormalizeRepeatedQuery()
+		const keys = this.normalizeCandidateKeys(candidate, normalized)
+		const snapshot = this.snapshotTransientKeys(options?.excludeTaskId, normalized)
 
 		if (keys.some(key => snapshot.activeKeys.has(key))) {
 			return { allowed: false, reason: 'transient-active', keys }
@@ -208,7 +231,7 @@ export class DuplicateUrlGuard {
 		if (keys.some(key => this.inFlightKeys.has(key))) {
 			return { allowed: false, reason: 'in-flight', keys }
 		}
-		return this.evaluatePersistentAndCompleted(keys, snapshot, options)
+		return this.evaluatePersistentAndCompleted(keys, snapshot, options, normalized)
 	}
 
 	/**
@@ -225,10 +248,11 @@ export class DuplicateUrlGuard {
 		options?: UrlAdmissionOptions,
 	): Promise<R[]> {
 		if (!items.length) return []
-		const snapshot = this.snapshotTransientKeys(options?.excludeTaskId)
+		const normalized = this.shouldNormalizeRepeatedQuery()
+		const snapshot = this.snapshotTransientKeys(options?.excludeTaskId, normalized)
 
 		return Promise.all(items.map(async (item): Promise<R> => {
-			const keys = this.normalizeCandidateKeys(item)
+			const keys = this.normalizeCandidateKeys(item, normalized)
 			if (keys.some(key => snapshot.activeKeys.has(key))) {
 				return handlers.onDuplicate(item, { allowed: false, reason: 'transient-active', keys })
 			}
@@ -238,7 +262,7 @@ export class DuplicateUrlGuard {
 
 			for (const key of keys) this.inFlightKeys.add(key)
 			try {
-				const decision = await this.evaluatePersistentAndCompleted(keys, snapshot, options)
+				const decision = await this.evaluatePersistentAndCompleted(keys, snapshot, options, normalized)
 				if (!decision.allowed) {
 					return handlers.onDuplicate(item, decision)
 				}
