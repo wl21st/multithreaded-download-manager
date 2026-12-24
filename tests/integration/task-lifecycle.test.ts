@@ -37,6 +37,34 @@ describe('Task & MultithreadedTask lifecycle integration', () => {
 		})
 
 		const tasksDB = await SimpleStorage.create('tasks')
+		const createdDate = new Date()
+		const historyBase = {
+			host: 'startup.example', filename: 'startup.bin', totalSize: null,
+			createdDate: createdDate.toISOString(), updatedDate: createdDate.toISOString(),
+			completedDate: null, referrer: null, imported: false, importDate: null,
+		}
+		const retainedUrl = 'https://startup.example/retained-active.bin'
+		const retainedHistoryId = await DownloadHistory.addEntry({
+			...historyBase, url: retainedUrl, urlKey: retainedUrl, status: 'paused',
+		})
+		const orphanUrl = 'https://startup.example/orphan.bin'
+		const orphanHistoryId = await DownloadHistory.addEntry({
+			...historyBase, url: orphanUrl, urlKey: orphanUrl, status: 'downloading',
+		})
+		const failedUrl = 'https://startup.example/retained-failed.bin'
+		const failedHistoryId = await DownloadHistory.addEntry({
+			...historyBase, url: failedUrl, urlKey: failedUrl, status: 'paused',
+		})
+		await tasksDB.set(7, {
+			type: 'MultithreadedTask', url: retainedUrl, submittedUrl: retainedUrl,
+			filenameTemplate: 'retained.bin', state: 'paused', creationDate: createdDate,
+			inum: 3, historyId: retainedHistoryId, storageAPI: 'SegmentedFile',
+		})
+		await tasksDB.set(8, {
+			type: 'MultithreadedTask', url: failedUrl, submittedUrl: failedUrl,
+			filenameTemplate: 'failed.bin', state: 'failed', creationDate: createdDate,
+			inum: 4, historyId: failedHistoryId, storageAPI: 'SegmentedFile',
+		})
 		await tasksDB.set(5, {
 			url: server.url('/legacy.bin'),
 			filename: 'legacy-name.bin',
@@ -71,6 +99,9 @@ describe('Task & MultithreadedTask lifecycle integration', () => {
 		const mtMod = await import('../../src/background/multithreaded-task.js')
 		MultithreadedTask = mtMod.MultithreadedTask
 		await MultithreadedTask.initialization
+		assert.equal((await DownloadHistory.getEntry(retainedHistoryId))?.status, 'paused')
+		assert.equal((await DownloadHistory.getEntry(orphanHistoryId))?.status, 'failed')
+		assert.equal((await DownloadHistory.getEntry(failedHistoryId))?.status, 'failed')
 	})
 
 	after(async () => {
@@ -91,6 +122,12 @@ describe('Task & MultithreadedTask lifecycle integration', () => {
 		// Task 6 was completed and removeCompletedTasksOnStart was true, but seeded into download_history first
 		assert.equal(Task.get(6), undefined)
 		assert.equal(await DownloadHistory.hasDownloaded(server.url('/done.bin')), true)
+		assert.equal(await Task.createAdmitted({
+			...TaskData.default(), url: 'https://startup.example/orphan.bin', state: 'paused',
+		}).then(result => result.outcome), 'created')
+		assert.equal(await Task.createAdmitted({
+			...TaskData.default(), url: 'https://startup.example/retained-active.bin', state: 'paused',
+		}).then(result => result.outcome), 'duplicate')
 
 		const migrated = Task.get(5)
 		assert.ok(migrated)
