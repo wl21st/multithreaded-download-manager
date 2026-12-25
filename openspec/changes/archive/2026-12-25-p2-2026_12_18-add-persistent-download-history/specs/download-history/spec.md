@@ -32,10 +32,10 @@ The manager SHALL persist download history in a `download_history` IndexedDB sto
 - **WHEN** the extension starts after upgrading and retained tasks in `tasks` lack a `historyId`
 - **THEN** the manager seeds corresponding `download_history` records before startup cleanup removes completed or failed tasks
 
-#### Scenario: Admission checks downloaded history via composite index
+#### Scenario: Admission checks blocking history via composite indexes
 
-- **WHEN** admission checks whether a normalized `urlKey` was previously downloaded
-- **THEN** it queries the `by_urlKey_status` index with `[urlKey, 'downloaded']` without scanning all history records
+- **WHEN** admission checks whether a URL key has a blocking history record
+- **THEN** it queries the composite URL-key and status indexes, for submitted and final URL keys, for each of `downloaded`, `queued`, `downloading`, and `paused` without scanning all history records
 
 ### Requirement: Provide a History UI with search, filters, and deletion
 
@@ -55,7 +55,7 @@ The manager SHALL provide a panel toolbar button opening a dedicated History pag
 
 - **WHEN** the user deletes a `downloaded` record from the History UI
 - **THEN** the record is removed from `download_history`
-- **AND** if no other `downloaded` record exists for that URL (and no active task exists), the URL becomes eligible for normal admission again
+- **AND** if no other `downloaded`, `queued`, `downloading`, or `paused` record exists for that URL (and no active task exists), the URL becomes eligible for normal admission again
 
 ### Requirement: Export filtered download history to CSV
 
@@ -74,7 +74,7 @@ The History UI SHALL provide a CSV import action that parses full exported CSVs 
 
 - **WHEN** the user imports a previously exported CSV containing `downloaded` and `failed` rows
 - **THEN** valid non-duplicate rows are inserted into `download_history` with `imported: true` and `importDate` populated
-- **AND** imported `downloaded` rows block future non-override admissions of those URLs while imported `failed` rows remain eligible for re-adding
+- **AND** imported `downloaded`, `queued`, `downloading`, or `paused` rows block future non-override admissions of those URLs while imported `failed` rows remain eligible for re-adding
 
 #### Scenario: Import minimal URL-only CSV
 
