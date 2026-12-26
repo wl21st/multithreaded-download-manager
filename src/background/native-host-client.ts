@@ -13,8 +13,8 @@ export interface NativeHostTimeouts {
 }
 
 export const DEFAULT_NATIVE_HOST_TIMEOUTS: NativeHostTimeouts = {
-	quickMs: 30_000,
-	longMs: 10 * 60_000,
+	quickMs: 15_000,
+	longMs: 5 * 60_000,
 }
 const LONG_REQUEST_COMMANDS = new Set(['verifyChecksum', 'finalizeTask'])
 const UNBOUNDED_REQUEST_COMMANDS = new Set(['pickFolder'])

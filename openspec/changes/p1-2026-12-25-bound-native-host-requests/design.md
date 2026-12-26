@@ -18,8 +18,8 @@ See proposal.md for motivation. `NativeHostClient.request` (`src/background/nati
 
 ## Decisions
 
-**Per-command bounds.** Quick commands (`openTask`, `writeChunk`, `checkpoint`, `abortTask`, `cleanupTask`, `validateDestination`, `resolveSystemDownloads`, `ping`, `openFile`, `revealFile`, `deleteFile`) use 30 seconds. `verifyChecksum` and `finalizeTask` use 10 minutes because they read or hash the whole payload. `pickFolder` has no bound.
-- Alternative: one bound for all commands. Rejected: a 30-second limit would fail healthy checksums of large files.
+**Per-command bounds.** Quick commands (`openTask`, `writeChunk`, `checkpoint`, `abortTask`, `cleanupTask`, `validateDestination`, `resolveSystemDownloads`, `ping`, `openFile`, `revealFile`, `deleteFile`) use 15 seconds. `verifyChecksum` and `finalizeTask` use 5 minutes because they read or hash the whole payload. `pickFolder` has no bound.
+- Alternative: one bound for all commands. Rejected: a 15-second limit would fail healthy checksums of large files.
 
 **Tear down the connection on timeout.** The timed-out request rejects with `HELPER_TIMEOUT`, then the client runs the same teardown as a disconnect: other pending requests reject with `HELPER_DISCONNECTED`, and the helper aborts its sessions when its stdin closes.
 - Alternative: reject only the timed-out request. Rejected: a helper that did not answer one request may have a session half-open. The next `openTask` would abort it anyway, but the storage would not know that.
@@ -33,8 +33,8 @@ See proposal.md for motivation. `NativeHostClient.request` (`src/background/nati
 
 ## Risks / Trade-offs
 
-- [A slow but healthy disk exceeds 30 seconds on `writeChunk` or `checkpoint`] → The write frame is capped at 512 KiB, so this needs a severely stalled disk. The task fails recoverably and resumes from its checkpoint. The bound is a single constant to tune.
-- [A stall in `verifyChecksum` or `finalizeTask` holds a task for up to 10 minutes] → Acceptable for a rare stall. Pause during finalization waits for the same bound.
+- [A slow but healthy disk exceeds 15 seconds on `writeChunk` or `checkpoint`] → The write frame is capped at 512 KiB, so this needs a severely stalled disk. The task fails recoverably and resumes from its checkpoint. The bound is a single constant to tune.
+- [A stall in `verifyChecksum` or `finalizeTask` holds a task for up to 5 minutes] → Acceptable for a rare stall. Pause during finalization waits for the same bound.
 - [Teardown forces every active task on the helper to resume] → Only happens after a stall, when the helper is already unresponsive. Tasks resume from checkpoints.
 
 ## Migration Plan

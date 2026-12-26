@@ -7,7 +7,7 @@
 ## What Changes
 
 - Every native-host request except the interactive `pickFolder` command SHALL have a bound. When the bound expires, the request fails with a new `HELPER_TIMEOUT` error and the helper connection is torn down, so the helper closes its open sessions.
-- Quick commands use a 30-second bound. `verifyChecksum` and `finalizeTask` read or hash whole payloads and use a 10-minute bound.
+- Quick commands use a 15-second bound. `verifyChecksum` and `finalizeTask` read or hash whole payloads and use a 5-minute bound.
 - A reply that arrives after its request has timed out is ignored.
 - **BREAKING** for diagnostics only: a silent helper now surfaces as `HELPER_TIMEOUT` instead of hanging.
 

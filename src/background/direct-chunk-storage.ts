@@ -228,9 +228,11 @@ export class DirectFileChunkStorage extends ChunkStorage {
 	}
 
 	async persist(totalSize: number | undefined, _final: boolean): Promise<void> {
-		if (!this.isOpen || !this.destination || this.terminalError || this.disposed) return
+		if (this.terminalError) throw this.terminalError
+		if (!this.isOpen || !this.destination || this.disposed) return
 		await this.transferSection.sync(async () => {
-			if (!this.isOpen || !this.destination || this.terminalError || this.disposed) return
+			if (this.terminalError) throw this.terminalError
+			if (!this.isOpen || !this.destination || this.disposed) return
 			const res = await this.client.checkpoint({
 				taskUuid: this.destination.taskUuid,
 				totalSize,

@@ -7,9 +7,9 @@
 
 ## 2. Bound native-host requests
 
-- [x] 2.1 Add `HELPER_TIMEOUT` to `NativeHostErrorCode` and a per-command bound table with 30 seconds for quick commands, 10 minutes for `verifyChecksum` and `finalizeTask`, and no bound for `pickFolder`, then verify the task 1.1 request rejects with `HELPER_TIMEOUT` at the bound. Verified: the quick-command case rejects at the 50 ms test bound.
+- [x] 2.1 Add `HELPER_TIMEOUT` to `NativeHostErrorCode` and a per-command bound table with 15 seconds for quick commands, 5 minutes for `verifyChecksum` and `finalizeTask`, and no bound for `pickFolder`, then verify the task 1.1 request rejects with `HELPER_TIMEOUT` at the bound. Verified: the quick-command case rejects at the 50 ms test bound.
 - [x] 2.2 On timeout, reject the timed-out request, tear down the connection through the existing disconnect path, and ignore any later reply for that `reqId`, then verify with a test that a reply after the timeout does not resolve another request. Verified: the teardown case fails the other pending request with `HELPER_DISCONNECTED`, and the stale-reply case keeps the next request pending.
-- [x] 2.3 Make the bounds injectable so tests can use short values, then verify that `verifyChecksum` is not reported as a timeout before its 10-minute bound using a short test override. Verified: the client takes its bounds as a constructor option, and the long-bound case passes with a 300 ms override and a 100 ms reply.
+- [x] 2.3 Make the bounds injectable so tests can use short values, then verify that `verifyChecksum` is not reported as a timeout before its 5-minute bound using a short test override. Verified: the client takes its bounds as a constructor option, and the long-bound case passes with a 300 ms override and a 100 ms reply.
 
 ## 3. Recovery and verification
 
