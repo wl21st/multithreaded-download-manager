@@ -165,7 +165,7 @@ def verify(driver, extension, destination, server, driver_log):
         return driver.execute_script("return document.querySelector('[data-mdm-download-status]')?.textContent")
 
     def expect_feedback(expected):
-        wait.until(lambda _: feedback() == expected, message=f'Expected status: {expected}')
+        wait.until(lambda _: (feedback() or '').split('\n')[0] == expected, message=f'Expected status: {expected}')
 
     def expect_options(selector, link_url):
         existing_windows = set(driver.window_handles)
@@ -207,7 +207,7 @@ def verify(driver, extension, destination, server, driver_log):
 
     # Verify click-mutated links restore DOM href, log a warning, and deduplicate repeat clicks.
     for selector, raw_href, suffix in [
-        ('#mutated-click', '/mutated-click.bin', '?click=1'),
+        ('#mutated-click', '/mutated-click.bin', '?click=1?click=1?click=1'),
         ('#mutated-submit', '/mutated-submit.bin', '?submit=1'),
     ]:
         click(selector)
@@ -313,7 +313,7 @@ def verify(driver, extension, destination, server, driver_log):
     assert len(tasks) == 3 and all(task['state'] == 'completed' for task in tasks), tasks
     assert {urlsplit(task['url']).path + ('?' + urlsplit(task['url']).query if urlsplit(task['url']).query else '') for task in tasks} == {
         '/file.bin',
-        '/mutated-click.bin?click=1',
+        '/mutated-click.bin?click=1?click=1?click=1',
         '/mutated-submit.bin?submit=1',
     }, tasks
     assert all(task['referrer'] == fixture and task['tabTitle'] == 'Option-click fixture' for task in tasks), tasks

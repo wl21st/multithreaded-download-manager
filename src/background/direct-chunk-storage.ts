@@ -264,10 +264,10 @@ export class DirectFileChunkStorage extends ChunkStorage {
 		if (!this.destination) {
 			throw new NativeHostError('VOLUME_UNAVAILABLE', 'Direct storage destination is missing')
 		}
-		if (!this.isOpen) {
-			await validateExistingTaskDestination(this.destination, this.client)
-		}
 		const res = await this.transferSection.sync(async () => {
+			if (!this.isOpen) {
+				await validateExistingTaskDestination(this.destination!, this.client)
+			}
 			return await this.client.finalizeTask({
 				taskUuid: this.destination!.taskUuid,
 				rootPath: this.destination!.realRoot || this.destination!.rootPath,
