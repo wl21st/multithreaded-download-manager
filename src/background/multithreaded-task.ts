@@ -14,7 +14,8 @@ import { M } from "../util/webext/i18n.js";
 import { isNativeHostError } from "./native-host-client.js";
 import { measureSegmentedLegacyBytes, streamLegacyTaskToDirectStorage } from "./legacy-migration.js";
 import { resolveFilename, platformOS } from "./filename-template.js";
-import { fallbackFilename, sanitizeFilenamePath, isFilenameRejection, filenameDiagnostic, hasMeaningfulFilename } from "./filename.js";
+import { sanitizeFilenamePath } from "../common/filename-sanitize.js";
+import { fallbackFilename, isFilenameRejection, filenameDiagnostic, hasMeaningfulFilename } from "./filename.js";
 import { NETWORK_OPTIONS_KEYS } from "../common/settings.js";
 import {
 	extractHostnameFromUrl,

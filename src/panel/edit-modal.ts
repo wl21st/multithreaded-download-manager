@@ -1,6 +1,7 @@
-import { backgroundRemote, getPlatformOS } from "../common/common.js";
+import { backgroundRemote } from "../common/common.js";
+import { loadEditFallbackContext } from "../common/edit-context.js";
 import {
-	EDIT_DIALOG_SETTINGS_KEYS, remoteSettings, Settings,
+	EDIT_DIALOG_SETTINGS_KEYS, Settings,
 } from "../common/settings.js";
 import { TaskData } from "../common/task-data.js";
 import {
@@ -22,15 +23,7 @@ async function loadPanelEditContext(refreshSettings: boolean): Promise<EditSugge
 		} catch { }
 	}
 
-	const [loadedSettings, os] = await Promise.all([
-		remoteSettings.load(EDIT_DIALOG_SETTINGS_KEYS as unknown as (keyof Settings)[]).catch(() => new Settings()),
-		getPlatformOS().catch(() => 'win' as const),
-	])
-	let fallbackEncoding = 'UTF-8'
-	if (loadedSettings.legacyFilenameDetectNonStandardURLEncoded && !loadedSettings.legacyFilenameEncoding) {
-		fallbackEncoding = await backgroundRemote.getFallbackEncoding().catch(() => 'UTF-8')
-	}
-	return { settings: loadedSettings, os, fallbackEncoding }
+	return loadEditFallbackContext(EDIT_DIALOG_SETTINGS_KEYS as unknown as (keyof Settings)[])
 }
 
 export function createPanelEditModal(modal: HTMLElement) {

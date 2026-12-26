@@ -3,11 +3,12 @@ import { applyI18n, applyI18nAttr, M } from "../util/webext/i18n.js";
 import "./task-form.js";
 import { TaskFormElement } from "./task-form.js";
 import {
-	backgroundRemote, closeWindow, escToCloseWindow, formatSize, getPlatformOS,
+	backgroundRemote, closeWindow, escToCloseWindow, formatSize,
 } from "../common/common.js";
+import { loadEditFallbackContext } from "../common/edit-context.js";
 import { TaskData } from "../common/task-data.js";
 import {
-	EditDialogSettings, NETWORK_OPTIONS_KEYS, remoteSettings, Settings,
+	EditDialogSettings, NETWORK_OPTIONS_KEYS, Settings,
 } from "../common/settings.js";
 import { decodeURLFilename } from "../common/filename-encoding.js";
 import { buildFilenameTemplateSuggestions, BuildFilenameSuggestionsOptions } from "../common/filename-template.js";
@@ -211,20 +212,13 @@ async function loadEditInitData(
 		...(taskId === undefined ? [...NETWORK_OPTIONS_KEYS, 'rememberLastNetworkOptions'] as const : []),
 		...(portName ? ['monitorDownloadShowBuiltinActions'] as const : []),
 	]
-	const [loadedSettings, os, taskData] = await Promise.all([
-		remoteSettings.load(keys as (keyof Settings)[]).catch(() => new Settings()),
-		getPlatformOS().catch(() => 'win' as const),
+	const [context, taskData] = await Promise.all([
+		loadEditFallbackContext(keys as (keyof Settings)[]),
 		taskId !== undefined ? backgroundRemote.getTaskData(taskId) : Promise.resolve(undefined),
 	])
-	let fallbackEncoding = 'UTF-8'
-	if (loadedSettings.legacyFilenameDetectNonStandardURLEncoded && !loadedSettings.legacyFilenameEncoding) {
-		fallbackEncoding = await backgroundRemote.getFallbackEncoding().catch(() => 'UTF-8')
-	}
 	return {
 		taskData,
-		settings: loadedSettings,
-		os,
-		fallbackEncoding,
+		...context,
 	}
 }
 
