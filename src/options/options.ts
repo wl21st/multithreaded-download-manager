@@ -15,7 +15,7 @@ import {
 import { QueueLimitOptionsController } from "./queue-limit-options.js";
 import { QueueLimitValidationReason } from "../common/queue-limits.js";
 import { bindFilenameTemplateOptions } from "./filename-template-options.js";
-import { FilenameOS } from "../background/filename.js";
+import { FilenameOS } from "../common/filename-sanitize.js";
 
 applyI18n()
 applyI18nAttr('label')

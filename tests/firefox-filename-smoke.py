@@ -27,7 +27,7 @@ import { Task } from './background/task.js';
 import { MultithreadedTask } from './background/multithreaded-task.js';
 import { TaskData } from './common/task-data.js';
 import { localSettings } from './background/settings.js';
-import { sanitizeFilenamePath } from './background/filename.js';
+import { sanitizeFilenamePath } from './common/filename-sanitize.js';
 await MultithreadedTask.initialization;
 await localSettings.post({ keepCompletedTasksContent: false, saveFileTo: 'downloadFolder',
     showNotificationOnAllCompleted: false, playSoundOnAllCompleted: false });

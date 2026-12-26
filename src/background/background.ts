@@ -4,6 +4,7 @@ import './monitor.js'
 
 import { isWebExtOOPDisabled } from './webext-oop.js';
 import { registerRemoteHandler } from "../util/webext/remote.js";
+import type { EditSuggestionInitData } from "../common/edit-context.js";
 import { MultithreadedTaskData, TaskData, TaskCreationResult, TaskAdmissionOptions } from "../common/task-data.js";
 import { DownloadHistoryQuery } from "../common/download-history.js";
 import { DownloadHistory } from "./download-history.js";
@@ -40,11 +41,8 @@ function serializeHostError(err: unknown) {
 	}
 }
 
-export interface EditDialogInitData {
+export interface EditDialogInitData extends EditSuggestionInitData {
 	taskData?: TaskData
-	settings: EditDialogSettings
-	os: browser.runtime.PlatformOs
-	fallbackEncoding: string
 }
 
 export class BackgroundRemote {
