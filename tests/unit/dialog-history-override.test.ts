@@ -1,6 +1,7 @@
 import { describe, it, before, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { webextEnv } from '../helpers/webext-env.js'
+import { M } from '../../src/util/webext/i18n.js'
 
 class FakeClassList {
 	private set = new Set<string>()
@@ -312,23 +313,7 @@ describe('TaskFormElement non-persistent ignoreHistory checkbox', () => {
 		assert.equal(checkbox.checked, false)
 	})
 
-	it('keeps the edit dialog open with an inline error when editTaskData rejects a duplicate URL', async () => {
-		let closed = 0
-		const { form, url } = buildForm()
-		form.init({ os: 'mac', showAddPaused: false, onClose: () => { closed++ } })
-
-		let nextOutcome: 'duplicate' | 'updated' = 'duplicate'
-		const editOptions: unknown[] = []
-		webextEnv.browser.runtime.sendMessage = async (msg: any) => {
-			if (msg?.name === 'editTaskData') {
-				editOptions.push(msg.args[2])
-				return nextOutcome === 'duplicate'
-					? { outcome: 'duplicate', reasons: [{ kind: 'task', state: 'paused' }] }
-					: { outcome: nextOutcome }
-			}
-			return undefined
-		}
-
+	function populateEditForm(form: InstanceType<typeof TaskFormElement> & FakeFormElement) {
 		populateExistingTaskForm(
 			form,
 			7,
@@ -359,6 +344,26 @@ describe('TaskFormElement non-persistent ignoreHistory checkbox', () => {
 			},
 			() => { },
 		)
+	}
+
+	it('keeps the edit dialog open with an inline error when editTaskData rejects a duplicate URL', async () => {
+		let closed = 0
+		const { form, url } = buildForm()
+		form.init({ os: 'mac', showAddPaused: false, onClose: () => { closed++ } })
+
+		let nextOutcome: 'duplicate' | 'updated' = 'duplicate'
+		const editOptions: unknown[] = []
+		webextEnv.browser.runtime.sendMessage = async (msg: any) => {
+			if (msg?.name === 'editTaskData') {
+				editOptions.push(msg.args[2])
+				return nextOutcome === 'duplicate'
+					? { outcome: 'duplicate', reasons: [{ kind: 'task', state: 'paused' }] }
+					: { outcome: nextOutcome }
+			}
+			return undefined
+		}
+
+		populateEditForm(form)
 
 		url.value = 'https://example.com/already-exists.zip'
 		await form.dispatch('submit')
@@ -375,5 +380,34 @@ describe('TaskFormElement non-persistent ignoreHistory checkbox', () => {
 		assert.deepEqual(editOptions, [undefined, { overrideDuplicates: true }])
 		assert.equal(closed, 1)
 		assert.equal(form.querySelector<HTMLElement>('.submission-failures')!.hidden, true)
+	})
+
+	it('keeps a declined duplicate edit open with its pending URL and only an Apply anyway action', async () => {
+		let closed = 0
+		const { form, url } = buildForm()
+		form.init({ os: 'mac', showAddPaused: false, onClose: () => { closed++ } })
+
+		const editOptions: unknown[] = []
+		webextEnv.browser.runtime.sendMessage = async (msg: any) => {
+			if (msg?.name === 'editTaskData') {
+				editOptions.push(msg.args[2])
+				return { outcome: 'duplicate', reasons: [{ kind: 'task', state: 'paused' }] }
+			}
+			return undefined
+		}
+		populateEditForm(form)
+
+		url.value = 'https://example.com/already-exists.zip'
+		await form.dispatch('submit')
+
+		assert.equal(closed, 0)
+		assert.equal(url.value, 'https://example.com/already-exists.zip')
+		assert.equal(form.querySelector<HTMLElement>('.submission-failures')!.hidden, false)
+		const rows = form.querySelector<HTMLElement>('.submission-duplicates')!.children
+		assert.equal(rows.length, 1)
+		const action = rows[0].children[1]
+		assert.equal(action.textContent, M('duplicateApplyAnyway'))
+		assert.notEqual(action.textContent, M('duplicateDownloadAnyway'))
+		assert.deepEqual(editOptions, [undefined])
 	})
 })
