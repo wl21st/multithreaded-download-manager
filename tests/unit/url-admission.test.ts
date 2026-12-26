@@ -53,6 +53,28 @@ function createInMemoryGuard(options: {
 }
 
 describe('src/common/url-admission.ts (DuplicateUrlGuard standalone)', () => {
+	it('reports the most progressed matching task state on transient-active', async () => {
+		const url = 'https://example.com/progress.zip'
+		const cases: { states: TransientTaskRecord['state'][]; expected: TransientTaskRecord['state'] }[] = [
+			{ states: ['queued'], expected: 'queued' },
+			{ states: ['downloading'], expected: 'downloading' },
+			{ states: ['saving'], expected: 'saving' },
+			{ states: ['paused'], expected: 'paused' },
+			{ states: ['queued', 'downloading'], expected: 'downloading' },
+			{ states: ['queued', 'paused', 'saving'], expected: 'saving' },
+		]
+		for (const { states, expected } of cases) {
+			const tasks: TransientTaskRecord[] = states.map((state, index) => ({ id: index + 1, url, state }))
+			const { guard } = createInMemoryGuard({ tasks })
+			const decision = await guard.checkCandidate({ url })
+			assert.equal(decision.allowed, false)
+			if (!decision.allowed) {
+				assert.equal(decision.reason, 'transient-active')
+				assert.equal(decision.taskState, expected)
+			}
+		}
+	})
+
 	it('blocks queued, downloading, saving, and paused transient tasks even with ignoreHistory, but admits failed tasks', async () => {
 		const blockingStates = ['queued', 'downloading', 'saving', 'paused'] as const
 		for (const state of blockingStates) {

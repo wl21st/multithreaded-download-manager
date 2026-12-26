@@ -67,15 +67,25 @@ export type UrlAdmissionDecision =
 		reason: UrlAdmissionBlockReason
 		keys: string[]
 		historyStatus?: HistoryRecordStatus
+		taskState?: BlockingTransientTaskState
 	}
 
+export type BlockingTransientTaskState = Extract<TransientTaskState, 'downloading' | 'saving' | 'queued' | 'paused'>
+
+const TRANSIENT_STATE_PROGRESS: Record<BlockingTransientTaskState, number> = {
+	queued: 0,
+	paused: 1,
+	downloading: 2,
+	saving: 3,
+}
+
 interface TransientKeySnapshot {
-	activeKeys: Set<string>
+	activeKeys: Map<string, BlockingTransientTaskState>
 	unpersistedCompletedKeys: Set<string>
 	completedFallbackKeys: Set<string>
 }
 
-function isBlockingTransientState(state: TransientTaskState): boolean {
+function isBlockingTransientState(state: TransientTaskState): state is BlockingTransientTaskState {
 	return (
 		state === 'downloading' ||
 		state === 'saving' ||
@@ -93,6 +103,20 @@ function isBlockingHistoryRecordStatus(
 		status === 'downloading' ||
 		status === 'paused'
 	)
+}
+
+function strongestActiveState(
+	keys: readonly string[],
+	snapshot: TransientKeySnapshot,
+): BlockingTransientTaskState | undefined {
+	let strongest: BlockingTransientTaskState | undefined
+	for (const key of keys) {
+		const state = snapshot.activeKeys.get(key)
+		if (state && (!strongest || TRANSIENT_STATE_PROGRESS[state] > TRANSIENT_STATE_PROGRESS[strongest])) {
+			strongest = state
+		}
+	}
+	return strongest
 }
 
 /**
@@ -129,7 +153,7 @@ export class DuplicateUrlGuard {
 		excludeTaskId?: number,
 		normalized = this.shouldNormalizeRepeatedQuery(),
 	): TransientKeySnapshot {
-		const activeKeys = new Set<string>()
+		const activeKeys = new Map<string, BlockingTransientTaskState>()
 		const unpersistedCompletedKeys = new Set<string>()
 		const completedFallbackKeys = new Set<string>()
 
@@ -138,7 +162,12 @@ export class DuplicateUrlGuard {
 			const keys = this.normalizeCandidateKeys(task, normalized)
 			if (!keys.length) continue
 			if (isBlockingTransientState(task.state)) {
-				for (const key of keys) activeKeys.add(key)
+				for (const key of keys) {
+					const current = activeKeys.get(key)
+					if (!current || TRANSIENT_STATE_PROGRESS[task.state] > TRANSIENT_STATE_PROGRESS[current]) {
+						activeKeys.set(key, task.state)
+					}
+				}
 			} else if (task.state === 'completed') {
 				for (const key of keys) {
 					completedFallbackKeys.add(key)
@@ -225,8 +254,9 @@ export class DuplicateUrlGuard {
 		const keys = this.normalizeCandidateKeys(candidate, normalized)
 		const snapshot = this.snapshotTransientKeys(options?.excludeTaskId, normalized)
 
-		if (keys.some(key => snapshot.activeKeys.has(key))) {
-			return { allowed: false, reason: 'transient-active', keys }
+		const activeState = strongestActiveState(keys, snapshot)
+		if (activeState) {
+			return { allowed: false, reason: 'transient-active', keys, taskState: activeState }
 		}
 		if (keys.some(key => this.inFlightKeys.has(key))) {
 			return { allowed: false, reason: 'in-flight', keys }
@@ -253,8 +283,9 @@ export class DuplicateUrlGuard {
 
 		return Promise.all(items.map(async (item): Promise<R> => {
 			const keys = this.normalizeCandidateKeys(item, normalized)
-			if (keys.some(key => snapshot.activeKeys.has(key))) {
-				return handlers.onDuplicate(item, { allowed: false, reason: 'transient-active', keys })
+			const activeState = strongestActiveState(keys, snapshot)
+			if (activeState) {
+				return handlers.onDuplicate(item, { allowed: false, reason: 'transient-active', keys, taskState: activeState })
 			}
 			if (keys.some(key => this.inFlightKeys.has(key))) {
 				return handlers.onDuplicate(item, { allowed: false, reason: 'in-flight', keys })

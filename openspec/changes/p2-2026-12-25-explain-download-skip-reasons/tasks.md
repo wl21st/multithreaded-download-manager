@@ -2,7 +2,7 @@
 
 ## 1. Reason model in the admission guard
 
-- [ ] 1.1 Add `taskState` to the `transient-active` decision in `src/common/url-admission.ts` (most progressed state wins when several tasks match) and extend `tests/unit/url-admission.test.ts` to assert the state for downloading, saving, queued, and paused matches; verify with `npm test`
+- [x] 1.1 Add `taskState` to the `transient-active` decision in `src/common/url-admission.ts` (most progressed state wins when several tasks match) and extend `tests/unit/url-admission.test.ts` to assert the state for downloading, saving, queued, and paused matches; verify with `npm test`
 - [ ] 1.2 Add `SkipInfo` and a decision-to-`SkipInfo` mapper (exhaustive switch over the guard reason union; `completed-unpersisted` and `completed-fallback` map to `recent-completed`; only `history` and `recent-completed` are overridable) in `src/common/task-data.ts` and `src/common/url-admission.ts`, with unit tests per reason; verify by deleting a case locally and confirming `npm run typecheck` fails
 - [ ] 1.3 Change `TaskCreationResult` and `TaskEditResult` to `{ outcome: 'duplicate'; skip: SkipInfo }`, pass the skip through `Task.admitTasks`, and update the existing `{ outcome: 'duplicate' }` assertions in `tests/`; verify `npm run typecheck` and `npm test` pass
 
