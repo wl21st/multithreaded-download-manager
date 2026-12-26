@@ -10,21 +10,6 @@ Format conventions for build-time parsing (`scripts/release-meta.cjs`):
 - Category headings: `### Added`, `### Changed`, `### Fixed`, `### Removed`
 - Entries: `- Single-line summary of the change`
 -->
-
-## [3.10.1] - 2026-12-24
-
-### Fixed
-- Reconcile stale queued/downloading/paused download history rows so failed URLs can be re-downloaded instead of being blocked as duplicates (#23)
-
-## [3.10.0] - 2026-12-23
-
-### Added
-- Restore click-mutated link hrefs and sanitize repeated query suffixes (#19)
-
-### Changed
-- Repeated-query URL normalization (`normalizeRepeatedQueryUrls`) now applies only to duplicate-matching keys on both sides instead of rewriting incoming URLs, preserving the original incoming URL in queued tasks (`submittedUrl` and initial `url` for downloads and pause/resume) and download history (`url` and raw `urlKey`). (#22)
-- Upgraded `download_history` IndexedDB schema to version 3 with `normalizedUrlKey`/`normalizedFinalUrlKey` fields and secondary indexes (backfilled automatically from existing records); older builds cannot open a v3 database (`VersionError`). (#22)
-
 ## [3.11.0] - 2026-12-26
 
 ### Added
@@ -40,6 +25,20 @@ Format conventions for build-time parsing (`scripts/release-meta.cjs`):
 - A queue limit that fails to save shows an error and keeps the last saved value. (#27)
 - Webpage link menu mode and visibility changes apply after the menu rebuilds. (#27)
 - A removed download whose file was already published keeps its downloaded history status. (#27, #28)
+
+## [3.10.1] - 2026-12-24
+
+### Fixed
+- Reconcile stale queued/downloading/paused download history rows so failed URLs can be re-downloaded instead of being blocked as duplicates (#23)
+
+## [3.10.0] - 2026-12-23
+
+### Added
+- Restore click-mutated link hrefs and sanitize repeated query suffixes (#19)
+
+### Changed
+- Repeated-query URL normalization (`normalizeRepeatedQueryUrls`) now applies only to duplicate-matching keys on both sides instead of rewriting incoming URLs, preserving the original incoming URL in queued tasks (`submittedUrl` and initial `url` for downloads and pause/resume) and download history (`url` and raw `urlKey`). (#22)
+- Upgraded `download_history` IndexedDB schema to version 3 with `normalizedUrlKey`/`normalizedFinalUrlKey` fields and secondary indexes (backfilled automatically from existing records); older builds cannot open a v3 database (`VersionError`). (#22)
 
 ## [3.9.2] - 2026-12-20
 
