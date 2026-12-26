@@ -28,11 +28,11 @@ Format conventions for build-time parsing (`scripts/release-meta.cjs`):
 ## [3.11.0] - 2026-12-26
 
 ### Added
-- Explain why each duplicate download was skipped and let users proceed with one skipped download or URL edit at a time.
-- Explain skipped downloads in webpage feedback, option-click, and Add, Create, and Monitor dialogs, grouped by reason without URL text, and let users download a skipped entry anyway, one entry at a time. (#27)
+- Explain skipped downloads by reason without showing URLs in webpage feedback, Option-click, and the Add, Create, and Monitor dialogs. Users can retry one skipped download or URL edit at a time. (#27)
 
 ### Changed
 - Per-host queue limit rules now match by hostname. (#27)
+- Filename previews and exports share the same sanitization code. The Edit dialog and panel share the same fallback for loading settings and filename encoding. (#30)
 
 ### Fixed
 - Pausing while a checkpoint times out now ends the download as failed with its checkpoint kept, so it can resume, instead of silently pausing. (#27, #28)
