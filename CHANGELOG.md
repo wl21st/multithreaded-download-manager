@@ -25,10 +25,21 @@ Format conventions for build-time parsing (`scripts/release-meta.cjs`):
 - Repeated-query URL normalization (`normalizeRepeatedQueryUrls`) now applies only to duplicate-matching keys on both sides instead of rewriting incoming URLs, preserving the original incoming URL in queued tasks (`submittedUrl` and initial `url` for downloads and pause/resume) and download history (`url` and raw `urlKey`). (#22)
 - Upgraded `download_history` IndexedDB schema to version 3 with `normalizedUrlKey`/`normalizedFinalUrlKey` fields and secondary indexes (backfilled automatically from existing records); older builds cannot open a v3 database (`VersionError`). (#22)
 
-## [Unreleased]
+## [3.11.0] - 2026-12-26
 
 ### Added
-- Explain why each duplicate download was skipped and let users proceed with one skipped download or URL edit at a time.
+- Explain skipped downloads by reason without showing URLs in webpage feedback, Option-click, and the Add, Create, and Monitor dialogs. Users can retry one skipped download or URL edit at a time. (#27)
+
+### Changed
+- Per-host queue limit rules now match by hostname. (#27)
+- Filename previews and exports share the same sanitization code. The Edit dialog and panel share the same fallback for loading settings and filename encoding. (#30)
+
+### Fixed
+- Pausing while a checkpoint times out now ends the download as failed with its checkpoint kept, so it can resume, instead of silently pausing. (#27, #28)
+- Direct-storage transfers are serialized, and native-host requests time out (15 s for quick requests, 5 min for checksum verification and finalization) instead of hanging. (#27)
+- A queue limit that fails to save shows an error and keeps the last saved value. (#27)
+- Webpage link menu mode and visibility changes apply after the menu rebuilds. (#27)
+- A removed download whose file was already published keeps its downloaded history status. (#27, #28)
 
 ## [3.9.2] - 2026-12-20
 
