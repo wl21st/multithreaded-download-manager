@@ -6,6 +6,10 @@ import {
 	PersistentHistorySource,
 	TransientTaskRecord,
 	UrlAdmissionCandidate,
+	UrlAdmissionOptions,
+	AdmissionFacts,
+	AdmissionPolicy,
+	admissionOptionsFor,
 } from '../../src/common/url-admission.js'
 import type { DuplicateReason } from '../../src/common/task-data.js'
 
@@ -477,7 +481,7 @@ describe('src/common/url-admission.ts (DuplicateUrlGuard standalone)', () => {
 		})
 		const decision = await guard.checkCandidate({ url }, { overrideDuplicates: true })
 		assert.equal(decision.allowed, true)
-		if (decision.allowed) assert.equal(decision.historyOverridden, true)
+		if (decision.allowed) assert.equal(decision.historyOverridden, false)
 		assert.equal(tasks[0].state, 'paused')
 	})
 
@@ -502,5 +506,181 @@ describe('src/common/url-admission.ts (DuplicateUrlGuard standalone)', () => {
 		releaseFirst()
 		assert.deepEqual(await batch, ['created', 'created'])
 		assert.equal(guard.hasTransientConflict({ url: 'https://cdn.example/claimed.bin' }), false)
+	})
+})
+
+describe('AdmissionPolicy (stateless configuration, reused across decisions)', () => {
+	const policy = new AdmissionPolicy()
+	const facts = (f: Partial<AdmissionFacts> = {}): AdmissionFacts => ({
+		states: [], inFlight: false, statuses: [], completionUnconfirmed: false, ...f,
+	})
+	const decide = (f: Partial<AdmissionFacts>, options?: UrlAdmissionOptions) =>
+		policy.decide({ keys: ['k'], facts: facts(f), options })
+	const paused: DuplicateReason = { kind: 'task', state: 'paused' }
+	const inFlight: DuplicateReason = { kind: 'in-flight' }
+	const downloaded: DuplicateReason = { kind: 'history', status: 'downloaded' }
+	const retained: DuplicateReason = { kind: 'retained-completion' }
+
+	it('allows a candidate with no matching facts and no override flag', () => {
+		assert.deepEqual(decide({}), { allowed: true, keys: ['k'], historyOverridden: false })
+	})
+
+	const cases: Array<{
+		name: string
+		facts: Partial<AdmissionFacts>
+		options?: UrlAdmissionOptions
+		allowed: boolean
+		blocking?: DuplicateReason[]
+		historyOverridden?: boolean
+	}> = [
+		{ name: 'blocks a live task with no options', facts: { states: ['paused'] }, allowed: false, blocking: [paused] },
+		{ name: 'blocks in-flight with no options', facts: { inFlight: true }, allowed: false, blocking: [inFlight] },
+		{ name: 'blocks history with no options', facts: { statuses: ['downloaded'] }, allowed: false, blocking: [downloaded] },
+		{
+			name: 'ignoreHistory bypasses history and reports the override',
+			facts: { statuses: ['downloaded'] }, options: { ignoreHistory: true }, allowed: true, historyOverridden: true,
+		},
+		{
+			name: 'ignoreHistory bypasses retained completion and reports the override',
+			facts: { completionUnconfirmed: true }, options: { ignoreHistory: true }, allowed: true, historyOverridden: true,
+		},
+		{
+			name: 'ignoreHistory never bypasses a live task',
+			facts: { states: ['paused'] }, options: { ignoreHistory: true }, allowed: false, blocking: [paused],
+		},
+		{
+			name: 'ignoreHistory never bypasses in-flight',
+			facts: { inFlight: true }, options: { ignoreHistory: true }, allowed: false, blocking: [inFlight],
+		},
+		{
+			name: 'ignoreHistory keeps only the live task as a blocker in a mixed set',
+			facts: { states: ['paused'], statuses: ['downloaded'], completionUnconfirmed: true },
+			options: { ignoreHistory: true }, allowed: false, blocking: [paused],
+		},
+		{
+			name: 'overrideDuplicates bypasses a live task without reporting a history override',
+			facts: { states: ['paused'] }, options: { overrideDuplicates: true }, allowed: true, historyOverridden: false,
+		},
+		{
+			name: 'overrideDuplicates bypasses in-flight',
+			facts: { inFlight: true }, options: { overrideDuplicates: true }, allowed: true, historyOverridden: false,
+		},
+		{
+			name: 'overrideDuplicates bypasses every fact at once',
+			facts: { states: ['paused'], inFlight: true, statuses: ['downloaded'], completionUnconfirmed: true },
+			options: { overrideDuplicates: true }, allowed: true, historyOverridden: false,
+		},
+		{
+			name: 'overrideDuplicates wins over ignoreHistory and reports no history override',
+			facts: { statuses: ['downloaded'] }, options: { ignoreHistory: true, overrideDuplicates: true },
+			allowed: true, historyOverridden: false,
+		},
+		{
+			name: 'false flags behave like no options',
+			facts: { states: ['paused'] }, options: { ignoreHistory: false, overrideDuplicates: false },
+			allowed: false, blocking: [paused],
+		},
+	]
+	for (const c of cases) {
+		it(c.name, () => {
+			const decision = decide(c.facts, c.options)
+			assert.equal(decision.allowed, c.allowed)
+			assert.deepEqual(decision.keys, ['k'])
+			if (decision.allowed) {
+				assert.equal(decision.historyOverridden, c.historyOverridden ?? false)
+			} else {
+				assert.deepEqual(decision.reasons, c.blocking)
+			}
+		})
+	}
+
+	it('lists live task states in display order and appends in-flight last', () => {
+		const decision = decide({ states: ['saving', 'paused', 'queued'], inFlight: true })
+		assert.deepEqual(decision.allowed ? [] : decision.reasons, [
+			{ kind: 'task', state: 'queued' },
+			{ kind: 'task', state: 'paused' },
+			{ kind: 'task', state: 'saving' },
+			{ kind: 'in-flight' },
+		])
+	})
+
+	it('lists history statuses in display order and ignores statuses outside the blocking set', () => {
+		const decision = decide({ statuses: ['paused', 'downloaded', 'queued', 'failed'] })
+		assert.deepEqual(decision.allowed ? [] : decision.reasons, [
+			{ kind: 'history', status: 'downloaded' },
+			{ kind: 'history', status: 'queued' },
+			{ kind: 'history', status: 'paused' },
+		])
+		assert.equal(decide({ statuses: ['failed'] }).allowed, true)
+	})
+
+	it('adds a retained completion only when unconfirmed and not already downloaded', () => {
+		const unconfirmed = decide({ completionUnconfirmed: true })
+		assert.deepEqual(unconfirmed.allowed ? [] : unconfirmed.reasons, [retained])
+		const confirmed = decide({ statuses: ['downloaded'], completionUnconfirmed: true })
+		assert.deepEqual(confirmed.allowed ? [] : confirmed.reasons, [downloaded])
+		assert.equal(decide({ completionUnconfirmed: false }).allowed, true)
+	})
+
+	it('gives the same answer for a candidate regardless of earlier decisions on the same instance', () => {
+		const first = decide({ states: ['paused'] }, { ignoreHistory: true })
+		decide({ inFlight: true })
+		decide({ statuses: ['downloaded'] }, { overrideDuplicates: true })
+		assert.deepEqual(decide({ states: ['paused'] }, { ignoreHistory: true }), first)
+	})
+
+	it('holds only its configuration, so a single instance can serve every operation', () => {
+		assert.deepEqual(Object.keys(policy), ['config'])
+	})
+
+	it('fills unspecified configuration from the defaults and copies what it is given', () => {
+		const order: Array<'saving' | 'paused' | 'queued' | 'downloading'> = ['saving', 'paused', 'queued', 'downloading']
+		const partial = new AdmissionPolicy({ taskStateOrder: order })
+		order.reverse()
+		const decision = partial.decide({
+			keys: ['k'],
+			facts: facts({ states: ['queued', 'paused'], statuses: ['paused', 'downloaded'] }),
+		})
+		assert.deepEqual(decision.allowed ? [] : decision.reasons, [
+			{ kind: 'task', state: 'paused' },
+			{ kind: 'task', state: 'queued' },
+			{ kind: 'history', status: 'downloaded' },
+			{ kind: 'history', status: 'paused' },
+		])
+		assert.equal(partial.decide({ keys: ['k'], facts: facts({ statuses: ['downloaded'] }), options: { ignoreHistory: true } }).allowed, true)
+	})
+
+	it('rejects a configuration whose order omits or repeats a reason', () => {
+		assert.throws(() => new AdmissionPolicy({ taskStateOrder: ['saving', 'paused'] }), /taskStateOrder must list/)
+		assert.throws(() => new AdmissionPolicy({ historyStatusOrder: ['downloaded', 'downloaded', 'queued', 'paused'] }),
+			/historyStatusOrder must list/)
+	})
+
+	it('applies a supplied configuration to reason ordering without changing the admission rules', () => {
+		const custom = new AdmissionPolicy({
+			taskStateOrder: ['saving', 'downloading', 'paused', 'queued'],
+			historyStatusOrder: ['paused', 'downloading', 'queued', 'downloaded'],
+		})
+		const decision = custom.decide({
+			keys: ['k'],
+			facts: facts({ states: ['queued', 'saving'], statuses: ['paused', 'downloaded'] }),
+		})
+		assert.deepEqual(decision.allowed ? [] : decision.reasons, [
+			{ kind: 'task', state: 'saving' },
+			{ kind: 'task', state: 'queued' },
+			{ kind: 'history', status: 'paused' },
+			{ kind: 'history', status: 'downloaded' },
+		])
+		assert.equal(custom.decide({ keys: ['k'], facts: facts({ statuses: ['downloaded'] }), options: { ignoreHistory: true } }).allowed, true)
+	})
+})
+
+describe('admission option helpers', () => {
+	it('keeps admission options only when one of them changes admission', () => {
+		assert.equal(admissionOptionsFor(undefined), undefined)
+		assert.equal(admissionOptionsFor({}), undefined)
+		assert.equal(admissionOptionsFor({ ignoreHistory: false, overrideDuplicates: false }), undefined)
+		assert.deepEqual(admissionOptionsFor({ ignoreHistory: true }), { ignoreHistory: true })
+		assert.deepEqual(admissionOptionsFor({ overrideDuplicates: true }), { overrideDuplicates: true })
 	})
 })

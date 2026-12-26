@@ -277,6 +277,28 @@ historyStatusPaused:
 	message: "已暫停"
 historyStatusFailed:
 	message: "失敗"
+duplicateReasonTaskQueued:
+	message: "已在佇列中"
+duplicateReasonTaskDownloading:
+	message: "正在下載"
+duplicateReasonTaskSaving:
+	message: "正在儲存"
+duplicateReasonTaskPaused:
+	message: "已在下載列表中暫停"
+duplicateReasonInFlight:
+	message: "另一筆相同網址的項目正在新增"
+duplicateReasonHistory:
+	message: "下載紀錄：$1"
+duplicateReasonRetainedCompletion:
+	message: "已完成，但紀錄未能確認"
+duplicateSkipGroupLine:
+	message: "$1：$2 個網址"
+duplicateSkipReview:
+	message: "開啟下載選項以檢視這些網址，並選擇「仍然下載」。"
+duplicateDownloadAnyway:
+	message: "仍然下載"
+duplicateApplyAnyway:
+	message: "仍然套用"
 historySourceNative:
 	message: "原生"
 historySourceImported:

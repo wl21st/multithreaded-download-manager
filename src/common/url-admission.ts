@@ -1,5 +1,5 @@
 import { getTaskURLMatchingKeys } from './common.js'
-import type { DuplicateReason } from './task-data.js'
+import type { DuplicateReason, TaskAdmissionOptions } from './task-data.js'
 
 export type TransientTaskState =
 	| 'downloading'
@@ -39,6 +39,7 @@ export interface HistoryLookupOptions {
 
 export interface DuplicateUrlGuardOptions {
 	normalizeRepeatedQuery?: () => boolean
+	policy?: AdmissionPolicy
 }
 
 export interface PersistentHistorySource {
@@ -63,9 +64,113 @@ export type BlockingTransientTaskState = Extract<TransientTaskState, 'downloadin
 
 type BlockingHistoryStatus = Extract<DuplicateReason, { kind: 'history' }>['status']
 
-const TASK_REASON_ORDER: readonly BlockingTransientTaskState[] = ['queued', 'paused', 'downloading', 'saving']
+/** Facts the adapters observe for one candidate. */
+export interface AdmissionFacts {
+	/** Blocking live-task states that match the candidate. */
+	states: readonly BlockingTransientTaskState[]
+	/** True when another entry with the same URL is being reserved right now. */
+	inFlight: boolean
+	/** Blocking persisted history statuses that match the candidate. */
+	statuses: readonly HistoryRecordStatus[]
+	/** True when a completion is not yet confirmed in persisted history. */
+	completionUnconfirmed: boolean
+}
 
-const HISTORY_REASON_ORDER: readonly BlockingHistoryStatus[] = ['downloaded', 'queued', 'downloading', 'paused']
+/** Everything one admission decision needs, passed as a single argument. */
+export interface AdmissionRequest {
+	keys: string[]
+	facts: AdmissionFacts
+	options?: UrlAdmissionOptions
+}
+
+/** Fixed rules of the admission policy, supplied once when the policy is constructed. */
+export interface AdmissionPolicyConfig {
+	/** Order in which live-task reasons are listed. */
+	taskStateOrder: readonly BlockingTransientTaskState[]
+	/** Order in which history reasons are listed. */
+	historyStatusOrder: readonly BlockingHistoryStatus[]
+}
+
+export const DEFAULT_ADMISSION_POLICY_CONFIG: AdmissionPolicyConfig = {
+	taskStateOrder: ['queued', 'paused', 'downloading', 'saving'],
+	historyStatusOrder: ['downloaded', 'queued', 'downloading', 'paused'],
+}
+
+/** An order must list every required reason exactly once, or a reason could never block. */
+function assertCompleteOrder(name: string, order: readonly string[], required: readonly string[]): void {
+	const complete = order.length === required.length && required.every(item => order.includes(item))
+	if (!complete) {
+		throw new Error(`${name} must list each of ${required.join(', ')} exactly once`)
+	}
+}
+
+/**
+ * Stateless admission policy. Configure it once and reuse it: every decision is a
+ * pure function of its arguments, so one instance serves any number of decisions.
+ */
+export class AdmissionPolicy {
+	private readonly config: Readonly<AdmissionPolicyConfig>
+
+	constructor(config: Partial<AdmissionPolicyConfig> = {}) {
+		const taskStateOrder = [...(config.taskStateOrder ?? DEFAULT_ADMISSION_POLICY_CONFIG.taskStateOrder)]
+		const historyStatusOrder = [...(config.historyStatusOrder ?? DEFAULT_ADMISSION_POLICY_CONFIG.historyStatusOrder)]
+		assertCompleteOrder('taskStateOrder', taskStateOrder, DEFAULT_ADMISSION_POLICY_CONFIG.taskStateOrder)
+		assertCompleteOrder('historyStatusOrder', historyStatusOrder, DEFAULT_ADMISSION_POLICY_CONFIG.historyStatusOrder)
+		this.config = Object.freeze({
+			taskStateOrder: Object.freeze(taskStateOrder),
+			historyStatusOrder: Object.freeze(historyStatusOrder),
+		})
+	}
+
+	decide(request: AdmissionRequest): UrlAdmissionDecision {
+		const { keys, facts, options } = request
+		const reasons = this.reasonsFor(facts)
+		const bypassed = this.bypassedReasons(reasons, options)
+		const blocking = reasons.filter(reason => !bypassed.includes(reason))
+		if (blocking.length) {
+			return { allowed: false, keys, reasons: blocking }
+		}
+		const historyOverridden = Boolean(
+			options?.ignoreHistory && !options?.overrideDuplicates &&
+			bypassed.some(reason => this.isHistoryOnly(reason)),
+		)
+		return { allowed: true, keys, historyOverridden }
+	}
+
+	private reasonsFor(facts: AdmissionFacts): DuplicateReason[] {
+		const reasons: DuplicateReason[] = this.config.taskStateOrder
+			.filter(state => facts.states.includes(state))
+			.map(state => ({ kind: 'task', state }))
+		if (facts.inFlight) reasons.push({ kind: 'in-flight' })
+
+		const historyReasons: DuplicateReason[] = this.config.historyStatusOrder
+			.filter(status => facts.statuses.includes(status))
+			.map(status => ({ kind: 'history', status }))
+		const confirmed = facts.statuses.includes('downloaded')
+		if (!confirmed && facts.completionUnconfirmed) {
+			historyReasons.push({ kind: 'retained-completion' })
+		}
+		return [...reasons, ...historyReasons]
+	}
+
+	private bypassedReasons(
+		reasons: readonly DuplicateReason[],
+		options?: UrlAdmissionOptions,
+	): readonly DuplicateReason[] {
+		if (options?.overrideDuplicates) return reasons
+		if (options?.ignoreHistory) return reasons.filter(reason => this.isHistoryOnly(reason))
+		return []
+	}
+
+	/**
+	 * Reasons that the history-only option (`ignoreHistory`) can bypass: download
+	 * history records and retained completions. Live tasks and in-flight claims
+	 * are never bypassed by it.
+	 */
+	private isHistoryOnly(reason: DuplicateReason): boolean {
+		return reason.kind === 'history' || reason.kind === 'retained-completion'
+	}
+}
 
 interface TransientKeySnapshot {
 	activeKeys: Map<string, Set<BlockingTransientTaskState>>
@@ -82,8 +187,9 @@ function isBlockingTransientState(state: TransientTaskState): state is BlockingT
 	)
 }
 
-function isHistoryReason(reason: DuplicateReason): boolean {
-	return reason.kind === 'history' || reason.kind === 'retained-completion'
+/** Keeps admission options only when one of them changes admission. */
+export function admissionOptionsFor(options?: TaskAdmissionOptions): TaskAdmissionOptions | undefined {
+	return options?.ignoreHistory || options?.overrideDuplicates ? options : undefined
 }
 
 /**
@@ -93,6 +199,8 @@ function isHistoryReason(reason: DuplicateReason): boolean {
  * with no coupling to IndexedDB, Task classes, or WebExtension APIs.
  */
 export class DuplicateUrlGuard {
+	private readonly policy: AdmissionPolicy
+
 	private readonly inFlightKeys = new Set<string>()
 
 	constructor(
@@ -100,7 +208,9 @@ export class DuplicateUrlGuard {
 		private readonly historySource: PersistentHistorySource,
 		private readonly onHistoryError?: (error: unknown) => void,
 		private readonly options?: DuplicateUrlGuardOptions,
-	) { }
+	) {
+		this.policy = options?.policy ?? new AdmissionPolicy()
+	}
 
 	private shouldNormalizeRepeatedQuery(): boolean {
 		return Boolean(this.options?.normalizeRepeatedQuery?.())
@@ -160,31 +270,20 @@ export class DuplicateUrlGuard {
 		return keys.some(key => activeKeys.has(key))
 	}
 
-	private collectTransientReasons(
-		keys: readonly string[],
+	private async collectFacts(
+		keys: string[],
 		snapshot: TransientKeySnapshot,
 		inFlight: boolean,
-	): DuplicateReason[] {
+		options?: UrlAdmissionOptions,
+		normalized = this.shouldNormalizeRepeatedQuery(),
+	): Promise<AdmissionFacts> {
 		const states = new Set<BlockingTransientTaskState>()
 		for (const key of keys) {
 			for (const state of snapshot.activeKeys.get(key) ?? []) states.add(state)
 		}
-		const reasons: DuplicateReason[] = TASK_REASON_ORDER
-			.filter(state => states.has(state))
-			.map(state => ({ kind: 'task', state }))
-		if (inFlight) reasons.push({ kind: 'in-flight' })
-		return reasons
-	}
 
-	private async collectPersistentReasons(
-		keys: string[],
-		snapshot: TransientKeySnapshot,
-		options?: UrlAdmissionOptions,
-		normalized = this.shouldNormalizeRepeatedQuery(),
-	): Promise<DuplicateReason[]> {
 		let statuses: readonly HistoryRecordStatus[] = []
 		let historyFailed = false
-
 		if (keys.length) {
 			try {
 				const lookupOptions: HistoryLookupOptions = {
@@ -200,19 +299,10 @@ export class DuplicateUrlGuard {
 			}
 		}
 
-		const historyReasons: DuplicateReason[] = HISTORY_REASON_ORDER
-			.filter(status => statuses.includes(status))
-			.map(status => ({ kind: 'history', status }))
-
-		const confirmed = historyReasons.some(reason => reason.kind === 'history' && reason.status === 'downloaded')
 		const completionUnconfirmed = historyFailed
 			? keys.some(key => snapshot.completedFallbackKeys.has(key))
 			: keys.some(key => snapshot.unpersistedCompletedKeys.has(key))
-		const completionReasons: DuplicateReason[] = !confirmed && completionUnconfirmed
-			? [{ kind: 'retained-completion' }]
-			: []
-
-		return [...historyReasons, ...completionReasons]
+		return { states: [...states], inFlight, statuses, completionUnconfirmed }
 	}
 
 	private async evaluate(
@@ -222,25 +312,8 @@ export class DuplicateUrlGuard {
 		options?: UrlAdmissionOptions,
 		normalized = this.shouldNormalizeRepeatedQuery(),
 	): Promise<UrlAdmissionDecision> {
-		const reasons = [
-			...this.collectTransientReasons(keys, snapshot, inFlight),
-			...await this.collectPersistentReasons(keys, snapshot, options, normalized),
-		]
-
-		const bypassed = options?.overrideDuplicates
-			? reasons
-			: options?.ignoreHistory
-				? reasons.filter(isHistoryReason)
-				: []
-		const blocking = reasons.filter(reason => !bypassed.includes(reason))
-		if (blocking.length) {
-			return { allowed: false, keys, reasons: blocking }
-		}
-		return {
-			allowed: true,
-			keys,
-			historyOverridden: bypassed.some(isHistoryReason),
-		}
+		const facts = await this.collectFacts(keys, snapshot, inFlight, options, normalized)
+		return this.policy.decide({ keys, facts, options })
 	}
 
 	/**

@@ -276,7 +276,7 @@ export function monitorDownloadListener({
 		})
 		.then(async reasons => {
 			if (reasons.length) {
-				await Task.notifyDuplicates(1)
+				await Task.notifyDuplicates([reasons])
 				notifyMonitoredHrefRestore(tabId, frameId, url, submittedUrl, originalUrl)
 				void closeBlankTab()
 				return { cancel: true }

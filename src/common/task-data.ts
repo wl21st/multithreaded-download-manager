@@ -113,6 +113,7 @@ export type TaskEditResult =
 	| { outcome: 'updated' }
 	| { outcome: 'duplicate'; reasons: DuplicateReason[] }
 	| { outcome: 'readonly' }
+	| { outcome: 'failed'; error: string }
 
 export const TaskData = {
 	isEditable(data: TaskData) {

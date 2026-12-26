@@ -850,12 +850,19 @@ describe('src/_locales/* parity', () => {
 		'stateFilterCompleted',
 		'stateFilterFailed',
 	]
+	const duplicateReportKeys = [
+		'duplicateReasonTaskQueued', 'duplicateReasonTaskDownloading', 'duplicateReasonTaskSaving',
+		'duplicateReasonTaskPaused', 'duplicateReasonInFlight', 'duplicateReasonHistory',
+		'duplicateReasonRetainedCompletion', 'duplicateSkipGroupLine', 'duplicateSkipReview',
+		'duplicateDownloadAnyway', 'duplicateApplyAnyway',
+	]
 	const baselineKeys = enKeys.filter(k =>
 		!recoveryKeys.includes(k) && !aboutKeys.includes(k) &&
 		!directStorageKeys.includes(k) && !webpageMenuKeys.includes(k) &&
 		!queueLimitKeys.includes(k) &&
 		!filenameTemplateKeys.includes(k) &&
-		!panelUiKeys.includes(k)
+		!panelUiKeys.includes(k) &&
+		!duplicateReportKeys.includes(k)
 	)
 	const localeDirs = fs.readdirSync(localesDir, { withFileTypes: true })
 		.filter((d: any) => d.isDirectory())

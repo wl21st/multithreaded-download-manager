@@ -10,6 +10,7 @@ const omitReasons = <T extends { outcome: string }>(result: T | undefined) => re
 
 describe('BackgroundRemote & registerRemoteHandler / remoteProxy integration', () => {
 	let Task!: typeof import('../../src/background/task.js').Task
+	const isDuplicateUrl = async (data: { url: string }) => (await Task.duplicateReasons(data)).length > 0
 
 	before(async () => {
 		// Importing background.ts initializes init.ts, multithreaded-task.ts, monitor.ts, and registers BackgroundRemote
@@ -705,8 +706,8 @@ describe('BackgroundRemote & registerRemoteHandler / remoteProxy integration', (
 			}).then(omitReasons), { outcome: 'duplicate' })
 
 			// isDuplicateUrl matches repeated-query variants
-			assert.equal(await Task.isDuplicateUrl({ url: cleanUrl }), true)
-			assert.equal(await Task.isDuplicateUrl({ url: compoundedUrl }), true)
+			assert.equal(await isDuplicateUrl({ url: cleanUrl }), true)
+			assert.equal(await isDuplicateUrl({ url: compoundedUrl }), true)
 
 			// Editing another task to the single or compounded URL detects the duplicate
 			const other = await Task.create({
@@ -758,7 +759,7 @@ describe('BackgroundRemote & registerRemoteHandler / remoteProxy integration', (
 			assert.deepEqual(await Task.createAdmitted({
 				...TaskData.default(), url: restoredS, state: 'paused',
 			}).then(omitReasons), { outcome: 'duplicate' })
-			assert.equal(await Task.isDuplicateUrl({ url: restoredS }), true)
+			assert.equal(await isDuplicateUrl({ url: restoredS }), true)
 			assert.deepEqual(await backgroundRemote.editTaskData(other.id, { url: restoredS }).then(omitReasons), { outcome: 'duplicate' })
 			assert.equal(restored.data.url, restoredD)
 
@@ -796,8 +797,8 @@ describe('BackgroundRemote & registerRemoteHandler / remoteProxy integration', (
 			assert.equal(taskT.data.url, tT)
 			await webextEnv.setStorage({ normalizeRepeatedQueryUrls: false })
 			try {
-				assert.equal(await Task.isDuplicateUrl({ url: tD }), false)
-				assert.equal(await Task.isDuplicateUrl({ url: tT }), true)
+				assert.equal(await isDuplicateUrl({ url: tD }), false)
+				assert.equal(await isDuplicateUrl({ url: tT }), true)
 				assert.equal(taskT.data.url, tT)
 			} finally {
 				await webextEnv.setStorage({ normalizeRepeatedQueryUrls: true })
@@ -818,8 +819,8 @@ describe('BackgroundRemote & registerRemoteHandler / remoteProxy integration', (
 			const task = Task.get(created.taskId)!
 			assert.equal(task.data.url, repeated)
 			assert.equal(task.data.submittedUrl, repeated)
-			assert.equal(await Task.isDuplicateUrl({ url: repeated }), true)
-			assert.equal(await Task.isDuplicateUrl({ url: single }), false)
+			assert.equal(await isDuplicateUrl({ url: repeated }), true)
+			assert.equal(await isDuplicateUrl({ url: single }), false)
 			await DownloadHistory.flushPendingWrites()
 			const history = await backgroundRemote.queryDownloadHistory({})
 			assert.ok(history)
@@ -831,7 +832,7 @@ describe('BackgroundRemote & registerRemoteHandler / remoteProxy integration', (
 
 			// I3: switching ON matches the record written while OFF
 			await webextEnv.setStorage({ normalizeRepeatedQueryUrls: true })
-			assert.equal(await Task.isDuplicateUrl({ url: single }), true)
+			assert.equal(await isDuplicateUrl({ url: single }), true)
 			await webextEnv.setStorage({ normalizeRepeatedQueryUrls: false })
 
 			const edited = 'https://example.com/dl/2?submit=1?submit=1'

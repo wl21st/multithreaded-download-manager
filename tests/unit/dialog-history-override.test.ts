@@ -219,6 +219,7 @@ describe('TaskFormElement non-persistent ignoreHistory checkbox', () => {
 		const failures = add('submission-failures', 'div')
 		failures.hidden = true
 		add('submission-errors', 'ul', {}, failures)
+		add('submission-duplicates', 'ul', {}, failures)
 		add('retry-failed', 'button', {}, failures)
 		const fileSizeSpan = add('file-size-span', 'span')
 		add('file-size-value', 'span', {}, fileSizeSpan)
@@ -317,9 +318,13 @@ describe('TaskFormElement non-persistent ignoreHistory checkbox', () => {
 		form.init({ os: 'mac', showAddPaused: false, onClose: () => { closed++ } })
 
 		let nextOutcome: 'duplicate' | 'updated' = 'duplicate'
+		const editOptions: unknown[] = []
 		webextEnv.browser.runtime.sendMessage = async (msg: any) => {
 			if (msg?.name === 'editTaskData') {
-				return { outcome: nextOutcome }
+				editOptions.push(msg.args[2])
+				return nextOutcome === 'duplicate'
+					? { outcome: 'duplicate', reasons: [{ kind: 'task', state: 'paused' }] }
+					: { outcome: nextOutcome }
 			}
 			return undefined
 		}
@@ -359,11 +364,15 @@ describe('TaskFormElement non-persistent ignoreHistory checkbox', () => {
 		await form.dispatch('submit')
 		assert.equal(closed, 0)
 		assert.equal(form.querySelector<HTMLElement>('.submission-failures')!.hidden, false)
-		assert.equal(form.querySelector('.submission-errors')!.children.length, 1)
+		assert.equal(form.querySelector('.submission-errors')!.children.length, 0)
+		assert.equal(form.querySelector('.submission-duplicates')!.children.length, 1)
+		assert.equal(editOptions.length, 1)
 
 		nextOutcome = 'updated'
-		url.value = 'https://example.com/unique-new.zip'
-		await form.dispatch('submit')
+		const duplicateRow = form.querySelector<HTMLElement>('.submission-duplicates')!.children[0]
+		await (duplicateRow.children[1] as unknown as { dispatch(type: string): Promise<void> }).dispatch('click')
+		await new Promise(resolve => setTimeout(resolve, 0))
+		assert.deepEqual(editOptions, [undefined, { overrideDuplicates: true }])
 		assert.equal(closed, 1)
 		assert.equal(form.querySelector<HTMLElement>('.submission-failures')!.hidden, true)
 	})

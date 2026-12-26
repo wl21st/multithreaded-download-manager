@@ -211,7 +211,7 @@ describe('src/background/webpage-menu.ts & init.ts menu registration', () => {
 			const deps = {
 				openPanelIn: async (pos: 'tab' | 'window' | 'sidebar') => { panelCalls.push(pos) },
 				openPopupWindow: async (url: string) => { popups.push(url) },
-				createTask: async (data: any) => { created.push(data); return { id: created.length } },
+				createTask: async (data: any) => { created.push(data); return { outcome: 'created' as const, taskId: created.length } },
 				getURL: (p: string) => `moz-extension://test-id${p}`,
 			}
 
@@ -251,7 +251,7 @@ describe('src/background/webpage-menu.ts & init.ts menu registration', () => {
 				{ id: 5, url: 'https://page.example/article' },
 				{
 					...deps,
-					createTask: async () => ({ outcome: 'duplicate' }),
+					createTask: async () => ({ outcome: 'duplicate', reasons: [{ kind: 'in-flight' }] }),
 				}
 			)
 			assert.equal(resDuplicate.outcome, 'task-duplicate')
@@ -283,7 +283,7 @@ describe('src/background/webpage-menu.ts & init.ts menu registration', () => {
 					{
 						openPanelIn: async () => { touched = true },
 						openPopupWindow: async () => { touched = true },
-						createTask: async () => { touched = true },
+						createTask: async () => { touched = true; throw new Error('unexpected create') },
 						getURL: (p: string) => `moz-extension://test-id${p}`,
 					}
 				)
@@ -302,7 +302,7 @@ describe('src/background/webpage-menu.ts & init.ts menu registration', () => {
 			{
 				openPanelIn: async () => { },
 				openPopupWindow: async () => { },
-				createTask: () => new Promise(r => { resolveTask = () => r({ id: 9 }) }),
+				createTask: () => new Promise(r => { resolveTask = () => r({ outcome: 'created' as const, taskId: 9 }) }),
 				getURL: (p: string) => `moz-extension://test-id${p}`,
 			}
 		).then(res => { settled = true; return res })
@@ -350,7 +350,7 @@ describe('src/background/webpage-menu.ts & init.ts menu registration', () => {
 		const handle = setupWebpageContextMenu({
 			openPanelIn: async () => { },
 			openPopupWindow: async url => { popups.push(url) },
-			createTask: async data => { created.push(data); return { id: created.length } },
+			createTask: async data => { created.push(data); return { outcome: 'created' as const, taskId: created.length } },
 			getURL: p => `moz-extension://test-id${p}`,
 			listenVisibility: fn => fn(true),
 			listenMenuType: fn => { typeListener = fn },
@@ -416,7 +416,7 @@ describe('src/background/webpage-menu.ts & init.ts menu registration', () => {
 		const deps = {
 			openPanelIn: async () => { },
 			openPopupWindow: async (url: string) => { popups.push(url) },
-			createTask: async () => { createdTasks++ },
+			createTask: async () => { createdTasks++; return { outcome: 'created' as const, taskId: createdTasks } },
 			getURL: (p: string) => `moz-extension://test-id${p}`,
 		}
 
@@ -474,7 +474,7 @@ describe('src/background/webpage-menu.ts & init.ts menu registration', () => {
 		const deps = {
 			openPanelIn: initMod.openPanelIn,
 			openPopupWindow: async () => { throw new Error('unexpected popup') },
-			createTask: async () => { createdTasks++ },
+			createTask: async () => { createdTasks++; return { outcome: 'created' as const, taskId: createdTasks } },
 			getURL: (p: string) => `moz-extension://test-id${p}`,
 		}
 

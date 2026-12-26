@@ -13,6 +13,14 @@ import {
 	hasFilenameTemplateToken,
 } from "../common/filename-template.js";
 import { M } from "../util/webext/i18n.js";
+import { describeDuplicateReasons, formatEntryLabel } from "../common/duplicate-report.js";
+import { admissionOptionsFor } from "../common/url-admission.js";
+
+interface DuplicateEntry {
+	item: TaskFormItem
+	formObj: Partial<TaskData>
+	reasons: string[]
+}
 
 export type TaskFormSubmissionMode = 'download' | 'paused'
 export type TaskFormItem = Partial<TaskData> & { removeSourceDownloadId?: number }
@@ -35,6 +43,7 @@ export class TaskFormElement extends HTMLFormElement {
 	private suppressPresetMemoryUpdate = false
 	private syncFilenameControls?: () => void
 	private suggestionSelectInitialized = false
+	duplicateOverrideMessage: 'duplicateDownloadAnyway' | 'duplicateApplyAnyway' = 'duplicateDownloadAnyway'
 
 	init(options: TaskFormInitOptions = {}) {
 		const handleClose = options.onClose ?? closeWindow
@@ -80,6 +89,54 @@ export class TaskFormElement extends HTMLFormElement {
 		let retryItems: TaskFormItem[] = []
 		let retryOptions: Partial<TaskData> = {}
 		let retryAdmissionOptions: TaskAdmissionOptions | undefined
+		let duplicateEntries: DuplicateEntry[] = []
+		const duplicateList = this.querySelector<HTMLUListElement>('.submission-duplicates')!
+		const renderDuplicates = () => {
+			duplicateList.textContent = ''
+			for (const entry of duplicateEntries) {
+				const item = document.createElement('li')
+				const label = document.createElement('span')
+				label.textContent = formatEntryLabel(entry.formObj.url ?? entry.item.url, entry.reasons.join('; '))
+				const button = document.createElement('button')
+				button.type = 'button'
+				button.className = 'download-anyway dialog-button'
+				button.textContent = M(this.duplicateOverrideMessage)
+				button.addEventListener('click', () => void downloadAnyway(entry))
+				item.appendChild(label)
+				item.appendChild(button)
+				duplicateList.appendChild(item)
+			}
+			failures.hidden = retryItems.length === 0 && duplicateEntries.length === 0
+		}
+		const finishIfNothingToReview = () => {
+			if (retryItems.length || duplicateEntries.length) return
+			this.saveNetworkOptions()
+			void handleClose()
+		}
+		const downloadAnyway = async (entry: DuplicateEntry) => {
+			if (submitButton.disabled) return
+			submitButton.disabled = addPausedButton.disabled = retryButton.disabled = true
+			let results: void | TaskCreationResult[]
+			try {
+				results = await this.submitData([entry.item], entry.formObj, { overrideDuplicates: true })
+			} catch (error) {
+				results = [{ outcome: 'failed', error: String(error) }]
+			} finally {
+				submitButton.disabled = addPausedButton.disabled = retryButton.disabled = false
+			}
+			duplicateEntries = duplicateEntries.filter(other => other !== entry)
+			const [result] = (results || []) as TaskCreationResult[]
+			if (result?.outcome === 'failed') {
+				const item = document.createElement('li')
+				item.textContent = formatEntryLabel(entry.formObj.url ?? entry.item.url, result.error)
+				errorList.appendChild(item)
+				retryItems.push(entry.item)
+				retryOptions = entry.formObj
+				retryAdmissionOptions = undefined
+			}
+			renderDuplicates()
+			finishIfNothingToReview()
+		}
 		const submit = async (
 			dataList: TaskFormItem[],
 			formObj: Partial<TaskData>,
@@ -99,22 +156,24 @@ export class TaskFormElement extends HTMLFormElement {
 			errorList.textContent = ''
 			retryItems = []
 			for (const [index, result] of (results || []).entries()) {
-				if (result.outcome !== 'failed') continue
 				const data = dataList[index]
+				if (result.outcome === 'duplicate') {
+					duplicateEntries.push({ item: { ...data, inum: data.inum ?? index + 1 }, formObj, reasons: describeDuplicateReasons(result.reasons) })
+					continue
+				}
+				if (result.outcome !== 'failed') continue
 				const item = document.createElement('li')
-				item.textContent = `${formObj.url ?? data.url} — ${result.error}`
+				item.textContent = formatEntryLabel(formObj.url ?? data.url, result.error)
 				errorList.appendChild(item)
 				retryItems.push({ ...data, inum: data.inum ?? index + 1 })
 			}
 
-			failures.hidden = retryItems.length === 0
 			if (retryItems.length) {
 				retryOptions = formObj
 				retryAdmissionOptions = admissionOptions
-				return
 			}
-			this.saveNetworkOptions()
-			void handleClose()
+			renderDuplicates()
+			finishIfNothingToReview()
 		}
 		retryButton.addEventListener('click', () => {
 			void submit(retryItems, retryOptions, retryAdmissionOptions)
@@ -144,6 +203,7 @@ export class TaskFormElement extends HTMLFormElement {
 
 			const admissionOptions: TaskAdmissionOptions | undefined =
 				this.getIgnoreHistory() ? { ignoreHistory: true } : undefined
+			duplicateEntries = []
 			await submit(dataList, formObj, admissionOptions)
 		})
 
@@ -457,7 +517,7 @@ export class TaskFormElement extends HTMLFormElement {
 		} as MultithreadedTaskData))
 		const sourceDownloadIds = dataList.map(item => item.removeSourceDownloadId ?? null)
 		const hasSourceIds = sourceDownloadIds.some(id => id !== null)
-		const admissionOptions = options?.ignoreHistory ? { ignoreHistory: true } : undefined
+		const admissionOptions = admissionOptionsFor(options)
 		const results = admissionOptions
 			? await backgroundRemote.createTasks(
 				tasks,

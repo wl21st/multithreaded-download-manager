@@ -632,6 +632,28 @@ historyStatusPaused:
 	message: "Paused"
 historyStatusFailed:
 	message: "Failed"
+duplicateReasonTaskQueued:
+	message: "Already queued"
+duplicateReasonTaskDownloading:
+	message: "Already downloading"
+duplicateReasonTaskSaving:
+	message: "Already saving"
+duplicateReasonTaskPaused:
+	message: "Paused in the download list"
+duplicateReasonInFlight:
+	message: "Another entry with this URL is being added"
+duplicateReasonHistory:
+	message: "Download history: $1"
+duplicateReasonRetainedCompletion:
+	message: "Completed, but history is not confirmed"
+duplicateSkipGroupLine:
+	message: "$1: $2 URL(s)"
+duplicateSkipReview:
+	message: "Open download options to review these URLs and choose Download anyway."
+duplicateDownloadAnyway:
+	message: "Download anyway"
+duplicateApplyAnyway:
+	message: "Apply anyway"
 historySourceNative:
 	message: "Native"
 historySourceImported:

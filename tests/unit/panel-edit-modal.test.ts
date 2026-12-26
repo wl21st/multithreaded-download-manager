@@ -282,6 +282,9 @@ function buildPanelEditModalDom() {
 			const retry = makeEl('button')
 			retry.classList.add('retry-failed')
 			el.appendChild(ul)
+			const dups = makeEl('ul')
+			dups.classList.add('submission-duplicates')
+			el.appendChild(dups)
 			el.appendChild(retry)
 		}
 		form.appendChild(el)

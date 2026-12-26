@@ -8,20 +8,20 @@
 
 ## 2. Reporting
 
-- [ ] 2.1 Add shared reason descriptions and group skip notifications without URL text. Test that one entry can appear in several reason groups while contributing only once to the total, and verify locale parity.
-- [ ] 2.2 Wire reporting into batch creation, direct context-menu actions, the monitor pre-check, and the edit path. Verify mixed batches still admit eligible entries and report all skipped entries in one skip notification.
-- [ ] 2.3 Carry the exact reasons into direct webpage feedback and point users to download options for review. Test the existing direct and options gestures, including their history-only shortcuts.
+- [x] 2.1 Add shared reason descriptions and group skip notifications without URL text. Test that one entry can appear in several reason groups while contributing only once to the total, and verify locale parity.
+- [x] 2.2 Wire reporting into batch creation, direct context-menu actions, the monitor pre-check, and the edit path. Verify mixed batches still admit eligible entries and report all skipped entries in one skip notification.
+- [x] 2.3 Carry the exact reasons into direct webpage feedback and point users to download options for review. Test the existing direct and options gestures, including their history-only shortcuts.
 
 ## 3. Per-entry controls
 
-- [ ] 3.1 Keep skipped entries visible in Add, Create, and opened Monitor dialogs, with one **Download anyway** action per entry. Test skip-only submissions, mixed results, and preservation of the other entries, original options, start mode, and batch position on retry.
-- [ ] 3.2 Keep a duplicate edit open with the reasons and one **Apply anyway** action. Test that declining changes nothing and proceeding applies only that edit.
-- [ ] 3.3 Verify that successful entries are cleared, creation failures can still be retried, and the dialog closes when there is nothing left to review.
+- [x] 3.1 Keep skipped entries visible in Add, Create, and opened Monitor dialogs, with one **Download anyway** action per entry. Test skip-only submissions, mixed results, and preservation of the other entries, original options, start mode, and batch position on retry.
+- [x] 3.2 Keep a duplicate edit open with the reasons and one **Apply anyway** action. Test that declining changes nothing and proceeding applies only that edit.
+- [x] 3.3 Verify that successful entries are cleared, creation failures can still be retried, and the dialog closes when there is nothing left to review.
 
 ## 4. Verification
 
 - [ ] 4.1 Run `npm run check` and `openspec validate p2-2026-12-25-explain-download-skip-reasons --strict`. Run the Spec-axis review against these revised artifacts.
-- [ ] 4.2 Exercise the workflow in Firefox with a URL matching a paused task and a downloaded history record, a repeated URL in one batch, and a direct webpage skip. Verify that explicit overrides preserve the existing task and original submission options.
+- [x] 4.2 Exercise the workflow in Firefox with a URL matching a paused task and a downloaded history record, a repeated URL in one batch, and a direct webpage skip. Verify that explicit overrides preserve the existing task and original submission options.
 
 ## Workflow follow-up
 

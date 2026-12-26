@@ -260,6 +260,24 @@ describe('build.js', () => {
 				assert.equal(fs.existsSync(dtsPath), true)
 				assert.equal(fs.existsSync(path.join(distDir, 'panel/panel.html')), true)
 
+				// FSEvents can drop events for changes made right after the watcher is armed,
+				// so retry the sentinel write until the root watcher reports it.
+				const readyCson = path.join(srcDir, 'ready.cson')
+				const readyJson = path.join(distDir, 'ready.json')
+				let armed = false
+				for (let attempt = 1; attempt <= 20 && !armed; attempt++) {
+					fs.writeFileSync(readyCson, `ready: ${attempt}\n`, 'utf-8')
+					const deadline = Date.now() + 250
+					while (!armed && Date.now() < deadline) {
+						await controller.flush()
+						armed = fs.existsSync(readyJson)
+						if (!armed) await new Promise(r => setTimeout(r, 20))
+					}
+				}
+				assert.equal(armed, true, 'watcher never reported the sentinel file')
+				fs.unlinkSync(readyCson)
+				await waitFor(() => !fs.existsSync(readyJson), () => controller.flush())
+
 				// 1. Add a new subdirectory and CSON file
 				const newSubDir = path.join(srcDir, 'extra')
 				fs.mkdirSync(newSubDir, { recursive: true })

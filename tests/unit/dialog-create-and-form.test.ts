@@ -385,6 +385,9 @@ function buildTaskFormDom(): FakeHTMLFormElement {
 	const errors = makeElement('ul')
 	errors.classList.add('submission-errors')
 	failures.appendChild(errors)
+	const duplicates = makeElement('ul')
+	duplicates.classList.add('submission-duplicates')
+	failures.appendChild(duplicates)
 	const retryButton = makeElement('button')
 	retryButton.classList.add('retry-failed')
 	retryButton.type = 'button'
@@ -887,7 +890,7 @@ describe('src/dialog/create.ts & src/dialog/task-form.ts', () => {
 			submissions.push(message.args)
 			return submissions.length === 1 ? [
 				{ outcome: 'created', taskId: 10 },
-				{ outcome: 'duplicate' },
+				{ outcome: 'duplicate', reasons: [] },
 				{ outcome: 'failed', error: 'Task initialization failed' },
 			] : [{ outcome: 'created', taskId: 11 }]
 		}
@@ -919,8 +922,9 @@ describe('src/dialog/create.ts & src/dialog/task-form.ts', () => {
 			url: failedUrl, state: 'paused', inum: 3, filenameTemplate: 'reports/',
 		}])
 		assert.deepEqual(sourceDownloadIds, [503])
-		assert.equal(dom.form.querySelector('.submission-failures')!.hidden, true)
-		assert.equal(recorded.windowsRemoveCalls.length, 1)
+		assert.equal(dom.form.querySelector('.submission-failures')!.hidden, false)
+		assert.equal(dom.form.querySelector('.submission-duplicates')!.children.length, 1)
+		assert.equal(recorded.windowsRemoveCalls.length, 0)
 	})
 
 	it('sends Firefox download IDs with manual imports when removal is selected', async () => {

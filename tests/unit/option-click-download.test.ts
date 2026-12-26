@@ -75,7 +75,7 @@ describe('Option+Shift+Click history override (content & background)', () => {
 				sendMessage: async (msg: any) => {
 					sentMessages.push(msg)
 					if (options?.sendMessage) return options.sendMessage(msg)
-					return msg.action === 'options' ? 'options-dialog' : 'task-created-history-override'
+					return { outcome: msg.action === 'options' ? 'options-dialog' : 'task-created-history-override' }
 				},
 			},
 		}
@@ -298,9 +298,13 @@ describe('Option+Shift+Click history override (content & background)', () => {
 	})
 
 	it('restores click-mutated href on repeat plain-clicks, rapid double-click, mousedown mutations, and Option shortcuts', async () => {
-		const pendingResolvers: Array<(v: string) => void> = []
+		const pendingResolvers: Array<(v: unknown) => void> = []
 		const resolveAll = (value: string) => {
-			while (pendingResolvers.length) pendingResolvers.shift()!(value)
+			while (pendingResolvers.length) pendingResolvers.shift()!(
+				value === 'task-duplicate'
+					? { outcome: value, reasons: ['Already queued'] }
+					: { outcome: value },
+			)
 		}
 		const { MockElement, sentMessages, warnings, docListeners, dispatchMouseDown, dispatchClick, updateStorage } =
 			await loadContentScript(

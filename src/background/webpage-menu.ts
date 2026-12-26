@@ -1,6 +1,7 @@
 import { isValidProtocolURL } from "../common/common.js";
 import { normalizeWebpageContextMenuType, WebpageContextMenuType } from "../common/settings.js";
-import { TaskAdmissionOptions, TaskData } from "../common/task-data.js";
+import { describeDuplicateReasons } from "../common/duplicate-report.js";
+import { TaskAdmissionOptions, TaskCreationResult, TaskData } from "../common/task-data.js";
 import { TaskFormSubmissionMode } from "../dialog/task-form.js";
 import { M } from "../util/webext/i18n.js";
 
@@ -39,7 +40,7 @@ export interface WebpageMenuTabInfo {
 export interface WebpageMenuDeps {
 	openPanelIn: (position: 'tab' | 'window' | 'sidebar') => Promise<unknown>
 	openPopupWindow: (url: string) => Promise<unknown>
-	createTask: (data: Readonly<TaskData>, options?: TaskAdmissionOptions) => Promise<unknown>
+	createTask: (data: Readonly<TaskData>, options?: TaskAdmissionOptions) => Promise<TaskCreationResult>
 	getURL: (path: string) => string
 	listenVisibility: (fn: (value?: boolean) => void) => unknown
 	listenMenuType?: (fn: (value?: WebpageContextMenuType | string) => void) => unknown
@@ -72,7 +73,7 @@ export type WebpageMenuOutcome =
 	| { outcome: 'options-dialog'; url: string }
 	| { outcome: 'task-created'; task: unknown }
 	| { outcome: 'task-created-history-override'; task: unknown }
-	| { outcome: 'task-duplicate' }
+	| { outcome: 'task-duplicate'; reasons: string[] }
 	| { outcome: 'task-failed'; error: string }
 
 function isWebpageMenuAction(action: string): action is WebpageMenuAction {
@@ -172,14 +173,11 @@ export async function handleWebpageMenuAction(
 	const task = info.ignoreHistory === true
 		? await deps.createTask(taskData, { ignoreHistory: true })
 		: await deps.createTask(taskData)
-	if (task && typeof task === 'object' && 'outcome' in task) {
-		const result = task as { outcome: string; error?: string; historyOverridden?: boolean }
-		if (result.outcome === 'duplicate') return { outcome: 'task-duplicate' }
-		if (result.outcome === 'failed')
-			return { outcome: 'task-failed', error: result.error || 'Task creation failed' }
-		if (result.outcome === 'created' && result.historyOverridden)
-			return { outcome: 'task-created-history-override', task }
-	}
+	if (task.outcome === 'duplicate') return { outcome: 'task-duplicate', reasons: describeDuplicateReasons(task.reasons) }
+	if (task.outcome === 'failed')
+		return { outcome: 'task-failed', error: task.error || 'Task creation failed' }
+	if (task.outcome === 'created' && task.historyOverridden)
+		return { outcome: 'task-created-history-override', task }
 	return { outcome: 'task-created', task }
 }
 

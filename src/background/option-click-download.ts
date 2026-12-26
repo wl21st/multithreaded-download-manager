@@ -58,6 +58,8 @@ export async function setupOptionClickDownload(deps: Parameters<typeof handleWeb
 		}, {
 			url: sender.url,
 			title: sender.tab.title,
-		}, deps).then(result => result.outcome)
+		}, deps).then(result => result.outcome === 'task-duplicate'
+			? { outcome: result.outcome, reasons: result.reasons }
+			: { outcome: result.outcome })
 	})
 }

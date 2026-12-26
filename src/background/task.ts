@@ -9,7 +9,8 @@ import { Logger } from "./logger.js";
 import { localSettings, S } from "./settings.js";
 import { NETWORK_OPTIONS_KEYS } from "../common/settings.js";
 import { isValidProtocolURL, formatTimeSpan, getURLMatchingKey, getTaskURLMatchingKeys } from "../common/common.js";
-import { DuplicateUrlGuard } from "../common/url-admission.js";
+import { admissionOptionsFor, DuplicateUrlGuard } from "../common/url-admission.js";
+import { formatDuplicateSkipMessage } from "../common/duplicate-report.js";
 import { M } from "../util/webext/i18n.js";
 import { DownloadHistory } from "./download-history.js";
 
@@ -198,20 +199,13 @@ export abstract class Task<Data extends TaskData = TaskData> {
 		return decision.allowed ? [] : decision.reasons
 	}
 
-	static async isDuplicateUrl(
-		data: Readonly<Pick<TaskData, 'url' | 'submittedUrl'>>,
-		options?: { excludeTaskId?: number; excludeHistoryId?: number },
-	): Promise<boolean> {
-		return (await this.duplicateReasons(data, options)).length > 0
-	}
-
-	static async notifyDuplicates(duplicateCount: number): Promise<void> {
-		if (!duplicateCount) return
+	static async notifyDuplicates(entries: readonly (readonly DuplicateReason[])[]): Promise<void> {
+		if (!entries.length) return
 		try {
 			await browser.notifications.create({
 				type: 'basic',
 				title: M.extensionName,
-				message: M('duplicateUrlsSkipped', duplicateCount),
+				message: formatDuplicateSkipMessage(entries),
 			})
 		} catch (error) {
 			console.error('Failed to show duplicate URL notification:', error)
@@ -241,9 +235,7 @@ export abstract class Task<Data extends TaskData = TaskData> {
 				onDuplicate: (_data, decision) => ({ outcome: 'duplicate', reasons: decision.reasons }),
 				onError: (_data, error) => taskCreationFailure(error),
 			},
-			options?.ignoreHistory || options?.overrideDuplicates
-				? { ignoreHistory: options.ignoreHistory, overrideDuplicates: options.overrideDuplicates }
-				: undefined,
+			admissionOptionsFor(options),
 		)
 	}
 
@@ -252,9 +244,9 @@ export abstract class Task<Data extends TaskData = TaskData> {
 		options?: TaskAdmissionOptions,
 	): Promise<TaskCreationResult[]> {
 		const results = await this.admitTasks(dataList, options)
-		const duplicateCount = results.filter(result => result.outcome === 'duplicate').length
-		if (duplicateCount) {
-			await this.notifyDuplicates(duplicateCount)
+		const duplicates = results.flatMap(result => result.outcome === 'duplicate' ? [result.reasons] : [])
+		if (duplicates.length) {
+			await this.notifyDuplicates(duplicates)
 		}
 		const overriddenCount = results.filter(
 			result => result.outcome === 'created' && result.historyOverridden,
@@ -344,9 +336,9 @@ export abstract class Task<Data extends TaskData = TaskData> {
 		void taskSyncRemote.update(this.id, data)
 	}
 
-	editData(data: Partial<Data>): boolean {
+	editData(data: Partial<Data>, options?: { overrideDuplicates?: boolean }): boolean {
 		if (!TaskData.isEditable(this.data)) return false
-		if (!this.data.finalizationReady && data.url !== undefined) {
+		if (!this.data.finalizationReady && data.url !== undefined && !options?.overrideDuplicates) {
 			const keyOpts = { normalizeRepeatedQuery: S.normalizeRepeatedQueryUrls !== false }
 			const nextKey = getURLMatchingKey(data.url, keyOpts)
 			const ownKeys = new Set(getTaskURLMatchingKeys(this.data, keyOpts))
@@ -374,33 +366,39 @@ export abstract class Task<Data extends TaskData = TaskData> {
 		return true
 	}
 
-	async editDataAdmitted(data: Partial<Data>): Promise<TaskEditResult> {
+	async editDataAdmitted(data: Partial<Data>, options?: TaskAdmissionOptions): Promise<TaskEditResult> {
 		if (!TaskData.isEditable(this.data)) return { outcome: 'readonly' }
-		if (!this.data.finalizationReady && data.url !== undefined) {
+		if (!this.data.finalizationReady && data.url !== undefined && !options?.overrideDuplicates) {
 			const nextUrl = data.url
 			const keyOpts = { normalizeRepeatedQuery: S.normalizeRepeatedQueryUrls !== false }
 			const nextKey = getURLMatchingKey(nextUrl, keyOpts)
 			const ownKeys = new Set(getTaskURLMatchingKeys(this.data, keyOpts))
 			if (nextKey && !ownKeys.has(nextKey)) {
-				const decision = await Task.urlAdmissionGuard.checkCandidate(
-					{ url: nextUrl, submittedUrl: nextUrl },
-					{ excludeTaskId: this.id, excludeHistoryId: this.data.historyId },
-				)
-				if (!decision.allowed) {
-					await Task.notifyDuplicates(1)
-					return { outcome: 'duplicate', reasons: decision.reasons }
+				const reasons = await this.editCandidateReasons(nextUrl, nextUrl)
+				if (reasons.length) {
+					await Task.notifyDuplicates([reasons])
+					return { outcome: 'duplicate', reasons }
 				}
 			}
 		}
-		if (!this.editData(data)) {
-			await Task.notifyDuplicates(1)
-			const recheck = await Task.urlAdmissionGuard.checkCandidate(
-				{ url: data.url ?? this.data.url, submittedUrl: data.url ?? this.data.submittedUrl },
-				{ excludeTaskId: this.id, excludeHistoryId: this.data.historyId },
+		if (!this.editData(data, options)) {
+			const reasons = await this.editCandidateReasons(
+				data.url ?? this.data.url,
+				data.url ?? this.data.submittedUrl,
 			)
-			return { outcome: 'duplicate', reasons: recheck.allowed ? [] : recheck.reasons }
+			if (!reasons.length) return { outcome: 'failed', error: M.e_unknownError }
+			await Task.notifyDuplicates([reasons])
+			return { outcome: 'duplicate', reasons }
 		}
 		return { outcome: 'updated' }
+	}
+
+	private async editCandidateReasons(url: string | undefined, submittedUrl: string | undefined): Promise<DuplicateReason[]> {
+		const decision = await Task.urlAdmissionGuard.checkCandidate(
+			{ url, submittedUrl },
+			{ excludeTaskId: this.id, excludeHistoryId: this.data.historyId },
+		)
+		return decision.allowed ? [] : decision.reasons
 	}
 
 	protected syncProgress(value: TaskProgress) {

@@ -632,6 +632,28 @@ historyStatusPaused:
 	message: "已暂停"
 historyStatusFailed:
 	message: "失败"
+duplicateReasonTaskQueued:
+	message: "已在队列中"
+duplicateReasonTaskDownloading:
+	message: "正在下载"
+duplicateReasonTaskSaving:
+	message: "正在保存"
+duplicateReasonTaskPaused:
+	message: "已在下载列表中暂停"
+duplicateReasonInFlight:
+	message: "另一条相同地址的记录正在添加"
+duplicateReasonHistory:
+	message: "下载历史：$1"
+duplicateReasonRetainedCompletion:
+	message: "已完成，但历史记录未能确认"
+duplicateSkipGroupLine:
+	message: "$1：$2 个地址"
+duplicateSkipReview:
+	message: "打开下载选项以查看这些地址，并选择“仍然下载”。"
+duplicateDownloadAnyway:
+	message: "仍然下载"
+duplicateApplyAnyway:
+	message: "仍然应用"
 historySourceNative:
 	message: "原生"
 historySourceImported:
