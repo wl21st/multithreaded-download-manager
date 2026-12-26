@@ -1295,7 +1295,7 @@ describe('src/dialog/edit.ts Enter submission and focus behavior', () => {
 		}
 	})
 
-	it('defaults to highest-scoring Top 5 suggestion on open, supports human override, preserves ?id= tasks, and keeps preset memory', async () => {
+	it('defaults to the highest-scoring suggestion, supports human override, and keeps preset memory', async () => {
 		await webextEnv.setStorage({ filenameTemplate: '*name*', filenameMissingTitleMode: 'strip' })
 		const ls = (globalThis as any).localStorage
 		ls.setItem('filenamePreset./dialog/edit.html', 'hostFolder')
@@ -1354,18 +1354,30 @@ describe('src/dialog/edit.ts Enter submission and focus behavior', () => {
 			cleanup1()
 		}
 
-		// 2) Existing task (?id=7) preserves its stored filenameTemplate
-		const root2 = makeElement('body')
-		const form2 = buildTaskFormDom()
-		root2.appendChild(form2)
-		activeDocument = root2
+	})
+
+	it('loads the existing task and stored filename settings when edit context initialization fails', async () => {
+		const root = makeElement('body')
+		const form = buildTaskFormDom()
+		root.appendChild(form)
+		activeDocument = root
+		;(globalThis as any).location = new URL('moz-extension://id/dialog/edit.html')
+		const previousDetection = webextEnv.getStorage().legacyFilenameDetectURLEncoded
+		await webextEnv.setStorage({ legacyFilenameDetectURLEncoded: false })
+		const requests: string[] = []
 		webextEnv.browser.runtime.sendMessage = async (msg: any) => {
+			if (msg?.name === 'getEditDialogInitData') {
+				requests.push(msg.name)
+				throw new Error('Edit context unavailable')
+			}
 			if (msg?.remoteProxyId === 'BackgroundRemote' && msg?.name === 'getTaskData') {
+				requests.push(msg.name)
+				assert.deepEqual(msg.args, [7])
 				return {
 					id: 7,
 					type: 'MultithreadedTask',
 					state: 'paused',
-					url: 'https://cdn.example.com/download.zip',
+					url: 'https://cdn.example.com/Annual%20Budget.pdf',
 					tabTitle: 'Release Notes',
 					filenameTemplate: 'kept-custom.zip',
 					creationDate: new Date(2026, 11, 7),
@@ -1377,12 +1389,22 @@ describe('src/dialog/edit.ts Enter submission and focus behavior', () => {
 			}
 			return origSendMessage(msg)
 		}
-		const { cleanup: cleanup2 } = await initEditDialog('moz-extension://id/dialog/edit.html?id=7')
+		const { cleanup } = await initEditDialog('moz-extension://id/dialog/edit.html?id=7')
 		try {
-			const filenameInput2 = form2.querySelector('[data-key="filenameTemplate"]')!
-			assert.equal(filenameInput2.value, 'kept-custom.zip')
+			assert.deepEqual(requests, ['getEditDialogInitData', 'getTaskData'])
+			assert.equal(form.hidden, false)
+			assert.equal(form.querySelector('.submit')!.disabled, false)
+			assert.equal(form.querySelector('[data-key="url"]')!.value, 'https://cdn.example.com/Annual%20Budget.pdf')
+			const options = form.querySelector('.filename-suggestion-select')!.children
+			assert.equal(options.find(option => option.value === '*name*')?.textContent, 'Annual_20Budget.pdf')
+			assert.equal(form.querySelector('[data-key="filenameTemplate"]')!.value, 'kept-custom.zip')
 		} finally {
-			cleanup2()
+			cleanup()
+			if (previousDetection === undefined) {
+				await webextEnv.browser.storage.local.remove('legacyFilenameDetectURLEncoded')
+			} else {
+				await webextEnv.setStorage({ legacyFilenameDetectURLEncoded: previousDetection })
+			}
 		}
 	})
 

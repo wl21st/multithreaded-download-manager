@@ -5,7 +5,7 @@ import { TaskFormElement } from "./task-form.js";
 import {
 	backgroundRemote, closeWindow, escToCloseWindow, formatSize,
 } from "../common/common.js";
-import { loadEditFallbackContext } from "../common/edit-context.js";
+import { EditSuggestionInitData, loadEditFallbackContext } from "../common/edit-context.js";
 import { TaskData } from "../common/task-data.js";
 import {
 	EditDialogSettings, NETWORK_OPTIONS_KEYS, Settings,
@@ -13,8 +13,6 @@ import {
 import { decodeURLFilename } from "../common/filename-encoding.js";
 import { buildFilenameTemplateSuggestions, BuildFilenameSuggestionsOptions } from "../common/filename-template.js";
 import type { EditDialogInitData } from "../background/background.js";
-
-export type EditSuggestionInitData = Pick<EditDialogInitData, 'settings' | 'os' | 'fallbackEncoding'>
 
 export function bindEditFormActions(
 	taskForm: TaskFormElement,

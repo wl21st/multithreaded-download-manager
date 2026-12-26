@@ -548,6 +548,35 @@ describe('src/panel/edit-modal.ts in-panel Edit modal', () => {
 		}
 	})
 
+	it('uses stored filename settings when the initial edit context request fails', async () => {
+		const dom = buildPanelEditModalDom()
+		activeDoc.body = dom.body
+		await webextEnv.setStorage({ legacyFilenameDetectURLEncoded: false })
+		let requests = 0
+		webextEnv.browser.runtime.sendMessage = async msg => {
+			if (msg.name === 'getEditDialogInitData') {
+				requests++
+				throw new Error('Edit context unavailable')
+			}
+			return origSendMessage(msg)
+		}
+		const modalCtrl = createPanelEditModal(dom.modal as any)
+		try {
+			await modalCtrl.open(1, {
+				...TaskData.default(), state: 'paused',
+				url: 'https://example.com/Annual%20Budget.pdf', filenameTemplate: '*name*',
+			})
+			assert.equal(requests, 1)
+			assert.equal(dom.modal.hidden, false)
+			assert.equal(dom.form.querySelector('.submit')!.disabled, false)
+			const options = dom.form.querySelector('.filename-suggestion-select')!.children
+			assert.equal(options.find(option => option.value === '*name*')?.textContent, 'Annual_20Budget.pdf')
+		} finally {
+			modalCtrl.cleanup()
+			await webextEnv.clearStorage()
+		}
+	})
+
 	it('ignores a delayed context response after a settings change', async () => {
 		const dom = buildPanelEditModalDom()
 		activeDoc.body = dom.body

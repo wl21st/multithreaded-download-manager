@@ -1,5 +1,5 @@
 import { backgroundRemote } from "../common/common.js";
-import { loadEditFallbackContext } from "../common/edit-context.js";
+import { EditSuggestionInitData, loadEditFallbackContext } from "../common/edit-context.js";
 import {
 	EDIT_DIALOG_SETTINGS_KEYS, Settings,
 } from "../common/settings.js";
@@ -7,7 +7,6 @@ import { TaskData } from "../common/task-data.js";
 import {
 	bindEditFormActions,
 	createFilenameSuggestionsUpdater,
-	EditSuggestionInitData,
 	populateExistingTaskForm,
 } from "../dialog/edit.js";
 import "../dialog/task-form.js";

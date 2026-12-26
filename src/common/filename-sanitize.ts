@@ -4,7 +4,7 @@ import { unicodeMark, unicodeFormat, unicodeSpace } from "./filename-unicode.js"
 // policy at the export boundary; native backends need their own policy.
 export type FilenameOS = browser.runtime.PlatformOs
 const utf8 = new TextEncoder()
-export const filenameByteLength = (s: string) => utf8.encode(s).length
+const filenameByteLength = (s: string) => utf8.encode(s).length
 
 function hash(value: string) {
 	let n = 2166136261
