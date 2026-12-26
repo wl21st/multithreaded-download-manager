@@ -1,5 +1,7 @@
 # Spec Delta
 
+> **Status update (2026-12-25):** The `download-url-admission` requirement below (ingress sanitization) was superseded by `Preserve the original incoming URL in both queue and history DB` (#22) and removed from the main spec by `2026-12-25-p2-2026-12-25-remove-ingress-query-sanitization`. The `webpage-download-menu` delta in this change still applies.
+
 ## ADDED Requirements
 
 ### Requirement: Sanitize invalid repeated-question-mark query suffixes before admission

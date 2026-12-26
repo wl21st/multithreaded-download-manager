@@ -1,5 +1,7 @@
 # Tasks
 
+> **Status update (2026-12-25):** Task section 1 (`RepeatedQueryUrlSanitizer` at ingress) was superseded by #22 and `2026-12-25-p2-2026-12-25-remove-ingress-query-sanitization`. The `LinkHrefMutationGuard` and monitor-restore tasks still apply.
+
 ## 1. Generic Repeated-Query URL Sanitizer (`RepeatedQueryUrlSanitizer`)
 
 - [x] 1.1 Create `src/common/repeated-query-url-sanitizer.ts` implementing the standalone, keyword-agnostic `RepeatedQueryUrlSanitizer` class (collapsing consecutive identical non-empty `?`-delimited trailing query segments such as `dl/1?click=1?click=1?click=1` -> `dl/1?click=1`, `dl/1?submit=1?submit=1` -> `dl/1?submit=1`, and `dl/1?id=42?submit=1?submit=1` -> `dl/1?id=42?submit=1`, preserving distinct nested `?` queries and standard `&` parameters, and logging a credential-safe `console.warn` when collapsing) and add unit tests in `tests/unit/repeated-query-url-sanitizer.test.ts` covering all collapse, preservation, hash, non-HTTP(S), and credential-safe warning cases. Verify via `npm run typecheck && npm run test:build && node --test .test-dist/tests/unit/repeated-query-url-sanitizer.test.js`.
