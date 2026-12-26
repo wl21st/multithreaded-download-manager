@@ -2,139 +2,153 @@
 
 ## MODIFIED Requirements
 
+### Requirement: Skip URLs already in the manager
+
+By default, the manager SHALL reject a URL matching a retained `queued`, `downloading`, `saving`, or `paused` task, a pending submission, or a `downloaded`, `queued`, `downloading`, or `paused` history record. URLs matching only failed tasks or failed history records SHALL remain eligible. URL matching SHALL ignore fragments and preserve query order. Redirected tasks SHALL retain submitted and final URLs for matching.
+
+#### Scenario: An existing task has the URL
+
+- **WHEN** a submitted URL matches a paused, queued, downloading, or saving task and no explicit duplicate override is supplied
+- **THEN** the submission returns a duplicate result without creating a task or starting a transfer for it
+- **AND** the existing task keeps its state and settings
+
+#### Scenario: A failed-only URL is submitted again
+
+- **WHEN** a submitted URL matches only retained failed tasks and failed history records
+- **THEN** the manager admits a new task and leaves the failed task rows intact
+
+#### Scenario: A URL is blocked by persistent history
+
+- **WHEN** a submitted URL matches blocking history and neither override is supplied
+- **THEN** the submission returns a duplicate result without creating a task
+
+#### Scenario: History override bypasses a persistent record
+
+- **WHEN** a submission specifies history override for a URL matching a blocking history record and no retained blocking task or pending submission matches
+- **THEN** the manager admits a new task and issues one clear history-override notification without URL text
+
+#### Scenario: History override does not bypass a retained task
+
+- **WHEN** a submission specifies only history override for a URL matching an active, queued, saving, or paused task
+- **THEN** the submission returns a duplicate result without creating another task
+
+#### Scenario: A monitored form redirects to a GET download
+
+- **WHEN** a monitored form submission redirects to a GET download URL
+- **THEN** the manager uses the final download URL for matching and retains the submitted URL for future matching
+
+#### Scenario: The same URL is submitted concurrently
+
+- **WHEN** two ordinary requests submit the same new URL before its first task finishes initializing
+- **THEN** at most one request creates a task
+
+#### Scenario: A redirected task is restored
+
+- **WHEN** a task previously followed a redirect and completed (whether still retained or cleared) and the user submits its original URL after restarting Firefox
+- **THEN** the manager skips the original URL unless the user explicitly overrides the applicable duplicate check
+
+#### Scenario: A form produces distinct downloads
+
+- **WHEN** two monitored form submissions to the same URL redirect to different GET download URLs
+- **THEN** the manager admits both downloads if neither final URL is already retained or `downloaded` in history
+
+#### Scenario: URLs differ only by fragment or have different queries
+
+- **WHEN** an added URL is submitted again with a different fragment
+- **THEN** the manager skips it by default
+- **AND** submitting a URL with a distinct query remains eligible to create a task
+
+#### Scenario: A completed task is removed or cleared from the panel
+
+- **WHEN** a completed task is removed manually, cleared from the panel, had its file deleted, or was removed by startup cleanup
+- **AND** its blocking persistent history record remains
+- **THEN** the URL remains blocked by default
+- **AND** any file preserved by task removal stays in the destination
+
+#### Scenario: Clearing a task does not clear its history
+
+- **WHEN** a task is removed manually, cleared from the panel, or removed by startup cleanup
+- **THEN** its persistent history record remains
+
+#### Scenario: A blocking history record is deleted or history is cleared
+
+- **WHEN** no blocking task remains and the matching blocking history record is deleted or download history is cleared
+- **THEN** the URL is eligible to be added again
+
 ### Requirement: Report skipped URLs once per submission
 
-The manager SHALL provide a duplicate result to each submission path and issue one Firefox notification per submission that skipped any URLs. The notification SHALL state the skipped count grouped by skip reason without including URL text, and SHALL include one override hint when any skipped URL was blocked by download history. Other entries in the submission SHALL remain eligible to be added.
+The manager SHALL provide a duplicate result to each submission path and send one Firefox skip notification for a submission that skips any URLs. The notification SHALL show the total skipped count, group entries by their specific reasons, and tell the user how to review and proceed. It SHALL NOT include URL text. Other entries in the submission SHALL remain eligible to be added.
 
 #### Scenario: Mixed batch
 
-- **WHEN** a batch contains new URLs and repeated URLs, including repeated entries within the batch
+- **WHEN** a batch contains new and repeated URLs, including an entry that matches both a paused task and a downloaded history record
 - **THEN** the manager creates one task for each distinct eligible URL
-- **AND** it sends one notification with the number of entries skipped for each reason
+- **AND** the notification counts each skip once in the total and once under each applicable reason
 
 #### Scenario: A direct context-menu action is skipped
 
-- **WHEN** the user chooses a direct download or add-paused action for a URL already in the manager
-- **THEN** Firefox receives one duplicate notification stating the reason, without opening a dialog
+- **WHEN** a direct context-menu action or a monitor pre-check skips a URL
+- **THEN** Firefox receives one skip notification naming the reasons and telling the user how to review the URL in a download dialog
+- **AND** no dialog opens automatically
 
 ## ADDED Requirements
 
-### Requirement: Duplicate results state the skip reason
+### Requirement: Duplicate results list the exact reasons
 
-Every duplicate result SHALL identify why the URL was skipped: a retained task in `queued`, `downloading`, `saving`, or `paused` state (with that state), a concurrent submission of the same URL still being added, or a download history or recent completed-download match (with its history status when known). It SHALL also state whether history override can admit the URL. Only history and recent completed-download matches SHALL be overridable.
+A duplicate result SHALL list every distinct blocker found: each matching retained task state, any pending submission, each matching blocking history status, and any retained completion not confirmed in history. It SHALL NOT list bypassed checks as blockers or describe an unfinished record or pending submission as a completed download.
 
-#### Scenario: A URL matches a retained task
+#### Scenario: Several blockers match one URL
 
-- **WHEN** a submitted URL matches a retained task in `downloading`, `queued`, `saving`, or `paused` state
-- **THEN** the duplicate result identifies that task state as the reason
-- **AND** the result is not overridable
+- **WHEN** an ordinary submission matches a paused task, a saving task, and a downloaded history record
+- **THEN** the result identifies the paused task, the saving task, and the previous download as distinct reasons
 
-#### Scenario: A URL matches a concurrent submission
+#### Scenario: An earlier entry is still being checked
 
-- **WHEN** a submitted URL matches another submission that has not yet finished creating its task
-- **THEN** the duplicate result identifies the concurrent submission as the reason
-- **AND** the result is not overridable
+- **WHEN** another entry in the same batch has reserved a matching URL
+- **THEN** the result identifies the pending submission, even if the earlier entry later does not create a task
 
-#### Scenario: A URL matches persistent history
+#### Scenario: History cannot be read
 
-- **WHEN** a submitted URL matches a `downloaded`, `queued`, `downloading`, or `paused` history record and no matching task is retained
-- **THEN** the duplicate result identifies download history and the record's status as the reason
-- **AND** the result is overridable
+- **WHEN** a URL matches a retained blocking task but history lookup fails
+- **THEN** the result still identifies the retained task state
+- **AND** it does not claim a history match without evidence
 
-#### Scenario: A URL matches a recently completed task not confirmed in history
+#### Scenario: A retained completion is unconfirmed
 
-- **WHEN** a submitted URL matches a completed task whose history record is unconfirmed or whose history lookup failed
-- **THEN** the duplicate result identifies a recent completed download as the reason
-- **AND** the result is overridable
+- **WHEN** a retained completed download blocks the URL and a matching completed history record is unavailable
+- **THEN** the result identifies the retained completion
 
-### Requirement: Skip messages explain the reason and how to proceed
+### Requirement: Users can proceed with a skipped entry
 
-Messages that report a task-based skip SHALL say the URL is already downloading, queued, saving, or paused and was ignored. They SHALL NOT suggest an override and SHALL NOT include URL text in notifications.
+An Add, Create, or opened Monitor dialog SHALL stay open after a duplicate skip and list each skipped entry with its reasons and one **Download anyway** action. The action SHALL bypass only duplicate checks for that entry on that attempt. It SHALL preserve the original options, start mode, and batch position and SHALL NOT affect earlier tasks or reservations or apply to other entries.
 
-#### Scenario: A downloading task is submitted again
+#### Scenario: Every submitted entry is skipped
 
-- **WHEN** a URL is submitted while a task for it is downloading
-- **THEN** the message says the URL is already downloading and was ignored
-- **AND** the message does not mention history override
+- **WHEN** every entry submitted from a download dialog matches only a retained task or pending submission
+- **THEN** the dialog stays open and each entry shows its reasons and a **Download anyway** action
 
-#### Scenario: A queued or paused task is submitted again
+#### Scenario: Download anyway proceeds despite multiple blockers
 
-- **WHEN** a URL is submitted while a task for it is queued or paused
-- **THEN** the message names that state and says the submission was ignored
-- **AND** the message does not mention history override
+- **WHEN** the user chooses **Download anyway** for an entry matching a paused task and download history
+- **THEN** the manager resubmits only that entry with its original options and batch position
+- **AND** it leaves the existing paused task and other listed entries alone
 
-### Requirement: History skip messages explain how to override
+#### Scenario: Download anyway proceeds during a pending submission
 
-Messages that report a history-based skip SHALL say the URL was downloaded before or has an unfinished history record, and SHALL tell the user how to override: the "Ignore download history" option in a dialog, or Option+Shift+Click on a webpage link. They SHALL NOT include URL text in notifications.
+- **WHEN** the user chooses **Download anyway** for an entry whose URL is still reserved by another submission
+- **THEN** the manager may create a new task without releasing or replacing that reservation
 
-#### Scenario: A downloaded URL is submitted again
+#### Scenario: Nothing remains to review
 
-- **WHEN** a URL is submitted that has a `downloaded` history record and no retained task
-- **THEN** the message says the URL was downloaded before and is in download history
-- **AND** the message states how to override the skip
+- **WHEN** no failed or skipped entry remains after submission
+- **THEN** the dialog closes
 
-#### Scenario: A history record is unfinished
+### Requirement: Users can proceed with a duplicate URL edit
 
-- **WHEN** a URL is submitted that matches a `queued`, `downloading`, or `paused` history record and no retained task
-- **THEN** the message says history shows an earlier unfinished download of the URL
-- **AND** the message states how to override the skip
+When a URL edit is refused because of a duplicate, the edit dialog SHALL keep the pending edits visible, show all duplicate reasons, and offer **Apply anyway** for that edit. The explicit action bypasses only duplicate checks. A refusal unrelated to duplicate detection SHALL NOT be presented as a duplicate.
 
-#### Scenario: A batch skips for several reasons
+#### Scenario: A URL edit matches a retained task and history
 
-- **WHEN** one submission skips entries for more than one reason
-- **THEN** the single notification lists the count for each reason
-- **AND** it includes the override hint once
-
-### Requirement: Dialog submissions keep history-skipped entries open
-
-When an Add, Create, or Monitor dialog submission skips entries because of download history, the dialog SHALL stay open and list each such entry with its reason. Each listed entry SHALL offer a "Download anyway" action that resubmits only that entry with history override, preserving its original options and batch position. Entries skipped because of a retained task or concurrent submission SHALL be reported with their reason but SHALL NOT offer an override.
-
-#### Scenario: A dialog entry is skipped because of history
-
-- **WHEN** a dialog submission includes a URL with a `downloaded` history record and no retained task
-- **THEN** the dialog stays open and lists the entry with the history reason
-- **AND** the entry offers "Download anyway"
-
-#### Scenario: Download anyway resubmits one entry
-
-- **WHEN** the user chooses "Download anyway" for one listed entry
-- **THEN** the manager resubmits only that entry with history override and its original options and batch position
-- **AND** other listed entries are unchanged
-
-#### Scenario: Download anyway still meets a retained task
-
-- **WHEN** a task for the entry's URL has become active, queued, saving, or paused before the resubmission
-- **THEN** the entry is reported as skipped because of that task
-- **AND** no override is offered for it
-
-#### Scenario: A dialog entry is skipped because of a retained task
-
-- **WHEN** a dialog submission includes a URL matching a retained task
-- **THEN** the entry is reported with the task-state reason and no "Download anyway" action
-- **AND** the rest of the submission is still processed
-
-#### Scenario: Every entry is created
-
-- **WHEN** a dialog submission creates a task for every entry
-- **THEN** the dialog closes as before
-
-### Requirement: Edit and monitor skips use the same reasons
-
-Editing a task URL to one already tracked, and monitored downloads skipped before opening a dialog, SHALL report the same specific reason and override guidance as other submission paths. A task URL edit that matches download history SHALL tell the user how to proceed, and SHALL NOT silently drop the edit.
-
-#### Scenario: A task URL is edited to a URL in history
-
-- **WHEN** the user edits a task URL to one with a blocking history record and no retained task
-- **THEN** the edit is not applied
-- **AND** the dialog shows the history reason
-
-#### Scenario: A task URL is edited to a URL of another task
-
-- **WHEN** the user edits a task URL to one matching another retained task
-- **THEN** the edit is not applied
-- **AND** the dialog shows the task-state reason without an override suggestion
-
-#### Scenario: A monitored download is already tracked
-
-- **WHEN** download monitoring skips a URL before showing a dialog
-- **THEN** the notification states the skip reason for that URL, with the override hint when history caused it
+- **WHEN** a user attempts an edit to a URL that matches another task and a history record
+- **THEN** both reasons are displayed and the edit is not applied until the user explicitly proceeds
+- **AND** applying the edit does not change the other task
