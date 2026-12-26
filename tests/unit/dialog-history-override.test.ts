@@ -226,7 +226,9 @@ describe('TaskFormElement non-persistent ignoreHistory checkbox', () => {
 		add('file-size-value', 'span', {}, fileSizeSpan)
 		add('file-size-label', 'label').hidden = true
 		add('destination-label', 'label').hidden = true
-		add('original-filename-label', 'label').hidden = true
+		const origLabel = add('original-filename-label', 'label')
+		origLabel.hidden = true
+		add('original-filename', 'span', {}, origLabel)
 		add('save-recovery', 'p').hidden = true
 		add('copy-address', 'button')
 		add('cancel', 'button')
