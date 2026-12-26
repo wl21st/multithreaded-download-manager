@@ -269,13 +269,13 @@ export function monitorDownloadListener({
 		return result
 	}
 
-	return Task.isDuplicateUrl(completeData)
+	return Task.duplicateReasons(completeData)
 		.catch(error => {
 			console.error('Failed to pre-check duplicate monitored download:', error)
-			return false
+			return []
 		})
-		.then(async isDuplicate => {
-			if (isDuplicate) {
+		.then(async reasons => {
+			if (reasons.length) {
 				await Task.notifyDuplicates(1)
 				notifyMonitoredHrefRestore(tabId, frameId, url, submittedUrl, originalUrl)
 				void closeBlankTab()

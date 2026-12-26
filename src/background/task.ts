@@ -1,5 +1,5 @@
 import {
-	DownloadState, TaskData, TaskProgress, MultithreadedTaskData, TaskCreationResult, TaskAdmissionOptions, TaskEditResult
+	DownloadState, TaskData, TaskProgress, MultithreadedTaskData, TaskCreationResult, TaskAdmissionOptions, TaskEditResult, DuplicateReason
 } from "../common/task-data.js";
 import { remoteProxy } from "../util/webext/remote.js";
 import { resolveFilename, filenameRequirementsInitialized } from "./filename-template.js";
@@ -44,7 +44,7 @@ export abstract class Task<Data extends TaskData = TaskData> {
 			})),
 		},
 		{
-			findBlockingStatus: (urlKeys, options) => DownloadHistory.findBlockingHistoryStatus(
+			findBlockingStatuses: (urlKeys, options) => DownloadHistory.findBlockingHistoryStatuses(
 				urlKeys,
 				{
 					...(options?.excludeHistoryId !== undefined ? { excludeId: options.excludeHistoryId } : {}),
@@ -189,13 +189,20 @@ export abstract class Task<Data extends TaskData = TaskData> {
 		return result
 	}
 
+	static async duplicateReasons(
+		data: Readonly<Pick<TaskData, 'url' | 'submittedUrl'>>,
+		options?: { excludeTaskId?: number; excludeHistoryId?: number },
+	): Promise<DuplicateReason[]> {
+		await this.initialization
+		const decision = await this.urlAdmissionGuard.checkCandidate(data, options)
+		return decision.allowed ? [] : decision.reasons
+	}
+
 	static async isDuplicateUrl(
 		data: Readonly<Pick<TaskData, 'url' | 'submittedUrl'>>,
 		options?: { excludeTaskId?: number; excludeHistoryId?: number },
 	): Promise<boolean> {
-		await this.initialization
-		const decision = await this.urlAdmissionGuard.checkCandidate(data, options)
-		return !decision.allowed
+		return (await this.duplicateReasons(data, options)).length > 0
 	}
 
 	static async notifyDuplicates(duplicateCount: number): Promise<void> {
@@ -231,10 +238,12 @@ export abstract class Task<Data extends TaskData = TaskData> {
 						? { outcome: 'created', taskId: task.id, historyOverridden: true }
 						: { outcome: 'created', taskId: task.id }
 				},
-				onDuplicate: () => ({ outcome: 'duplicate' }),
+				onDuplicate: (_data, decision) => ({ outcome: 'duplicate', reasons: decision.reasons }),
 				onError: (_data, error) => taskCreationFailure(error),
 			},
-			options?.ignoreHistory ? { ignoreHistory: true } : undefined,
+			options?.ignoreHistory || options?.overrideDuplicates
+				? { ignoreHistory: options.ignoreHistory, overrideDuplicates: options.overrideDuplicates }
+				: undefined,
 		)
 	}
 
@@ -379,13 +388,17 @@ export abstract class Task<Data extends TaskData = TaskData> {
 				)
 				if (!decision.allowed) {
 					await Task.notifyDuplicates(1)
-					return { outcome: 'duplicate' }
+					return { outcome: 'duplicate', reasons: decision.reasons }
 				}
 			}
 		}
 		if (!this.editData(data)) {
 			await Task.notifyDuplicates(1)
-			return { outcome: 'duplicate' }
+			const recheck = await Task.urlAdmissionGuard.checkCandidate(
+				{ url: data.url ?? this.data.url, submittedUrl: data.url ?? this.data.submittedUrl },
+				{ excludeTaskId: this.id, excludeHistoryId: this.data.historyId },
+			)
+			return { outcome: 'duplicate', reasons: recheck.allowed ? [] : recheck.reasons }
 		}
 		return { outcome: 'updated' }
 	}

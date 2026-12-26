@@ -2,9 +2,9 @@
 
 ## 1. Admission and result contracts
 
-- [ ] 1.1 Replace the single-state selection with a list of distinct matching reasons. In `tests/unit/url-admission.test.ts`, cover multiple task states, more than one history status, a live task plus history, reservations within a batch, and unavailable history. The earlier `taskState` and `SkipInfo` commits are partial work for this revised contract.
-- [ ] 1.2 Carry reason lists through creation, edit, and admission pre-check results. Verify that edits exclude their own URL records and that unrelated refusals never become duplicate results.
-- [ ] 1.3 Implement a separate one-entry duplicate override. Test active-task and in-flight overrides, preservation of other reservations, and unchanged behavior for the history-only option and ordinary submissions.
+- [x] 1.1 Replace the single-state selection with a list of distinct matching reasons. In `tests/unit/url-admission.test.ts`, cover multiple task states, more than one history status, a live task plus history, reservations within a batch, and unavailable history. The earlier `taskState` and `SkipInfo` commits are partial work for this revised contract.
+- [x] 1.2 Carry reason lists through creation, edit, and admission pre-check results. Verify that edits exclude their own URL records and that unrelated refusals never become duplicate results.
+- [x] 1.3 Implement a separate one-entry duplicate override. Test active-task and in-flight overrides, preservation of other reservations, and unchanged behavior for the history-only option and ordinary submissions.
 
 ## 2. Reporting
 

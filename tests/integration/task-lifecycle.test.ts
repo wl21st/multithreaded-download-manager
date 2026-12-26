@@ -7,6 +7,8 @@ import { SimpleStorage } from '../../src/util/storage.js'
 import { TaskData, MultithreadedTaskData } from '../../src/common/task-data.js'
 import { DownloadHistory } from '../../src/background/download-history.js'
 
+const omitReasons = (result: { outcome: string }) => result.outcome === 'duplicate' ? { outcome: 'duplicate' } : result
+
 webextEnv.enableWebRequestFetchBridge(true)
 
 async function waitUntil(predicate: () => boolean, timeoutMs = 4000) {
@@ -400,9 +402,9 @@ describe('Task & MultithreadedTask lifecycle integration', () => {
 		assert.equal(await DownloadHistory.hasDownloaded(finalUrl), true)
 		assert.deepEqual(await Task.createAdmitted({
 			...TaskData.default(), url: sourceUrl, state: 'paused',
-		}), { outcome: 'duplicate' })
+		}).then(omitReasons), { outcome: 'duplicate' })
 		assert.deepEqual(await Task.createAdmitted({
 			...TaskData.default(), url: finalUrl, state: 'paused',
-		}), { outcome: 'duplicate' })
+		}).then(omitReasons), { outcome: 'duplicate' })
 	})
 })

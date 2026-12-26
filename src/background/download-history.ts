@@ -325,10 +325,10 @@ export class DownloadHistoryStore {
 		return matchedFinal !== undefined
 	}
 
-	async findBlockingHistoryStatus(
+	async findBlockingHistoryStatuses(
 		urlKeys: readonly string[],
 		options?: { excludeId?: number; normalized?: boolean },
-	): Promise<DownloadHistoryStatus | undefined> {
+	): Promise<DownloadHistoryStatus[]> {
 		await this.flushPendingWrites()
 		const normalized = Boolean(options?.normalized)
 		const keyOpts = normalized ? { normalizeRepeatedQuery: true } : undefined
@@ -338,7 +338,7 @@ export class DownloadHistoryStore {
 			const key = getURLMatchingKey(raw, keyOpts) ?? raw
 			if (!lookupKeys.includes(key)) lookupKeys.push(key)
 		}
-		if (!lookupKeys.length) return undefined
+		if (!lookupKeys.length) return []
 
 		const excludeId = options?.excludeId
 		const db = await this.openDatabase()
@@ -354,28 +354,26 @@ export class DownloadHistoryStore {
 				store.index(DOWNLOAD_HISTORY_INDEXES.byFinalUrlKeyStatus),
 			]
 
+		const matchedStatuses: DownloadHistoryStatus[] = []
 		for (const status of BLOCKING_HISTORY_STATUSES) {
+			let matched = false
 			for (const key of lookupKeys) {
 				for (const index of indexes) {
 					if (excludeId !== undefined) {
 						const keys = await idbRequest<IDBValidKey[]>(index.getAllKeys([key, status]))
-						if (keys.some(matched => Number(matched) !== excludeId)) {
-							await idbTransaction(tx)
-							return status
-						}
+						matched = keys.some(matchedKey => Number(matchedKey) !== excludeId)
 					} else {
-						const matched = await idbRequest(index.getKey([key, status]))
-						if (matched !== undefined) {
-							await idbTransaction(tx)
-							return status
-						}
+						matched = (await idbRequest(index.getKey([key, status]))) !== undefined
 					}
+					if (matched) break
 				}
+				if (matched) break
 			}
+			if (matched) matchedStatuses.push(status)
 		}
 
 		await idbTransaction(tx)
-		return undefined
+		return matchedStatuses
 	}
 
 	async updateEntry(

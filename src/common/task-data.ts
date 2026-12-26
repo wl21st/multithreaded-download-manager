@@ -93,24 +93,25 @@ export interface TaskData {
 	historyId?: number
 }
 
-export type SkipInfo =
-	| { reason: 'task'; taskState: 'queued' | 'downloading' | 'saving' | 'paused'; overridable: false }
-	| { reason: 'in-flight'; overridable: false }
-	| { reason: 'history'; historyStatus?: 'downloaded' | 'queued' | 'downloading' | 'paused'; overridable: true }
-	| { reason: 'recent-completed'; overridable: true }
+export type DuplicateReason =
+	| { kind: 'task'; state: 'queued' | 'downloading' | 'saving' | 'paused' }
+	| { kind: 'in-flight' }
+	| { kind: 'history'; status: 'downloaded' | 'queued' | 'downloading' | 'paused' }
+	| { kind: 'retained-completion' }
 
 export interface TaskAdmissionOptions {
 	ignoreHistory?: boolean
+	overrideDuplicates?: boolean
 }
 
 export type TaskCreationResult =
 	| { outcome: 'created'; taskId: number; historyOverridden?: boolean }
-	| { outcome: 'duplicate' }
+	| { outcome: 'duplicate'; reasons: DuplicateReason[] }
 	| { outcome: 'failed'; error: string }
 
 export type TaskEditResult =
 	| { outcome: 'updated' }
-	| { outcome: 'duplicate' }
+	| { outcome: 'duplicate'; reasons: DuplicateReason[] }
 	| { outcome: 'readonly' }
 
 export const TaskData = {
