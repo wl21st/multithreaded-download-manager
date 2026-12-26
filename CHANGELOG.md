@@ -10,6 +10,11 @@ Format conventions for build-time parsing (`scripts/release-meta.cjs`):
 - Category headings: `### Added`, `### Changed`, `### Fixed`, `### Removed`
 - Entries: `- Single-line summary of the change`
 -->
+## [3.12.0] - 2026-12-26
+
+### Fixed
+- Ensured the About tab changelog in the release XPI lists releases newest first.
+
 ## [3.11.0] - 2026-12-26
 
 ### Added

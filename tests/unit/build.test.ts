@@ -24,7 +24,18 @@ function createFixture(rootDir: string) {
 
 	fs.writeFileSync(
 		changelogPath,
-		'## [1.2.3] - 2026-12-03\n\n### Added\n- Fixture release.\n',
+		[
+			'## [1.2.3] - 2026-12-03',
+			'',
+			'### Added',
+			'- Fixture release.',
+			'',
+			'## [1.2.2] - 2026-12-02',
+			'',
+			'### Fixed',
+			'- Previous fixture release.',
+			'',
+		].join('\n'),
 		'utf-8'
 	)
 	fs.writeFileSync(
@@ -190,6 +201,11 @@ describe('build.js', () => {
 				assert.equal(fs.existsSync(path.join(distDir, 'panel/panel.html')), true)
 				assert.equal(fs.existsSync(path.join(distDir, 'panel/panel.css')), true)
 				assert.equal(fs.existsSync(path.join(distDir, 'changelog.json')), true)
+				const changelog = JSON.parse(
+					fs.readFileSync(path.join(distDir, 'changelog.json'), 'utf-8')
+				) as { releases: Array<{ version: string }> }
+				assert.deepEqual(changelog.releases.map(release => release.version), ['1.2.3', '1.2.2'])
+				assert.equal(changelog.releases[0].version, res.version)
 				assert.equal(fs.existsSync(path.join(tmpDir, 'typings/generated/messages.d.ts')), true)
 
 				const xpiPath = path.join(tmpDir, 'fixture-1.2.3.unsigned.xpi')
