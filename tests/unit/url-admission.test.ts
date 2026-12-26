@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import {
 	DuplicateUrlGuard,
 	HistoryRecordStatus,
+	toSkipInfo,
 	PersistentHistorySource,
 	TransientTaskRecord,
 	UrlAdmissionCandidate,
@@ -51,6 +52,31 @@ function createInMemoryGuard(options: {
 
 	return { guard, tasks, history, historyLookups }
 }
+
+describe('toSkipInfo', () => {
+	it('maps each blocked guard decision to a skip reason and overridability', () => {
+		assert.deepEqual(
+			toSkipInfo({ allowed: false, reason: 'transient-active', keys: ['k'], taskState: 'paused' }),
+			{ reason: 'task', taskState: 'paused', overridable: false },
+		)
+		assert.deepEqual(
+			toSkipInfo({ allowed: false, reason: 'in-flight', keys: ['k'] }),
+			{ reason: 'in-flight', overridable: false },
+		)
+		assert.deepEqual(
+			toSkipInfo({ allowed: false, reason: 'history', keys: ['k'], historyStatus: 'downloaded' }),
+			{ reason: 'history', historyStatus: 'downloaded', overridable: true },
+		)
+		assert.deepEqual(
+			toSkipInfo({ allowed: false, reason: 'completed-unpersisted', keys: ['k'] }),
+			{ reason: 'recent-completed', overridable: true },
+		)
+		assert.deepEqual(
+			toSkipInfo({ allowed: false, reason: 'completed-fallback', keys: ['k'] }),
+			{ reason: 'recent-completed', overridable: true },
+		)
+	})
+})
 
 describe('src/common/url-admission.ts (DuplicateUrlGuard standalone)', () => {
 	it('reports the most progressed matching task state on transient-active', async () => {

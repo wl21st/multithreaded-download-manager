@@ -93,6 +93,12 @@ export interface TaskData {
 	historyId?: number
 }
 
+export type SkipInfo =
+	| { reason: 'task'; taskState: 'queued' | 'downloading' | 'saving' | 'paused'; overridable: false }
+	| { reason: 'in-flight'; overridable: false }
+	| { reason: 'history'; historyStatus?: 'downloaded' | 'queued' | 'downloading' | 'paused'; overridable: true }
+	| { reason: 'recent-completed'; overridable: true }
+
 export interface TaskAdmissionOptions {
 	ignoreHistory?: boolean
 }

@@ -24,3 +24,13 @@
 - Node version is pinned in `.nvmrc` (Node 24).
 - Key checks: `npm run typecheck`, `npm run lint`, `npm test`, `npm run package`, `npm run package:source`, `npm run lint:ext`.
 - Do not modify `package-lock.json` unless dependencies change.
+
+## Agent skills
+
+### Issue tracker
+
+GitHub Issues on `wl21st/multithreaded-download-manager` (the fork), via `gh`. See `docs/agents/issue-tracker.md`.
+
+### Domain docs
+
+Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/agents/domain.md`.

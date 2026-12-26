@@ -1,4 +1,5 @@
 import { getTaskURLMatchingKeys } from './common.js'
+import type { SkipInfo } from './task-data.js'
 
 export type TransientTaskState =
 	| 'downloading'
@@ -69,6 +70,22 @@ export type UrlAdmissionDecision =
 		historyStatus?: HistoryRecordStatus
 		taskState?: BlockingTransientTaskState
 	}
+
+export function toSkipInfo(
+	decision: Extract<UrlAdmissionDecision, { allowed: false }>,
+): SkipInfo {
+	switch (decision.reason) {
+		case 'transient-active':
+			return { reason: 'task', taskState: decision.taskState!, overridable: false }
+		case 'in-flight':
+			return { reason: 'in-flight', overridable: false }
+		case 'history':
+			return { reason: 'history', historyStatus: decision.historyStatus as Exclude<HistoryRecordStatus, 'failed'> | undefined, overridable: true }
+		case 'completed-unpersisted':
+		case 'completed-fallback':
+			return { reason: 'recent-completed', overridable: true }
+	}
+}
 
 export type BlockingTransientTaskState = Extract<TransientTaskState, 'downloading' | 'saving' | 'queued' | 'paused'>
 
