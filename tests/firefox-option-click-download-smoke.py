@@ -18,7 +18,7 @@ from selenium.webdriver.support.ui import WebDriverWait
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 PAYLOAD = b'option-click download smoke test\x00' * 128
 ADDED = 'Added to Download Manager'
-DUPLICATE = 'This link is already in Download Manager'
+DUPLICATE = 'Download skipped'
 FAILED = 'Could not add the download'
 
 PAGE = b'''<!doctype html><title>Option-click fixture</title>

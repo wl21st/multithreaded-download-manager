@@ -600,7 +600,7 @@ optionClickDownloadNote:
 optionClickDownloadAdded:
 	message: "Added to Download Manager"
 optionClickDownloadDuplicate:
-	message: "This link is already in Download Manager"
+	message: "Download skipped"
 optionClickDownloadFailed:
 	message: "Could not add the download"
 # Download history & override
@@ -649,7 +649,7 @@ duplicateReasonRetainedCompletion:
 duplicateSkipGroupLine:
 	message: "$1: $2 URL(s)"
 duplicateSkipReview:
-	message: "Open download options to review these URLs and choose Download anyway."
+	message: "Open download options, or use Create a download task in Download Manager and paste the link. Choose Download anyway to proceed."
 duplicateDownloadAnyway:
 	message: "Download anyway"
 duplicateApplyAnyway:

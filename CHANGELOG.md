@@ -27,6 +27,9 @@ Format conventions for build-time parsing (`scripts/release-meta.cjs`):
 
 ## [Unreleased]
 
+### Added
+- Explain why each duplicate download was skipped and let users proceed with one skipped download or URL edit at a time.
+
 ## [3.9.2] - 2026-12-20
 
 ### Changed

@@ -245,7 +245,7 @@ optionClickDownloadNote:
 optionClickDownloadAdded:
 	message: "已新增至下載管理員"
 optionClickDownloadDuplicate:
-	message: "此連結已在下載管理員中"
+	message: "已略過下載"
 optionClickDownloadFailed:
 	message: "無法新增下載任務"
 # 下載歷史與覆寫
@@ -294,7 +294,7 @@ duplicateReasonRetainedCompletion:
 duplicateSkipGroupLine:
 	message: "$1：$2 個網址"
 duplicateSkipReview:
-	message: "開啟下載選項以檢視這些網址，並選擇「仍然下載」。"
+	message: "開啟下載選項，或在下載管理員中選擇「新增下載任務」並貼上連結。選擇「仍然下載」以繼續。"
 duplicateDownloadAnyway:
 	message: "仍然下載"
 duplicateApplyAnyway:

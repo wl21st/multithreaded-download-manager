@@ -362,7 +362,7 @@ optionClickDownloadNote:
 optionClickDownloadAdded:
 	message: "Aggiunto al gestore dei download"
 optionClickDownloadDuplicate:
-	message: "Il link è già nel gestore dei download"
+	message: "Download saltato"
 optionClickDownloadFailed:
 	message: "Impossibile aggiungere il download"
 # Cronologia download e sovrascrittura

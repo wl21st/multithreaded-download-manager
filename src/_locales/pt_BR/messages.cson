@@ -440,7 +440,7 @@ optionClickDownloadNote:
 optionClickDownloadAdded:
 	message: "Adicionado ao gerenciador de downloads"
 optionClickDownloadDuplicate:
-	message: "Este link já está no gerenciador de downloads"
+	message: "Download ignorado"
 optionClickDownloadFailed:
 	message: "Não foi possível adicionar o download"
 # Histórico de downloads e substituição

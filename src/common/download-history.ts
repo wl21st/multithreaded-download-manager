@@ -16,12 +16,17 @@ export const DOWNLOAD_HISTORY_STATUSES: readonly DownloadHistoryStatus[] = [
 	'failed',
 ]
 
-export const BLOCKING_HISTORY_STATUSES: readonly DownloadHistoryStatus[] = [
+export const BLOCKING_HISTORY_STATUSES = [
 	'downloaded',
 	'queued',
 	'downloading',
 	'paused',
-]
+] as const
+
+export interface BlockingHistoryMatches {
+	statuses: readonly DownloadHistoryStatus[]
+	downloadedKeys: readonly string[]
+}
 
 export function isBlockingHistoryStatus(status: DownloadHistoryStatus): boolean {
 	return status !== 'failed'

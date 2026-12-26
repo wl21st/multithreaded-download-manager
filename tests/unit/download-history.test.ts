@@ -449,21 +449,23 @@ describe('src/background/download-history.ts (DownloadHistoryStore)', () => {
 			ids.set(status, id)
 		}
 
-		assert.deepEqual(await store.findBlockingHistoryStatuses(['https://status.example/downloaded.bin']), ['downloaded'])
-		assert.deepEqual(await store.findBlockingHistoryStatuses(['https://status.example/queued.bin']), ['queued'])
-		assert.deepEqual(await store.findBlockingHistoryStatuses(['https://status.example/downloading.bin']), ['downloading'])
-		assert.deepEqual(await store.findBlockingHistoryStatuses(['https://status.example/paused.bin']), ['paused'])
-		assert.deepEqual(await store.findBlockingHistoryStatuses(['https://status.example/failed.bin']), [])
+		assert.deepEqual(await store.findBlockingHistoryMatches(['https://status.example/downloaded.bin']), {
+			statuses: ['downloaded'], downloadedKeys: ['https://status.example/downloaded.bin'],
+		})
+		assert.deepEqual((await store.findBlockingHistoryMatches(['https://status.example/queued.bin'])).statuses, ['queued'])
+		assert.deepEqual((await store.findBlockingHistoryMatches(['https://status.example/downloading.bin'])).statuses, ['downloading'])
+		assert.deepEqual((await store.findBlockingHistoryMatches(['https://status.example/paused.bin'])).statuses, ['paused'])
+		assert.deepEqual((await store.findBlockingHistoryMatches(['https://status.example/failed.bin'])).statuses, [])
 
 		// excludeId skips self row
 		assert.deepEqual(
-			await store.findBlockingHistoryStatuses(['https://status.example/paused.bin'], { excludeId: ids.get('paused') }),
+			(await store.findBlockingHistoryMatches(['https://status.example/paused.bin'], { excludeId: ids.get('paused') })).statuses,
 			[],
 		)
 
 		// Fire-and-forget markIncompleteRemovedAsFailed is awaited by subsequent reads
 		void store.markIncompleteRemovedAsFailed(ids.get('queued')!, 'queued')
-		assert.deepEqual(await store.findBlockingHistoryStatuses(['https://status.example/queued.bin']), [])
+		assert.deepEqual((await store.findBlockingHistoryMatches(['https://status.example/queued.bin'])).statuses, [])
 		assert.equal((await store.getEntry(ids.get('queued')!))?.status, 'failed')
 	})
 
@@ -497,7 +499,9 @@ describe('src/background/download-history.ts (DownloadHistoryStore)', () => {
 			imported: false,
 			importDate: null,
 		})
-		assert.deepEqual(await store.findBlockingHistoryStatuses([url]), ['downloaded', 'paused'])
+		assert.deepEqual(await store.findBlockingHistoryMatches([url]), {
+			statuses: ['downloaded', 'paused'], downloadedKeys: [url],
+		})
 	})
 
 	it('stores normalizedUrlKey/normalizedFinalUrlKey on all writes, upgrades v2->v3, and queries normalized indexes (H1–H5, H7–H8, H10)', async () => {
@@ -601,13 +605,13 @@ describe('src/background/download-history.ts (DownloadHistoryStore)', () => {
 				importDate: null,
 			})
 			assert.deepEqual(
-				await store.findBlockingHistoryStatuses([statusBase], { normalized: true }),
+				(await store.findBlockingHistoryMatches([statusBase], { normalized: true })).statuses,
 				status === 'failed' ? [] : [status],
 			)
-			assert.deepEqual(await store.findBlockingHistoryStatuses([statusBase]), [])
+			assert.deepEqual((await store.findBlockingHistoryMatches([statusBase])).statuses, [])
 			if (status !== 'failed') {
 				assert.deepEqual(
-					await store.findBlockingHistoryStatuses([statusBase], { normalized: true, excludeId: sid }),
+					(await store.findBlockingHistoryMatches([statusBase], { normalized: true, excludeId: sid })).statuses,
 					[],
 				)
 			}
@@ -719,7 +723,7 @@ describe('src/background/download-history.ts (DownloadHistoryStore)', () => {
 		assert.equal((await store.getEntry(alreadyFailedId))?.status, 'failed')
 		assert.equal((await store.getEntry(alreadyFailedId))?.updatedDate, '2026-12-01T10:00:00.000Z')
 		assert.equal((await store.getEntry(downloadedId))?.status, 'downloaded')
-		assert.deepEqual(await store.findBlockingHistoryStatuses(['https://cdn.example/stale-dl.bin']), [])
+		assert.deepEqual((await store.findBlockingHistoryMatches(['https://cdn.example/stale-dl.bin'])).statuses, [])
 	})
 
 	it('reconciles orphaned active native history entries while keeping active, imported, and downloaded rows', async () => {

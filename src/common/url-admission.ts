@@ -1,4 +1,6 @@
 import { getTaskURLMatchingKeys } from './common.js'
+import { BLOCKING_HISTORY_STATUSES } from './download-history.js'
+import type { BlockingHistoryMatches, DownloadHistoryStatus } from './download-history.js'
 import type { DuplicateReason, TaskAdmissionOptions } from './task-data.js'
 
 export type TransientTaskState =
@@ -9,12 +11,7 @@ export type TransientTaskState =
 	| 'completed'
 	| 'failed'
 
-export type HistoryRecordStatus =
-	| 'downloaded'
-	| 'queued'
-	| 'downloading'
-	| 'paused'
-	| 'failed'
+export type HistoryRecordStatus = DownloadHistoryStatus
 
 export interface UrlAdmissionCandidate {
 	url?: string
@@ -42,10 +39,10 @@ export interface DuplicateUrlGuardOptions {
 }
 
 export interface PersistentHistorySource {
-	findBlockingStatuses(
+	findBlockingMatches(
 		urlKeys: readonly string[],
 		options?: HistoryLookupOptions,
-	): Promise<readonly HistoryRecordStatus[]>
+	): Promise<BlockingHistoryMatches>
 }
 
 export interface UrlAdmissionOptions {
@@ -59,9 +56,8 @@ export type UrlAdmissionDecision =
 	| { allowed: true; keys: string[]; historyOverridden: boolean }
 	| { allowed: false; keys: string[]; reasons: DuplicateReason[] }
 
-export type BlockingTransientTaskState = Extract<TransientTaskState, 'downloading' | 'saving' | 'queued' | 'paused'>
-
-type BlockingHistoryStatus = Extract<DuplicateReason, { kind: 'history' }>['status']
+const BLOCKING_TASK_STATES = ['queued', 'paused', 'downloading', 'saving'] as const
+export type BlockingTransientTaskState = typeof BLOCKING_TASK_STATES[number]
 
 /** Facts the adapters observe for one candidate. */
 export interface AdmissionFacts {
@@ -81,12 +77,6 @@ export interface AdmissionRequest {
 	facts: AdmissionFacts
 	options?: UrlAdmissionOptions
 }
-
-/** Order in which live-task reasons are listed. */
-const TASK_STATE_ORDER: readonly BlockingTransientTaskState[] = ['queued', 'paused', 'downloading', 'saving']
-
-/** Order in which history reasons are listed. */
-const HISTORY_STATUS_ORDER: readonly BlockingHistoryStatus[] = ['downloaded', 'queued', 'downloading', 'paused']
 
 /**
  * Stateless admission policy: every decision is a pure function of its arguments,
@@ -109,16 +99,11 @@ export class AdmissionPolicy {
 	}
 
 	private reasonsFor(facts: AdmissionFacts): DuplicateReason[] {
-		const reasons: DuplicateReason[] = TASK_STATE_ORDER
-			.filter(state => facts.states.includes(state))
-			.map(state => ({ kind: 'task', state }))
-		if (facts.inFlight) reasons.push({ kind: 'in-flight' })
-
-		const historyReasons: DuplicateReason[] = HISTORY_STATUS_ORDER
+		const reasons = transientReasons(facts.states, facts.inFlight)
+		const historyReasons: DuplicateReason[] = BLOCKING_HISTORY_STATUSES
 			.filter(status => facts.statuses.includes(status))
 			.map(status => ({ kind: 'history', status }))
-		const confirmed = facts.statuses.includes('downloaded')
-		if (!confirmed && facts.completionUnconfirmed) {
+		if (facts.completionUnconfirmed) {
 			historyReasons.push({ kind: 'retained-completion' })
 		}
 		return [...reasons, ...historyReasons]
@@ -145,17 +130,24 @@ export class AdmissionPolicy {
 
 interface TransientKeySnapshot {
 	activeKeys: Map<string, Set<BlockingTransientTaskState>>
-	unpersistedCompletedKeys: Set<string>
+	unpersistedCompletions: string[][]
 	completedFallbackKeys: Set<string>
 }
 
 function isBlockingTransientState(state: TransientTaskState): state is BlockingTransientTaskState {
-	return (
-		state === 'downloading' ||
-		state === 'saving' ||
-		state === 'queued' ||
-		state === 'paused'
-	)
+	return BLOCKING_TASK_STATES.some(blocking => blocking === state)
+}
+
+function transientReasons(states: readonly BlockingTransientTaskState[], inFlight: boolean): DuplicateReason[] {
+	const reasons: DuplicateReason[] = BLOCKING_TASK_STATES
+		.filter(state => states.includes(state))
+		.map(state => ({ kind: 'task', state }))
+	if (inFlight) reasons.push({ kind: 'in-flight' })
+	return reasons
+}
+
+function matchingStates(keys: readonly string[], snapshot: TransientKeySnapshot): BlockingTransientTaskState[] {
+	return keys.flatMap(key => [...(snapshot.activeKeys.get(key) ?? [])])
 }
 
 /** Keeps admission options only when one of them changes admission. */
@@ -201,7 +193,7 @@ export class DuplicateUrlGuard {
 		normalized = this.shouldNormalizeRepeatedQuery(),
 	): TransientKeySnapshot {
 		const activeKeys = new Map<string, Set<BlockingTransientTaskState>>()
-		const unpersistedCompletedKeys = new Set<string>()
+		const unpersistedCompletions: string[][] = []
 		const completedFallbackKeys = new Set<string>()
 
 		for (const task of this.transientSource.getTasks()) {
@@ -215,14 +207,12 @@ export class DuplicateUrlGuard {
 					activeKeys.set(key, states)
 				}
 			} else if (task.state === 'completed') {
-				for (const key of keys) {
-					completedFallbackKeys.add(key)
-					if (task.historyUnpersisted) unpersistedCompletedKeys.add(key)
-				}
+				for (const key of keys) completedFallbackKeys.add(key)
+				if (task.historyUnpersisted) unpersistedCompletions.push(keys)
 			}
 		}
 
-		return { activeKeys, unpersistedCompletedKeys, completedFallbackKeys }
+		return { activeKeys, unpersistedCompletions, completedFallbackKeys }
 	}
 
 	/**
@@ -232,12 +222,18 @@ export class DuplicateUrlGuard {
 		candidate: Readonly<UrlAdmissionCandidate>,
 		options?: Pick<UrlAdmissionOptions, 'excludeTaskId'>,
 	): boolean {
+		return this.getTransientReasons(candidate, options).length > 0
+	}
+
+	getTransientReasons(
+		candidate: Readonly<UrlAdmissionCandidate>,
+		options?: Pick<UrlAdmissionOptions, 'excludeTaskId'>,
+	): DuplicateReason[] {
 		const normalized = this.shouldNormalizeRepeatedQuery()
 		const keys = this.normalizeCandidateKeys(candidate, normalized)
-		if (!keys.length) return false
-		if (keys.some(key => this.inFlightKeys.has(key))) return true
-		const { activeKeys } = this.snapshotTransientKeys(options?.excludeTaskId, normalized)
-		return keys.some(key => activeKeys.has(key))
+		if (!keys.length) return []
+		const snapshot = this.snapshotTransientKeys(options?.excludeTaskId, normalized)
+		return transientReasons(matchingStates(keys, snapshot), keys.some(key => this.inFlightKeys.has(key)))
 	}
 
 	private async collectFacts(
@@ -247,12 +243,7 @@ export class DuplicateUrlGuard {
 		options?: UrlAdmissionOptions,
 		normalized = this.shouldNormalizeRepeatedQuery(),
 	): Promise<AdmissionFacts> {
-		const states = new Set<BlockingTransientTaskState>()
-		for (const key of keys) {
-			for (const state of snapshot.activeKeys.get(key) ?? []) states.add(state)
-		}
-
-		let statuses: readonly HistoryRecordStatus[] = []
+		let matches: BlockingHistoryMatches = { statuses: [], downloadedKeys: [] }
 		let historyFailed = false
 		if (keys.length) {
 			try {
@@ -262,7 +253,7 @@ export class DuplicateUrlGuard {
 						? { excludeHistoryId: options.excludeHistoryId }
 						: {}),
 				}
-				statuses = await this.historySource.findBlockingStatuses(keys, lookupOptions)
+				matches = await this.historySource.findBlockingMatches(keys, lookupOptions)
 			} catch (error) {
 				historyFailed = true
 				this.onHistoryError?.(error)
@@ -271,8 +262,10 @@ export class DuplicateUrlGuard {
 
 		const completionUnconfirmed = historyFailed
 			? keys.some(key => snapshot.completedFallbackKeys.has(key))
-			: keys.some(key => snapshot.unpersistedCompletedKeys.has(key))
-		return { states: [...states], inFlight, statuses, completionUnconfirmed }
+			: snapshot.unpersistedCompletions.some(completionKeys =>
+				completionKeys.some(key => keys.includes(key)) &&
+				!completionKeys.some(key => matches.downloadedKeys.includes(key)))
+		return { states: matchingStates(keys, snapshot), inFlight, statuses: matches.statuses, completionUnconfirmed }
 	}
 
 	private async evaluate(
@@ -314,6 +307,10 @@ export class DuplicateUrlGuard {
 		options?: UrlAdmissionOptions,
 	): Promise<R[]> {
 		if (!items.length) return []
+		if (options?.overrideDuplicates && items.length !== 1) {
+			const error = new Error('A duplicate override requires exactly one entry.')
+			return items.map(item => handlers.onError(item, error))
+		}
 		const normalized = this.shouldNormalizeRepeatedQuery()
 		const snapshot = this.snapshotTransientKeys(options?.excludeTaskId, normalized)
 

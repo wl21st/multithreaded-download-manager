@@ -45,7 +45,7 @@ export abstract class Task<Data extends TaskData = TaskData> {
 			})),
 		},
 		{
-			findBlockingStatuses: (urlKeys, options) => DownloadHistory.findBlockingHistoryStatuses(
+			findBlockingMatches: (urlKeys, options) => DownloadHistory.findBlockingHistoryMatches(
 				urlKeys,
 				{
 					...(options?.excludeHistoryId !== undefined ? { excludeId: options.excludeHistoryId } : {}),
@@ -337,22 +337,35 @@ export abstract class Task<Data extends TaskData = TaskData> {
 	}
 
 	editData(data: Partial<Data>, options?: { overrideDuplicates?: boolean }): boolean {
-		if (!TaskData.isEditable(this.data)) return false
-		if (!this.data.finalizationReady && data.url !== undefined && !options?.overrideDuplicates) {
-			const keyOpts = { normalizeRepeatedQuery: S.normalizeRepeatedQueryUrls !== false }
-			const nextKey = getURLMatchingKey(data.url, keyOpts)
-			const ownKeys = new Set(getTaskURLMatchingKeys(this.data, keyOpts))
-			if (
-				nextKey &&
-				!ownKeys.has(nextKey) &&
-				Task.urlAdmissionGuard.hasTransientConflict(
-					{ url: data.url, submittedUrl: data.url },
-					{ excludeTaskId: this.id },
-				)
-			) {
-				return false
-			}
+		return this.tryEditData(data, options).outcome === 'updated'
+	}
+
+	protected getEditRefusal(): Extract<TaskEditResult, { outcome: 'readonly' | 'failed' }> | undefined {
+		if (!TaskData.isEditable(this.data)) return { outcome: 'readonly' }
+		return undefined
+	}
+
+	private getEditedUrl(data: Partial<Data>, options?: { overrideDuplicates?: boolean }): string | undefined {
+		if (this.data.finalizationReady || data.url === undefined || options?.overrideDuplicates) return undefined
+		const keyOpts = { normalizeRepeatedQuery: S.normalizeRepeatedQueryUrls !== false }
+		const nextKey = getURLMatchingKey(data.url, keyOpts)
+		if (nextKey && !getTaskURLMatchingKeys(this.data, keyOpts).includes(nextKey)) return data.url
+		return undefined
+	}
+
+	private tryEditData(data: Partial<Data>, options?: { overrideDuplicates?: boolean }): TaskEditResult {
+		const refusal = this.getEditRefusal()
+		if (refusal) return refusal
+		const url = this.getEditedUrl(data, options)
+		if (url !== undefined) {
+			const reasons = Task.urlAdmissionGuard.getTransientReasons({ url }, { excludeTaskId: this.id })
+			if (reasons.length) return { outcome: 'duplicate', reasons }
 		}
+		this.applyEdit(data)
+		return { outcome: 'updated' }
+	}
+
+	protected applyEdit(data: Partial<Data>): void {
 		if (data.url !== undefined && data.url !== this.data.url)
 			data = { substituteFilename: undefined, filenameMetadata: undefined, ...data, submittedUrl: data.url }
 		// Retained payload metadata is immutable until explicit Reset.
@@ -363,47 +376,28 @@ export abstract class Task<Data extends TaskData = TaskData> {
 		Object.assign(data, resolveFilename({ ...this.data, ...data }))
 		this.update(data)
 		if (isDownloading) this.start()
-		return true
 	}
 
 	async editDataAdmitted(data: Partial<Data>, options?: TaskAdmissionOptions): Promise<TaskEditResult> {
-		if (!TaskData.isEditable(this.data)) return { outcome: 'readonly' }
-		if (!this.data.finalizationReady && data.url !== undefined && !options?.overrideDuplicates) {
-			const nextUrl = data.url
-			const keyOpts = { normalizeRepeatedQuery: S.normalizeRepeatedQueryUrls !== false }
-			const nextKey = getURLMatchingKey(nextUrl, keyOpts)
-			const ownKeys = new Set(getTaskURLMatchingKeys(this.data, keyOpts))
-			if (nextKey && !ownKeys.has(nextKey)) {
-				const reasons = await this.editCandidateReasons(nextUrl, nextUrl, options)
-				if (reasons.length) {
-					await Task.notifyDuplicates([reasons])
-					return { outcome: 'duplicate', reasons }
-				}
+		const refusal = this.getEditRefusal()
+		if (refusal) return refusal
+		const url = this.getEditedUrl(data, options)
+		if (url !== undefined) {
+			const decision = await Task.urlAdmissionGuard.checkCandidate(
+				{ url },
+				{ ...options, excludeTaskId: this.id, excludeHistoryId: this.data.historyId },
+			)
+			if (Task.get(this.id) !== this) return { outcome: 'failed', error: M.e_unknownError }
+			const currentRefusal = this.getEditRefusal()
+			if (currentRefusal) return currentRefusal
+			if (!decision.allowed) {
+				await Task.notifyDuplicates([decision.reasons])
+				return { outcome: 'duplicate', reasons: decision.reasons }
 			}
 		}
-		if (!this.editData(data, options)) {
-			const reasons = await this.editCandidateReasons(
-				data.url ?? this.data.url,
-				data.url ?? this.data.submittedUrl,
-				options,
-			)
-			if (!reasons.length) return { outcome: 'failed', error: M.e_unknownError }
-			await Task.notifyDuplicates([reasons])
-			return { outcome: 'duplicate', reasons }
-		}
-		return { outcome: 'updated' }
-	}
-
-	private async editCandidateReasons(
-		url: string | undefined,
-		submittedUrl: string | undefined,
-		options?: TaskAdmissionOptions,
-	): Promise<DuplicateReason[]> {
-		const decision = await Task.urlAdmissionGuard.checkCandidate(
-			{ url, submittedUrl },
-			{ ...options, excludeTaskId: this.id, excludeHistoryId: this.data.historyId },
-		)
-		return decision.allowed ? [] : decision.reasons
+		const result = this.tryEditData(data, options)
+		if (result.outcome === 'duplicate') await Task.notifyDuplicates([result.reasons])
+		return result
 	}
 
 	protected syncProgress(value: TaskProgress) {

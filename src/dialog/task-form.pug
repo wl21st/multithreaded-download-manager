@@ -80,7 +80,7 @@ form.task-form(is='task-form' class=taskFormStartsHidden && 'initializing' hidde
 		input(type='checkbox' data-ignore-history)
 		span(data-i18n='ignoreDownloadHistory')
 	.submission-failures(hidden)
-		div(role='alert')
+		.submission-error-message(role='alert')
 			strong(data-i18n='taskCreationFailed')
 			ul.submission-errors.warning-text
 		ul.submission-duplicates

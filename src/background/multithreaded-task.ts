@@ -1418,19 +1418,21 @@ export class MultithreadedTask extends Task<MultithreadedTaskData> {
 		this.startTime = undefined
 	}
 
-	editData(data: Partial<MultithreadedTaskData>, options?: { overrideDuplicates?: boolean }): boolean {
-		if (this.legacyMigrationInProgress) return false
+	protected getEditRefusal() {
+		if (this.legacyMigrationInProgress) return { outcome: 'failed' as const, error: M.e_unknownError }
+		return super.getEditRefusal()
+	}
+
+	protected applyEdit(data: Partial<MultithreadedTaskData>): void {
 		const wasQueued = this.data.state === 'queued'
 		const prevHost = this.getSubmittedHost()
-		const applied = super.editData(data, options)
-		if (!applied) return false
+		super.applyEdit(data)
 		if (wasQueued && this.data.state === 'queued') {
 			const nextHost = this.getSubmittedHost()
 			if (nextHost !== prevHost) {
 				MultithreadedTask.scheduler.updateQueuedHost(this.id, nextHost)
 			}
 		}
-		return true
 	}
 
 	pause() {

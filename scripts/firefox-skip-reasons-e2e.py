@@ -134,14 +134,18 @@ def main():
         # Enable plain-click direct downloads (content script + background handler).
         driver.execute_async_script(
             "const done = arguments[arguments.length - 1];"
-            "browser.storage.local.set({ plainClickDownload: true }).then(() => done(true), e => done(String(e)));"
+            "browser.storage.local.set({ plainClickDownload: true, optionClickDownload: false })"
+            ".then(() => done(true), e => done(String(e)));"
         )
 
-        # Seed: downloaded history record for done.bin, paused task for paused.bin.
-        csv = f'url,status,filename\n{BASE}/done.bin,downloaded,done.bin\n'
-        rpc(driver, 'importDownloadHistoryCsv', [csv])
+        # Seed a paused task and a downloaded history record for the same URL.
         paused = rpc(driver, 'createTasks', [[task_data(f'{BASE}/paused.bin', 'paused')]])
         check('seed paused task created', paused[0].get('outcome') == 'created', json.dumps(paused))
+        paused_id = paused[0]['taskId']
+        csv = (f'url,status,filename\n{BASE}/done.bin,downloaded,done.bin\n'
+               f'{BASE}/paused.bin,downloaded,paused.bin\n')
+        rpc(driver, 'importDownloadHistoryCsv', [csv])
+        original = rpc(driver, 'getTaskData', [paused_id])
 
         # 1. Mixed batch: paused URL, downloaded URL, repeated new URL.
         batch = rpc(driver, 'createTasks', [[
@@ -150,26 +154,27 @@ def main():
             task_data(f'{BASE}/batch.bin', 'paused'),
             task_data(f'{BASE}/batch.bin', 'paused'),
         ]])
-        check('paused URL skipped with task:paused reason',
-              batch[0].get('outcome') == 'duplicate' and 'task:paused' in kinds(batch[0]), kinds(batch[0]))
+        check('paused URL skipped with both paused-task and downloaded-history reasons',
+              {'task:paused', 'history:downloaded'} <= set(kinds(batch[0])), kinds(batch[0]))
         check('downloaded URL skipped with history:downloaded reason',
               batch[1].get('outcome') == 'duplicate' and 'history:downloaded' in kinds(batch[1]), kinds(batch[1]))
         check('first copy of repeated URL is created',
               batch[2].get('outcome') == 'created', json.dumps(batch[2]))
         check('second copy in same batch skipped as in-flight',
-              batch[3].get('outcome') == 'duplicate' and 'in-flight:' in kinds(batch[3]) or
-              any(r['kind'] == 'in-flight' for r in reasons_of(batch[3])), json.dumps(batch[3]))
+              'in-flight:' in kinds(batch[3]), json.dumps(batch[3]))
 
         # 2. Explicit override for one entry keeps the existing paused task untouched.
         ov = rpc(driver, 'createTasks', [[task_data(f'{BASE}/paused.bin', 'paused')]])
         check('plain submission of paused URL still skipped', ov[0].get('outcome') == 'duplicate')
-        forced = rpc(driver, 'createTasks', [[task_data(f'{BASE}/paused.bin', 'paused')],
-                                             None, {'overrideDuplicates': True}])
+        forced_data = {**task_data(f'{BASE}/paused.bin', 'paused'), 'filenameTemplate': 'forced.bin', 'inum': 3}
+        forced = rpc(driver, 'createTasks', [[forced_data], None, {'overrideDuplicates': True}])
         check('override admits the entry', forced[0].get('outcome') == 'created', json.dumps(forced))
-        again = rpc(driver, 'createTasks', [[task_data(f'{BASE}/paused.bin', 'paused')]])
-        check('override leaves a single paused task (original still blocks)',
-              again[0].get('outcome') == 'duplicate' and 'task:paused' in kinds(again[0]) or
-              'task:paused' in kinds(again[0]), json.dumps(again[0]))
+        forced_id = forced[0]['taskId']
+        forced_task = rpc(driver, 'getTaskData', [forced_id])
+        check('override preserves the requested options on a separate task',
+              forced_id != paused_id and all(forced_task[key] == forced_data[key]
+                                             for key in ('state', 'filenameTemplate', 'inum')))
+        check('override leaves the original task unchanged', rpc(driver, 'getTaskData', [paused_id]) == original)
 
         # 3. Direct webpage skip via real (trusted) click on the paused link.
         tab = driver.current_window_handle
@@ -188,8 +193,9 @@ def main():
         check('direct skip shows on-page feedback', bool(feedback), repr(feedback))
         check('feedback names the paused-task reason',
               feedback is not None and 'Paused in the download list' in feedback, repr(feedback))
-        check('feedback points to download options review',
-              feedback is not None and 'Download anyway' in feedback, repr(feedback))
+        check('feedback gives the manager dialog as a fallback',
+              feedback is not None and 'Create a download task' in feedback and 'Download anyway' in feedback,
+              repr(feedback))
         check('direct skip does not auto-open a dialog',
               len(driver.window_handles) == handles_before, f'{len(driver.window_handles)} vs {handles_before}')
         driver.close()
@@ -217,10 +223,8 @@ def main():
               f'{len(driver.window_handles)} vs {handles_before_anyway}')
         open_extension_tab(driver, f'{ext}/dialog/create.html')
         driver.execute_async_script("const done = arguments[arguments.length - 1]; setTimeout(() => done(true), 10);")
-        after = rpc(driver, 'createTasks', [[task_data(f'{BASE}/paused.bin', 'paused')]])
-        check('original paused task still present after override',
-              after[0].get('outcome') == 'duplicate' and 'task:paused' in kinds(after[0]),
-              json.dumps(after[0]))
+        check('original paused task still unchanged after dialog override',
+              rpc(driver, 'getTaskData', [paused_id]) == original)
     finally:
         driver.quit()
         httpd.shutdown()

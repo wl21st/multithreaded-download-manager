@@ -410,6 +410,7 @@ describe('TaskFormElement non-persistent ignoreHistory checkbox', () => {
 		const action = rows[0].children[1]
 		assert.equal(action.textContent, M('duplicateApplyAnyway'))
 		assert.notEqual(action.textContent, M('duplicateDownloadAnyway'))
+		assert.equal(form.querySelector<HTMLElement>('.retry-failed')!.hidden, true)
 		assert.deepEqual(editOptions, [undefined])
 	})
 })

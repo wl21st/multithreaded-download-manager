@@ -26,7 +26,7 @@ function createInMemoryGuard(options: {
 	const historyLookups: { keys: readonly string[]; excludeHistoryId?: number; normalized?: boolean }[] = []
 
 	const historySource: PersistentHistorySource = {
-		async findBlockingStatuses(urlKeys, lookupOpts) {
+		async findBlockingMatches(urlKeys, lookupOpts) {
 			historyLookups.push({
 				keys: [...urlKeys],
 				excludeHistoryId: lookupOpts?.excludeHistoryId,
@@ -34,13 +34,15 @@ function createInMemoryGuard(options: {
 			})
 			if (options.throwOnHistory) throw options.throwOnHistory
 			const statuses = new Set<HistoryRecordStatus>()
+			const downloadedKeys = new Set<string>()
 			for (const key of urlKeys) {
 				for (const row of history.get(key) ?? []) {
 					if (lookupOpts?.excludeHistoryId !== undefined && row.id === lookupOpts.excludeHistoryId) continue
 					statuses.add(row.status)
+					if (row.status === 'downloaded') downloadedKeys.add(key)
 				}
 			}
-			return [...statuses]
+			return { statuses: [...statuses], downloadedKeys: [...downloadedKeys] }
 		},
 	}
 
@@ -486,27 +488,40 @@ describe('src/common/url-admission.ts (DuplicateUrlGuard standalone)', () => {
 		assert.equal(tasks[0].state, 'paused')
 	})
 
-	it('keeps other reservations intact when an overridden batch entry collides with an in-flight claim', async () => {
+	it('rejects a multi-entry override before creating or reserving any entries', async () => {
 		const { guard } = createInMemoryGuard()
-		let releaseFirst!: () => void
-		const gate = new Promise<void>(resolve => { releaseFirst = resolve })
 		const items: UrlAdmissionCandidate[] = [
 			{ url: 'https://cdn.example/claimed.bin' },
-			{ url: 'https://cdn.example/claimed.bin' },
+			{ url: 'https://cdn.example/other.bin' },
 		]
-		const batch = guard.admitBatch<UrlAdmissionCandidate, string>(items, {
-			create: async () => {
-				await gate
-				return 'created'
+		const results = await guard.admitBatch<UrlAdmissionCandidate, string>(items, {
+			create: async () => assert.fail('A batch override must not create any entries'),
+			onDuplicate: () => assert.fail('A batch override is an invalid request'),
+			onError: (_item, error) => {
+				assert.match(String(error), /exactly one entry/)
+				return 'error'
 			},
-			onDuplicate: (_item, decision) => decision.reasons.map(reason => reason.kind).join(','),
-			onError: () => 'error',
 		}, { overrideDuplicates: true })
-		await new Promise(r => setTimeout(r, 0))
-		assert.equal(guard.hasTransientConflict({ url: 'https://cdn.example/claimed.bin' }), true)
-		releaseFirst()
-		assert.deepEqual(await batch, ['created', 'created'])
-		assert.equal(guard.hasTransientConflict({ url: 'https://cdn.example/claimed.bin' }), false)
+		assert.deepEqual(results, ['error', 'error'])
+		for (const item of items) assert.equal(guard.hasTransientConflict(item), false)
+	})
+
+	it('does not use a downloaded record for one alias to confirm a different completion', async () => {
+		const submittedUrl = 'https://origin.example/file.zip'
+		const url = 'https://cdn.example/file.zip'
+		const { guard, history } = createInMemoryGuard({
+			tasks: [{ id: 1, url, state: 'completed', historyUnpersisted: true }],
+			history: new Map([[submittedUrl, [{ id: 10, status: 'downloaded' }]]]),
+		})
+		const candidate = { url, submittedUrl }
+		const unconfirmed = await guard.checkCandidate(candidate)
+		assert.deepEqual(unconfirmed.allowed ? [] : unconfirmed.reasons, [
+			{ kind: 'history', status: 'downloaded' }, { kind: 'retained-completion' },
+		])
+
+		history.set(url, [{ id: 20, status: 'downloaded' }])
+		const confirmed = await guard.checkCandidate(candidate)
+		assert.deepEqual(confirmed.allowed ? [] : confirmed.reasons, [{ kind: 'history', status: 'downloaded' }])
 	})
 
 	it('keeps an overriding entry reserved while it creates after the claim it collided with releases', async () => {
@@ -659,11 +674,11 @@ describe('AdmissionPolicy (stateless, reused across decisions)', () => {
 		assert.equal(decide({ statuses: ['failed'] }).allowed, true)
 	})
 
-	it('adds a retained completion only when unconfirmed and not already downloaded', () => {
+	it('reports an unconfirmed completion alongside a separate downloaded record', () => {
 		const unconfirmed = decide({ completionUnconfirmed: true })
 		assert.deepEqual(unconfirmed.allowed ? [] : unconfirmed.reasons, [retained])
-		const confirmed = decide({ statuses: ['downloaded'], completionUnconfirmed: true })
-		assert.deepEqual(confirmed.allowed ? [] : confirmed.reasons, [downloaded])
+		const mixed = decide({ statuses: ['downloaded'], completionUnconfirmed: true })
+		assert.deepEqual(mixed.allowed ? [] : mixed.reasons, [downloaded, retained])
 		assert.equal(decide({ completionUnconfirmed: false }).allowed, true)
 	})
 

@@ -59,10 +59,12 @@ describe('duplicate URL edits (Task.editDataAdmitted)', () => {
 	})
 
 	it('reports a refusal unrelated to duplicates as a failure, not a duplicate', async () => {
-		const task = await createPausedTask('https://example.com/refusal/task.zip')
-		Object.assign(task, { editData: () => false })
+		const url = 'https://example.com/refusal/task.zip'
+		await createPausedTask(url)
+		const task = await createPausedTask(url)
+		Object.assign(task, { legacyMigrationInProgress: true })
 
-		const result = await task.editDataAdmitted({ url: 'https://example.com/refusal/unique.zip' })
+		const result = await task.editDataAdmitted({ filenameTemplate: 'renamed.zip' })
 
 		assert.deepEqual(result, { outcome: 'failed', error: M.e_unknownError })
 		assert.equal(recorded.notificationsCreateCalls.length, 0)

@@ -600,7 +600,7 @@ optionClickDownloadNote:
 optionClickDownloadAdded:
 	message: "已添加到下载管理器"
 optionClickDownloadDuplicate:
-	message: "此链接已在下载管理器中"
+	message: "已跳过下载"
 optionClickDownloadFailed:
 	message: "无法添加下载任务"
 # 下载历史与覆盖
@@ -649,7 +649,7 @@ duplicateReasonRetainedCompletion:
 duplicateSkipGroupLine:
 	message: "$1：$2 个地址"
 duplicateSkipReview:
-	message: "打开下载选项以查看这些地址，并选择“仍然下载”。"
+	message: "打开下载选项，或在下载管理器中选择“新建下载任务”并粘贴链接。选择“仍然下载”以继续。"
 duplicateDownloadAnyway:
 	message: "仍然下载"
 duplicateApplyAnyway:
