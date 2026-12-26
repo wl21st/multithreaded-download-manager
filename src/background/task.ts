@@ -1,5 +1,5 @@
 import {
-	DownloadState, TaskData, TaskProgress, MultithreadedTaskData, TaskCreationResult, TaskAdmissionOptions, TaskEditResult
+	DownloadState, TaskData, TaskProgress, MultithreadedTaskData, TaskCreationResult, TaskAdmissionOptions, TaskEditResult, DuplicateReason
 } from "../common/task-data.js";
 import { remoteProxy } from "../util/webext/remote.js";
 import { resolveFilename, filenameRequirementsInitialized } from "./filename-template.js";
@@ -9,7 +9,8 @@ import { Logger } from "./logger.js";
 import { localSettings, S } from "./settings.js";
 import { NETWORK_OPTIONS_KEYS } from "../common/settings.js";
 import { isValidProtocolURL, formatTimeSpan, getURLMatchingKey, getTaskURLMatchingKeys } from "../common/common.js";
-import { DuplicateUrlGuard } from "../common/url-admission.js";
+import { admissionOptionsFor, DuplicateUrlGuard } from "../common/url-admission.js";
+import { formatDuplicateSkipMessage } from "../common/duplicate-report.js";
 import { M } from "../util/webext/i18n.js";
 import { DownloadHistory } from "./download-history.js";
 
@@ -44,7 +45,7 @@ export abstract class Task<Data extends TaskData = TaskData> {
 			})),
 		},
 		{
-			findBlockingStatus: (urlKeys, options) => DownloadHistory.findBlockingHistoryStatus(
+			findBlockingMatches: (urlKeys, options) => DownloadHistory.findBlockingHistoryMatches(
 				urlKeys,
 				{
 					...(options?.excludeHistoryId !== undefined ? { excludeId: options.excludeHistoryId } : {}),
@@ -189,22 +190,22 @@ export abstract class Task<Data extends TaskData = TaskData> {
 		return result
 	}
 
-	static async isDuplicateUrl(
+	static async duplicateReasons(
 		data: Readonly<Pick<TaskData, 'url' | 'submittedUrl'>>,
 		options?: { excludeTaskId?: number; excludeHistoryId?: number },
-	): Promise<boolean> {
+	): Promise<DuplicateReason[]> {
 		await this.initialization
 		const decision = await this.urlAdmissionGuard.checkCandidate(data, options)
-		return !decision.allowed
+		return decision.allowed ? [] : decision.reasons
 	}
 
-	static async notifyDuplicates(duplicateCount: number): Promise<void> {
-		if (!duplicateCount) return
+	static async notifyDuplicates(entries: readonly (readonly DuplicateReason[])[]): Promise<void> {
+		if (!entries.length) return
 		try {
 			await browser.notifications.create({
 				type: 'basic',
 				title: M.extensionName,
-				message: M('duplicateUrlsSkipped', duplicateCount),
+				message: formatDuplicateSkipMessage(entries),
 			})
 		} catch (error) {
 			console.error('Failed to show duplicate URL notification:', error)
@@ -231,10 +232,10 @@ export abstract class Task<Data extends TaskData = TaskData> {
 						? { outcome: 'created', taskId: task.id, historyOverridden: true }
 						: { outcome: 'created', taskId: task.id }
 				},
-				onDuplicate: () => ({ outcome: 'duplicate' }),
+				onDuplicate: (_data, decision) => ({ outcome: 'duplicate', reasons: decision.reasons }),
 				onError: (_data, error) => taskCreationFailure(error),
 			},
-			options?.ignoreHistory ? { ignoreHistory: true } : undefined,
+			admissionOptionsFor(options),
 		)
 	}
 
@@ -243,9 +244,9 @@ export abstract class Task<Data extends TaskData = TaskData> {
 		options?: TaskAdmissionOptions,
 	): Promise<TaskCreationResult[]> {
 		const results = await this.admitTasks(dataList, options)
-		const duplicateCount = results.filter(result => result.outcome === 'duplicate').length
-		if (duplicateCount) {
-			await this.notifyDuplicates(duplicateCount)
+		const duplicates = results.flatMap(result => result.outcome === 'duplicate' ? [result.reasons] : [])
+		if (duplicates.length) {
+			await this.notifyDuplicates(duplicates)
 		}
 		const overriddenCount = results.filter(
 			result => result.outcome === 'created' && result.historyOverridden,
@@ -335,23 +336,36 @@ export abstract class Task<Data extends TaskData = TaskData> {
 		void taskSyncRemote.update(this.id, data)
 	}
 
-	editData(data: Partial<Data>): boolean {
-		if (!TaskData.isEditable(this.data)) return false
-		if (!this.data.finalizationReady && data.url !== undefined) {
-			const keyOpts = { normalizeRepeatedQuery: S.normalizeRepeatedQueryUrls !== false }
-			const nextKey = getURLMatchingKey(data.url, keyOpts)
-			const ownKeys = new Set(getTaskURLMatchingKeys(this.data, keyOpts))
-			if (
-				nextKey &&
-				!ownKeys.has(nextKey) &&
-				Task.urlAdmissionGuard.hasTransientConflict(
-					{ url: data.url, submittedUrl: data.url },
-					{ excludeTaskId: this.id },
-				)
-			) {
-				return false
-			}
+	editData(data: Partial<Data>, options?: { overrideDuplicates?: boolean }): boolean {
+		return this.tryEditData(data, options).outcome === 'updated'
+	}
+
+	protected getEditRefusal(): Extract<TaskEditResult, { outcome: 'readonly' | 'failed' }> | undefined {
+		if (!TaskData.isEditable(this.data)) return { outcome: 'readonly' }
+		return undefined
+	}
+
+	private getEditedUrl(data: Partial<Data>, options?: { overrideDuplicates?: boolean }): string | undefined {
+		if (this.data.finalizationReady || data.url === undefined || options?.overrideDuplicates) return undefined
+		const keyOpts = { normalizeRepeatedQuery: S.normalizeRepeatedQueryUrls !== false }
+		const nextKey = getURLMatchingKey(data.url, keyOpts)
+		if (nextKey && !getTaskURLMatchingKeys(this.data, keyOpts).includes(nextKey)) return data.url
+		return undefined
+	}
+
+	private tryEditData(data: Partial<Data>, options?: { overrideDuplicates?: boolean }): TaskEditResult {
+		const refusal = this.getEditRefusal()
+		if (refusal) return refusal
+		const url = this.getEditedUrl(data, options)
+		if (url !== undefined) {
+			const reasons = Task.urlAdmissionGuard.getTransientReasons({ url }, { excludeTaskId: this.id })
+			if (reasons.length) return { outcome: 'duplicate', reasons }
 		}
+		this.applyEdit(data)
+		return { outcome: 'updated' }
+	}
+
+	protected applyEdit(data: Partial<Data>): void {
 		if (data.url !== undefined && data.url !== this.data.url)
 			data = { substituteFilename: undefined, filenameMetadata: undefined, ...data, submittedUrl: data.url }
 		// Retained payload metadata is immutable until explicit Reset.
@@ -362,32 +376,28 @@ export abstract class Task<Data extends TaskData = TaskData> {
 		Object.assign(data, resolveFilename({ ...this.data, ...data }))
 		this.update(data)
 		if (isDownloading) this.start()
-		return true
 	}
 
-	async editDataAdmitted(data: Partial<Data>): Promise<TaskEditResult> {
-		if (!TaskData.isEditable(this.data)) return { outcome: 'readonly' }
-		if (!this.data.finalizationReady && data.url !== undefined) {
-			const nextUrl = data.url
-			const keyOpts = { normalizeRepeatedQuery: S.normalizeRepeatedQueryUrls !== false }
-			const nextKey = getURLMatchingKey(nextUrl, keyOpts)
-			const ownKeys = new Set(getTaskURLMatchingKeys(this.data, keyOpts))
-			if (nextKey && !ownKeys.has(nextKey)) {
-				const decision = await Task.urlAdmissionGuard.checkCandidate(
-					{ url: nextUrl, submittedUrl: nextUrl },
-					{ excludeTaskId: this.id, excludeHistoryId: this.data.historyId },
-				)
-				if (!decision.allowed) {
-					await Task.notifyDuplicates(1)
-					return { outcome: 'duplicate' }
-				}
+	async editDataAdmitted(data: Partial<Data>, options?: TaskAdmissionOptions): Promise<TaskEditResult> {
+		const refusal = this.getEditRefusal()
+		if (refusal) return refusal
+		const url = this.getEditedUrl(data, options)
+		if (url !== undefined) {
+			const decision = await Task.urlAdmissionGuard.checkCandidate(
+				{ url },
+				{ ...options, excludeTaskId: this.id, excludeHistoryId: this.data.historyId },
+			)
+			if (Task.get(this.id) !== this) return { outcome: 'failed', error: M.e_unknownError }
+			const currentRefusal = this.getEditRefusal()
+			if (currentRefusal) return currentRefusal
+			if (!decision.allowed) {
+				await Task.notifyDuplicates([decision.reasons])
+				return { outcome: 'duplicate', reasons: decision.reasons }
 			}
 		}
-		if (!this.editData(data)) {
-			await Task.notifyDuplicates(1)
-			return { outcome: 'duplicate' }
-		}
-		return { outcome: 'updated' }
+		const result = this.tryEditData(data, options)
+		if (result.outcome === 'duplicate') await Task.notifyDuplicates([result.reasons])
+		return result
 	}
 
 	protected syncProgress(value: TaskProgress) {

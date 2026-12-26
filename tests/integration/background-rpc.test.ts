@@ -6,8 +6,11 @@ import { backgroundRemote } from '../../src/common/common.js'
 import { TaskData, MultithreadedTaskData } from '../../src/common/task-data.js'
 import { DownloadHistory } from '../../src/background/download-history.js'
 
+const omitReasons = <T extends { outcome: string }>(result: T | undefined) => result?.outcome === 'duplicate' ? { outcome: 'duplicate' } : result
+
 describe('BackgroundRemote & registerRemoteHandler / remoteProxy integration', () => {
 	let Task!: typeof import('../../src/background/task.js').Task
+	const isDuplicateUrl = async (data: { url: string }) => (await Task.duplicateReasons(data)).length > 0
 
 	before(async () => {
 		// Importing background.ts initializes init.ts, multithreaded-task.ts, monitor.ts, and registers BackgroundRemote
@@ -108,11 +111,11 @@ describe('BackgroundRemote & registerRemoteHandler / remoteProxy integration', (
 			;(existing.data as any).state = state
 			assert.deepEqual(await Task.createAdmitted({
 				...TaskData.default(), url: `${url}#different-fragment`, state: 'paused',
-			}), { outcome: 'duplicate' })
+			}).then(omitReasons), { outcome: 'duplicate' })
 			// Active tasks are blocked even when ignoreHistory is true
 			assert.deepEqual(await Task.createAdmitted({
 				...TaskData.default(), url, state: 'paused',
-			}, { ignoreHistory: true }), { outcome: 'duplicate' })
+			}, { ignoreHistory: true }).then(omitReasons), { outcome: 'duplicate' })
 		}
 
 		// Failed-only URL can be re-added while keeping existing failed row intact
@@ -137,7 +140,7 @@ describe('BackgroundRemote & registerRemoteHandler / remoteProxy integration', (
 		assert.equal(await DownloadHistory.hasDownloaded(completedUrl), true)
 		assert.deepEqual(await Task.createAdmitted({
 			...TaskData.default(), url: `${completedUrl}#new-frag`, state: 'paused',
-		}), { outcome: 'duplicate' })
+		}).then(omitReasons), { outcome: 'duplicate' })
 
 		// Override creates a new task and emits one clear notification without raw URL text
 		webextEnv.resetRecorded()
@@ -176,7 +179,7 @@ describe('BackgroundRemote & registerRemoteHandler / remoteProxy integration', (
 		;(retainedCompleted as any).update({ state: 'completed', completedDate: new Date() })
 		assert.deepEqual(await Task.createAdmitted({
 			...TaskData.default(), url: retainedCompletedUrl, state: 'paused',
-		}), { outcome: 'duplicate' })
+		}).then(omitReasons), { outcome: 'duplicate' })
 		await DownloadHistory.deleteItems([retainedCompleted.data.historyId!])
 		assert.equal((await Task.createAdmitted({
 			...TaskData.default(), url: retainedCompletedUrl, state: 'paused',
@@ -338,6 +341,36 @@ describe('BackgroundRemote & registerRemoteHandler / remoteProxy integration', (
 		}
 	})
 
+	it('names the exact reason in the notification for a direct context-menu download skip', async () => {
+		const { handleWebpageMenuAction } = await import('../../src/background/webpage-menu.js')
+		const { M } = await import('../../src/util/webext/i18n.js')
+		const pausedUrl = 'https://example.com/direct-menu-paused.zip'
+		await Task.create({ ...TaskData.default(), url: pausedUrl, state: 'paused' })
+		webextEnv.resetRecorded()
+
+		const outcome = await handleWebpageMenuAction(
+			'download',
+			{ linkUrl: pausedUrl },
+			{ id: 5, url: 'https://page.example/article' },
+			{
+				openPanelIn: async () => undefined,
+				openPopupWindow: async () => undefined,
+				getURL: path => path,
+				createTask: data => Task.createAdmittedBatch([data]).then(results => results[0]),
+			},
+		)
+
+		const reasons = [
+			M('duplicateReasonTaskPaused'),
+			M('duplicateReasonHistory', M('historyStatusPaused')),
+		]
+		assert.deepEqual(outcome, { outcome: 'task-duplicate', reasons })
+		assert.equal(recorded.notificationsCreateCalls.length, 1)
+		const message: string = recorded.notificationsCreateCalls[0].message
+		for (const reason of reasons) assert.ok(message.includes(reason), reason)
+		assert.equal(/https?:\/\//.test(message), false)
+	})
+
 	it('cleans up only accepted manual imports in the background after the dialog closes', async () => {
 		const duplicateUrl = 'https://example.com/duplicate-import.zip'
 		await Task.create({ ...TaskData.default(), url: duplicateUrl, state: 'paused' })
@@ -443,13 +476,13 @@ describe('BackgroundRemote & registerRemoteHandler / remoteProxy integration', (
 
 		assert.deepEqual(await Task.createAdmitted({
 			...TaskData.default(), url: submitted, state: 'paused',
-		}), { outcome: 'duplicate' })
+		}).then(omitReasons), { outcome: 'duplicate' })
 		assert.deepEqual(await Task.createAdmitted({
 			...TaskData.default(), url: finalUrl, state: 'paused',
-		}), { outcome: 'duplicate' })
+		}).then(omitReasons), { outcome: 'duplicate' })
 		assert.deepEqual(await Task.createAdmitted({
 			...TaskData.default(), url: finalUrl, submittedUrl: 'https://other.example/jump', state: 'paused',
-		}), { outcome: 'duplicate' })
+		}).then(omitReasons), { outcome: 'duplicate' })
 
 		// After completion and removal from panel, both submitted and final URLs stay blocked via history
 		;(activeTask as any).update({ state: 'completed', completedDate: new Date() })
@@ -458,13 +491,13 @@ describe('BackgroundRemote & registerRemoteHandler / remoteProxy integration', (
 
 		assert.deepEqual(await Task.createAdmitted({
 			...TaskData.default(), url: submitted, state: 'paused',
-		}), { outcome: 'duplicate' })
+		}).then(omitReasons), { outcome: 'duplicate' })
 		assert.deepEqual(await Task.createAdmitted({
 			...TaskData.default(), url: finalUrl, state: 'paused',
-		}), { outcome: 'duplicate' })
+		}).then(omitReasons), { outcome: 'duplicate' })
 		assert.deepEqual(await Task.createAdmitted({
 			...TaskData.default(), url: finalUrl, submittedUrl: 'https://third.example/jump', state: 'paused',
-		}), { outcome: 'duplicate' })
+		}).then(omitReasons), { outcome: 'duplicate' })
 
 		// Direct task in queue is also blocked when an incoming redirected submission resolves to it
 		const directFinal = 'https://cdn.redirect.example/direct.bin'
@@ -475,7 +508,7 @@ describe('BackgroundRemote & registerRemoteHandler / remoteProxy integration', (
 			url: directFinal,
 			submittedUrl: 'https://redirect.example/to-direct',
 			state: 'paused',
-		}), { outcome: 'duplicate' })
+		}).then(omitReasons), { outcome: 'duplicate' })
 	})
 
 	it('normalizes URL parts per spec for admission and blocks queued/downloading/paused DB entries', async () => {
@@ -490,7 +523,7 @@ describe('BackgroundRemote & registerRemoteHandler / remoteProxy integration', (
 			...TaskData.default(),
 			url: 'HTTPS://EXAMPLE.COM:443/dir/../files/%7euser/doc%3a1.zip?a=1&b=2#top',
 			state: 'paused',
-		}), { outcome: 'duplicate' })
+		}).then(omitReasons), { outcome: 'duplicate' })
 
 		// Different query order remains eligible per spec
 		assert.equal((await Task.createAdmitted({
@@ -512,7 +545,7 @@ describe('BackgroundRemote & registerRemoteHandler / remoteProxy integration', (
 			const url = `https://db.example/${status}.bin`
 			assert.deepEqual(await Task.createAdmitted({
 				...TaskData.default(), url, state: 'paused',
-			}), { outcome: 'duplicate' })
+			}).then(omitReasons), { outcome: 'duplicate' })
 			const overridden = await Task.createAdmitted({
 				...TaskData.default(), url, state: 'paused',
 			}, { ignoreHistory: true })
@@ -560,7 +593,7 @@ describe('BackgroundRemote & registerRemoteHandler / remoteProxy integration', (
 			task1.remove()
 			assert.deepEqual(await Task.createAdmitted({
 				...TaskData.default(), url: recoveredUrl, state: 'paused',
-			}), { outcome: 'duplicate' })
+			}).then(omitReasons), { outcome: 'duplicate' })
 
 			// Case 2: syncTaskUpdate fails on completion -> unpersisted completed task in panel still blocks duplicates
 			const failedSyncUrl = 'https://persist.example/sync-failed.zip'
@@ -573,7 +606,7 @@ describe('BackgroundRemote & registerRemoteHandler / remoteProxy integration', (
 
 			assert.deepEqual(await Task.createAdmitted({
 				...TaskData.default(), url: failedSyncUrl, state: 'paused',
-			}), { outcome: 'duplicate' })
+			}).then(omitReasons), { outcome: 'duplicate' })
 		} finally {
 			DownloadHistory.recordTaskCreated = origRecordCreated
 			DownloadHistory.syncTaskUpdate = origSyncUpdate
@@ -605,6 +638,17 @@ describe('BackgroundRemote & registerRemoteHandler / remoteProxy integration', (
 		}
 	})
 
+	it('lets one explicit override admit a duplicate past a retained task without touching it', async () => {
+		const url = 'https://example.com/explicit-override.zip'
+		const existing = await Task.create({ ...TaskData.default(), url, state: 'paused' })
+		const [overridden] = await Task.createAdmittedBatch([{
+			...TaskData.default(), url, state: 'paused',
+		}], { overrideDuplicates: true })
+		assert.equal(overridden.outcome, 'created')
+		assert.equal(Task.get(existing.id)?.data.state, 'paused')
+		assert.equal(Task.get(existing.id)?.data.url, url)
+	})
+
 	it('prevents editing a task URL to a duplicate in the active queue or download history', async () => {
 		const activeUrl = 'https://edit-dup.example/active.zip'
 		const completedUrl = 'https://edit-dup.example/completed.zip'
@@ -629,14 +673,16 @@ describe('BackgroundRemote & registerRemoteHandler / remoteProxy integration', (
 		// RPC editTaskData blocks active queue collision and notifies once
 		webextEnv.resetRecorded()
 		const activeRes = await backgroundRemote.editTaskData(editable.id, { url: activeUrl })
-		assert.deepEqual(activeRes, { outcome: 'duplicate' })
+		assert.equal(activeRes?.outcome, 'duplicate')
+		if (activeRes?.outcome === 'duplicate') assert.ok(activeRes.reasons.some(reason => reason.kind === 'task'))
 		assert.equal(editable.data.url, editableUrl)
 		assert.equal(recorded.notificationsCreateCalls.length, 1)
 
 		// RPC editTaskData blocks downloaded history collision
 		webextEnv.resetRecorded()
 		const histRes = await backgroundRemote.editTaskData(editable.id, { url: completedUrl })
-		assert.deepEqual(histRes, { outcome: 'duplicate' })
+		assert.equal(histRes?.outcome, 'duplicate')
+		if (histRes?.outcome === 'duplicate') assert.ok(histRes.reasons.some(reason => reason.kind === 'history'))
 		assert.equal(editable.data.url, editableUrl)
 		assert.equal(recorded.notificationsCreateCalls.length, 1)
 
@@ -652,6 +698,27 @@ describe('BackgroundRemote & registerRemoteHandler / remoteProxy integration', (
 		const toFailedRes = await backgroundRemote.editTaskData(editable.id, { url: failedUrl })
 		assert.deepEqual(toFailedRes, { outcome: 'updated' })
 		assert.equal(editable.data.url, failedUrl)
+	})
+
+	it('applies a history-only override when editing to a downloaded URL with ignoreHistory, but still refuses a live task URL', async () => {
+		const liveUrl = 'https://edit-override.example/live.zip'
+		const doneUrl = 'https://edit-override.example/done.zip'
+		await Task.create({ ...TaskData.default(), url: liveUrl, state: 'paused' })
+		const completedTask = await Task.create({ ...TaskData.default(), url: doneUrl, state: 'paused' })
+		;(completedTask as any).update({ state: 'completed', completedDate: new Date() })
+		completedTask.remove()
+		const editable = await Task.create({ ...TaskData.default(), url: 'https://edit-override.example/editable.zip', state: 'paused' })
+
+		const blocked = await backgroundRemote.editTaskData(editable.id, { url: doneUrl })
+		assert.equal(blocked?.outcome, 'duplicate')
+
+		const overridden = await backgroundRemote.editTaskData(editable.id, { url: doneUrl }, { ignoreHistory: true })
+		assert.deepEqual(overridden, { outcome: 'updated' })
+		assert.equal(editable.data.url, doneUrl)
+
+		const liveRes = await backgroundRemote.editTaskData(editable.id, { url: liveUrl }, { ignoreHistory: true })
+		assert.equal(liveRes?.outcome, 'duplicate')
+		assert.equal(editable.data.url, doneUrl)
 	})
 
 	it('preserves original incoming URLs while matching repeated-? query variants as duplicates when ON (R5, I1–I2, I4–I7)', async () => {
@@ -684,14 +751,14 @@ describe('BackgroundRemote & registerRemoteHandler / remoteProxy integration', (
 			// Subsequent single and triple variants are duplicates
 			assert.deepEqual(await Task.createAdmitted({
 				...TaskData.default(), url: cleanUrl, state: 'paused',
-			}), { outcome: 'duplicate' })
+			}).then(omitReasons), { outcome: 'duplicate' })
 			assert.deepEqual(await Task.createAdmitted({
 				...TaskData.default(), url: tripleUrl, state: 'paused',
-			}), { outcome: 'duplicate' })
+			}).then(omitReasons), { outcome: 'duplicate' })
 
 			// isDuplicateUrl matches repeated-query variants
-			assert.equal(await Task.isDuplicateUrl({ url: cleanUrl }), true)
-			assert.equal(await Task.isDuplicateUrl({ url: compoundedUrl }), true)
+			assert.equal(await isDuplicateUrl({ url: cleanUrl }), true)
+			assert.equal(await isDuplicateUrl({ url: compoundedUrl }), true)
 
 			// Editing another task to the single or compounded URL detects the duplicate
 			const other = await Task.create({
@@ -700,7 +767,7 @@ describe('BackgroundRemote & registerRemoteHandler / remoteProxy integration', (
 				state: 'paused',
 			})
 			const editDup = await backgroundRemote.editTaskData(other.id, { url: cleanUrl })
-			assert.deepEqual(editDup, { outcome: 'duplicate' })
+			assert.equal(editDup?.outcome, 'duplicate')
 			assert.equal(other.data.url, 'https://example.com/dl/2')
 
 			// Editing to a new compounded URL preserves the original URL
@@ -731,20 +798,20 @@ describe('BackgroundRemote & registerRemoteHandler / remoteProxy integration', (
 			const beforeCount = (await DownloadHistory.query({})).total
 			assert.deepEqual(await Task.createAdmitted({
 				...TaskData.default(), url: legacyS, state: 'paused',
-			}), { outcome: 'duplicate' })
+			}).then(omitReasons), { outcome: 'duplicate' })
 			assert.equal((await DownloadHistory.query({})).total, beforeCount)
 
 			// I2 & I6: restored task D paused blocks S on admission, isDuplicateUrl, and editTaskData; URL stays D
 			const restoredD = 'https://restored.example/dl?click=1?click=1'
 			const restoredS = 'https://restored.example/dl?click=1'
 			const restored = await Task.create({
-				...TaskData.default(), url: restoredD, state: 'paused',
-			}, 9200)
+				...TaskData.default(), url: restoredD, state: 'paused', storageAPI: 'SegmentedFile',
+			} as MultithreadedTaskData, 9200)
 			assert.deepEqual(await Task.createAdmitted({
 				...TaskData.default(), url: restoredS, state: 'paused',
-			}), { outcome: 'duplicate' })
-			assert.equal(await Task.isDuplicateUrl({ url: restoredS }), true)
-			assert.deepEqual(await backgroundRemote.editTaskData(other.id, { url: restoredS }), { outcome: 'duplicate' })
+			}).then(omitReasons), { outcome: 'duplicate' })
+			assert.equal(await isDuplicateUrl({ url: restoredS }), true)
+			assert.deepEqual(await backgroundRemote.editTaskData(other.id, { url: restoredS }).then(omitReasons), { outcome: 'duplicate' })
 			assert.equal(restored.data.url, restoredD)
 
 			// I5: failed-only history D admits S
@@ -781,8 +848,8 @@ describe('BackgroundRemote & registerRemoteHandler / remoteProxy integration', (
 			assert.equal(taskT.data.url, tT)
 			await webextEnv.setStorage({ normalizeRepeatedQueryUrls: false })
 			try {
-				assert.equal(await Task.isDuplicateUrl({ url: tD }), false)
-				assert.equal(await Task.isDuplicateUrl({ url: tT }), true)
+				assert.equal(await isDuplicateUrl({ url: tD }), false)
+				assert.equal(await isDuplicateUrl({ url: tT }), true)
 				assert.equal(taskT.data.url, tT)
 			} finally {
 				await webextEnv.setStorage({ normalizeRepeatedQueryUrls: true })
@@ -803,8 +870,8 @@ describe('BackgroundRemote & registerRemoteHandler / remoteProxy integration', (
 			const task = Task.get(created.taskId)!
 			assert.equal(task.data.url, repeated)
 			assert.equal(task.data.submittedUrl, repeated)
-			assert.equal(await Task.isDuplicateUrl({ url: repeated }), true)
-			assert.equal(await Task.isDuplicateUrl({ url: single }), false)
+			assert.equal(await isDuplicateUrl({ url: repeated }), true)
+			assert.equal(await isDuplicateUrl({ url: single }), false)
 			await DownloadHistory.flushPendingWrites()
 			const history = await backgroundRemote.queryDownloadHistory({})
 			assert.ok(history)
@@ -816,7 +883,7 @@ describe('BackgroundRemote & registerRemoteHandler / remoteProxy integration', (
 
 			// I3: switching ON matches the record written while OFF
 			await webextEnv.setStorage({ normalizeRepeatedQueryUrls: true })
-			assert.equal(await Task.isDuplicateUrl({ url: single }), true)
+			assert.equal(await isDuplicateUrl({ url: single }), true)
 			await webextEnv.setStorage({ normalizeRepeatedQueryUrls: false })
 
 			const edited = 'https://example.com/dl/2?submit=1?submit=1'

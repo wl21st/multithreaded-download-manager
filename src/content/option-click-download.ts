@@ -10,22 +10,34 @@
 	let optionClickChanged = false
 	let plainClickChanged = false
 
-	function showFeedback(outcome: unknown, x: number, y: number) {
+	function readOptionClickReply(reply: unknown): { outcome?: string; reasons: string[] } {
+		const fields = typeof reply === 'object' && reply !== null ? reply : {}
+		const outcome = 'outcome' in fields && typeof fields.outcome === 'string' ? fields.outcome : undefined
+		const reasons = 'reasons' in fields && Array.isArray(fields.reasons) ? fields.reasons.map(String) : []
+		return { outcome, reasons }
+	}
+
+	function showFeedback(reply: unknown, x: number, y: number) {
 		if (!feedback) {
 			feedback = document.createElement('div')
 			feedback.setAttribute('role', 'status')
 			feedback.dataset.mdmDownloadStatus = ''
 			feedback.style.cssText = `all: initial; position: fixed; z-index: 2147483647;
 				box-sizing: border-box; max-width: 320px; max-width: min(320px, calc(100vw - 16px));
-				padding: 7px 10px; border-radius: 6px; overflow-wrap: anywhere;
+				padding: 7px 10px; border-radius: 6px; overflow-wrap: anywhere; white-space: pre-line;
 				background: #25252b; color: #fff; font: 13px/1.4 system-ui, sans-serif;
 				box-shadow: 0 2px 10px #0005; pointer-events: none;`
 			document.documentElement.append(feedback)
 		}
-		const key = outcome === 'task-created-history-override' ? 'optionClickDownloadOverrideAdded' :
-			outcome === 'task-created' ? 'optionClickDownloadAdded' :
-				outcome === 'task-duplicate' ? 'optionClickDownloadDuplicate' : 'optionClickDownloadFailed'
-		feedback.textContent = browser.i18n.getMessage(key)
+		const { outcome, reasons } = readOptionClickReply(reply)
+		feedback.textContent = outcome === 'task-duplicate' ? [
+			browser.i18n.getMessage('optionClickDownloadDuplicate'),
+			...reasons,
+			browser.i18n.getMessage('duplicateSkipReview'),
+		].join('\n') : browser.i18n.getMessage(
+			outcome === 'task-created-history-override' ? 'optionClickDownloadOverrideAdded' :
+				outcome === 'task-created' ? 'optionClickDownloadAdded' : 'optionClickDownloadFailed'
+		)
 		feedback.style.left = '8px'
 		feedback.style.top = '8px'
 		const { offsetWidth, offsetHeight } = feedback
@@ -82,16 +94,16 @@
 		event.preventDefault()
 		hrefGuard?.restoreIfMutated(link, 'click-shortcut')
 		const sequence = ++clickSequence
-		let outcome: unknown
+		let reply: unknown
 		try {
 			const message = ignoreHistory
 				? { type: 'option-click-download', action, url: url.href, ignoreHistory: true }
 				: { type: 'option-click-download', action, url: url.href }
-			outcome = await browser.runtime.sendMessage(message)
+			reply = await browser.runtime.sendMessage(message)
 		} catch { /* Report the rejected message as a failed submission. */ }
 		if (sequence !== clickSequence) return
-		if (action === 'options' && outcome === 'options-dialog') return
-		showFeedback(outcome, event.clientX, event.clientY)
+		if (action === 'options' && readOptionClickReply(reply).outcome === 'options-dialog') return
+		showFeedback(reply, event.clientX, event.clientY)
 	}
 
 	function queueClickHandler(event: MouseEvent) {

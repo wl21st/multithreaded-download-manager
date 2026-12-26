@@ -88,7 +88,7 @@ describe('src/history/history.ts controller', () => {
 			byId.set(id, el)
 			return el
 		}
-		make('history-search', 'input')
+		const searchInput = make('history-search', 'input')
 		const statusSelect = make('history-status-filter', 'select')
 		statusSelect.value = 'all'
 		const sourceSelect = make('history-source-filter', 'select')
@@ -168,7 +168,7 @@ describe('src/history/history.ts controller', () => {
 					exportedFilename = filename
 					exportedCsv = csvText
 				},
-				searchDebounceMs: 0,
+				searchDebounceMs: 20,
 			})
 
 			assert.equal(tableBody.children.length, 2)
@@ -198,6 +198,17 @@ describe('src/history/history.ts controller', () => {
 			].join('\n')
 			await controller.importCsvText(importCsv)
 			assert.equal(banner.textContent, 'Import complete: 1 imported, 1 skipped duplicate(s), 1 invalid.')
+
+			// The old result must not be usable while the new search is still debouncing.
+			const previousExport = exportedCsv
+			confirmAnswer = false
+			searchInput.value = 'a-failed.zip'
+			await searchInput.dispatch('input')
+			await deleteFilteredBtn.dispatch('click')
+			await controller.exportFiltered()
+			assert.deepEqual(confirmMessages, [])
+			assert.equal(exportedCsv, previousExport)
+			searchInput.value = ''
 
 			// Delete filtered (failed only) respects confirmation cancel then accept
 			duplicatesSelect.value = 'all'

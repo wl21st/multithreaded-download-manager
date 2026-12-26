@@ -156,6 +156,7 @@ chooseDestinationFolderBtn.addEventListener('click', async () => {
 function formatQueueLimitError(reason: QueueLimitValidationReason, host?: string) {
 	if (reason === 'invalid-hostname') return M.queueLimitInvalidHostname
 	if (reason === 'duplicate-hostname') return M('queueLimitDuplicateHostname', host || '')
+	if (reason === 'save-failed') return M.queueLimitSaveFailed
 	return M.queueLimitInvalidNumber
 }
 
@@ -188,7 +189,7 @@ function renderHostLimitRules() {
 	const { hostRules } = queueLimitController.getState()
 	hostLimitsList.innerHTML = ''
 	hostLimitsEmpty.hidden = hostRules.length > 0
-	for (const [index, rule] of hostRules.entries()) {
+	for (const rule of hostRules) {
 		const rowFrag = importTemplate('host-limit-item-template')
 		const row = rowFrag.querySelector('.host-limit-row') as HTMLElement
 		const hostInput = row.querySelector('.host-limit-row-host') as HTMLInputElement
@@ -200,8 +201,14 @@ function renderHostLimitRules() {
 
 		const saveEdit = async () => {
 			clearQueueLimitError(hostLimitsError, hostInput, limitInput)
-			const res = await queueLimitController.editHostRule(index, hostInput.value, limitInput.value)
+			const res = await queueLimitController.editHostRule(rule.host, hostInput.value, limitInput.value)
+			if (!row.isConnected) return
 			if (!res.ok) {
+				if (res.reason === 'save-failed') {
+					renderHostLimitRules()
+					showQueueLimitError(hostLimitsError, formatQueueLimitError(res.reason))
+					return
+				}
 				const badInput = res.field === 'limit' ? limitInput : hostInput
 				showQueueLimitError(hostLimitsError, formatQueueLimitError(res.reason, res.host), badInput)
 				return
@@ -212,8 +219,14 @@ function renderHostLimitRules() {
 		limitInput.addEventListener('change', () => { void saveEdit() })
 		removeBtn.addEventListener('click', async () => {
 			clearQueueLimitError(hostLimitsError, hostLimitHostInput, hostLimitValueInput)
-			await queueLimitController.removeHostRule(index)
-			renderHostLimitRules()
+			removeBtn.disabled = true
+			try {
+				const result = await queueLimitController.removeHostRule(rule.host)
+				if (result.ok) renderHostLimitRules()
+				else if (result.reason === 'save-failed') showQueueLimitError(hostLimitsError, formatQueueLimitError(result.reason))
+			} finally {
+				removeBtn.disabled = false
+			}
 		})
 		hostLimitsList.append(rowFrag)
 	}
@@ -228,6 +241,11 @@ simultaneousTasksInput.addEventListener('change', async () => {
 	clearQueueLimitError(simultaneousTasksError, simultaneousTasksInput)
 	const res = await queueLimitController.updateGlobalLimit(simultaneousTasksInput.value)
 	if (!res.ok) {
+		if (res.reason === 'save-failed') {
+			simultaneousTasksInput.value = String(queueLimitController.getState().globalLimit)
+			showQueueLimitError(simultaneousTasksError, formatQueueLimitError(res.reason))
+			return
+		}
 		showQueueLimitError(simultaneousTasksError, formatQueueLimitError(res.reason), simultaneousTasksInput)
 		return
 	}
@@ -238,6 +256,10 @@ async function handleAddHostLimit() {
 	clearQueueLimitError(hostLimitsError, hostLimitHostInput, hostLimitValueInput)
 	const res = await queueLimitController.addHostRule(hostLimitHostInput.value, hostLimitValueInput.value)
 	if (!res.ok) {
+		if (res.reason === 'save-failed') {
+			showQueueLimitError(hostLimitsError, formatQueueLimitError(res.reason))
+			return
+		}
 		const badInput = res.field === 'limit' ? hostLimitValueInput : hostLimitHostInput
 		showQueueLimitError(hostLimitsError, formatQueueLimitError(res.reason, res.host), badInput)
 		return

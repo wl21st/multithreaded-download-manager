@@ -168,11 +168,10 @@ export function populateExistingTaskForm(
 			if (input.dataset.key !== 'filenameTemplate') input.readOnly = true
 	}
 	if (TaskData.isEditable(data)) {
-		taskForm.submitData = async (_dataList, formObj) => {
-			const result = await backgroundRemote.editTaskData(taskId, formObj)
-			if (result?.outcome === 'duplicate') {
-				return [{ outcome: 'failed', error: M('duplicateUrlsSkipped', 1) }]
-			}
+		taskForm.duplicateOverrideMessage = 'duplicateApplyAnyway'
+		taskForm.submitData = async (_dataList, formObj, admissionOptions) => {
+			const result = await backgroundRemote.editTaskData(taskId, formObj, admissionOptions)
+			if (result?.outcome === 'duplicate' || result?.outcome === 'failed') return [result]
 			return []
 		}
 		updateSuggestions({

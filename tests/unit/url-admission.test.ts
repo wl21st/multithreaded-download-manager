@@ -6,7 +6,13 @@ import {
 	PersistentHistorySource,
 	TransientTaskRecord,
 	UrlAdmissionCandidate,
+	UrlAdmissionDecision,
+	UrlAdmissionOptions,
+	AdmissionFacts,
+	AdmissionPolicy,
+	admissionOptionsFor,
 } from '../../src/common/url-admission.js'
+import type { DuplicateReason } from '../../src/common/task-data.js'
 
 function createInMemoryGuard(options: {
 	tasks?: TransientTaskRecord[]
@@ -20,25 +26,23 @@ function createInMemoryGuard(options: {
 	const historyLookups: { keys: readonly string[]; excludeHistoryId?: number; normalized?: boolean }[] = []
 
 	const historySource: PersistentHistorySource = {
-		async findBlockingStatus(urlKeys, lookupOpts) {
+		async findBlockingMatches(urlKeys, lookupOpts) {
 			historyLookups.push({
 				keys: [...urlKeys],
 				excludeHistoryId: lookupOpts?.excludeHistoryId,
 				normalized: lookupOpts?.normalized,
 			})
 			if (options.throwOnHistory) throw options.throwOnHistory
-			const priority: HistoryRecordStatus[] = ['downloaded', 'queued', 'downloading', 'paused', 'failed']
-			for (const status of priority) {
-				for (const key of urlKeys) {
-					const rows = history.get(key) ?? []
-					const match = rows.find(row =>
-						row.status === status &&
-						(lookupOpts?.excludeHistoryId === undefined || row.id !== lookupOpts.excludeHistoryId),
-					)
-					if (match) return match.status
+			const statuses = new Set<HistoryRecordStatus>()
+			const downloadedKeys = new Set<string>()
+			for (const key of urlKeys) {
+				for (const row of history.get(key) ?? []) {
+					if (lookupOpts?.excludeHistoryId !== undefined && row.id === lookupOpts.excludeHistoryId) continue
+					statuses.add(row.status)
+					if (row.status === 'downloaded') downloadedKeys.add(key)
 				}
 			}
-			return undefined
+			return { statuses: [...statuses], downloadedKeys: [...downloadedKeys] }
 		},
 	}
 
@@ -53,6 +57,27 @@ function createInMemoryGuard(options: {
 }
 
 describe('src/common/url-admission.ts (DuplicateUrlGuard standalone)', () => {
+	it('lists every distinct matching transient task state', async () => {
+		const url = 'https://example.com/progress.zip'
+		const cases: { states: TransientTaskRecord['state'][]; expected: TransientTaskRecord['state'][] }[] = [
+			{ states: ['queued'], expected: ['queued'] },
+			{ states: ['downloading'], expected: ['downloading'] },
+			{ states: ['saving'], expected: ['saving'] },
+			{ states: ['paused'], expected: ['paused'] },
+			{ states: ['queued', 'downloading'], expected: ['queued', 'downloading'] },
+			{ states: ['saving', 'paused', 'queued', 'paused'], expected: ['queued', 'paused', 'saving'] },
+		]
+		for (const { states, expected } of cases) {
+			const tasks: TransientTaskRecord[] = states.map((state, index) => ({ id: index + 1, url, state }))
+			const { guard } = createInMemoryGuard({ tasks })
+			const decision = await guard.checkCandidate({ url })
+			assert.equal(decision.allowed, false)
+			if (!decision.allowed) {
+				assert.deepEqual(decision.reasons, expected.map(state => ({ kind: 'task', state })))
+			}
+		}
+	})
+
 	it('blocks queued, downloading, saving, and paused transient tasks even with ignoreHistory, but admits failed tasks', async () => {
 		const blockingStates = ['queued', 'downloading', 'saving', 'paused'] as const
 		for (const state of blockingStates) {
@@ -63,12 +88,12 @@ describe('src/common/url-admission.ts (DuplicateUrlGuard standalone)', () => {
 
 			const normal = await guard.checkCandidate({ url })
 			assert.equal(normal.allowed, false)
-			if (!normal.allowed) assert.equal(normal.reason, 'transient-active')
+			if (!normal.allowed) assert.deepEqual(normal.reasons, [{ kind: 'task', state }])
 
 			const overridden = await guard.checkCandidate({ url }, { ignoreHistory: true })
 			assert.equal(overridden.allowed, false)
-			if (!overridden.allowed) assert.equal(overridden.reason, 'transient-active')
-			assert.equal(historyLookups.length, 0)
+			if (!overridden.allowed) assert.deepEqual(overridden.reasons, [{ kind: 'task', state }])
+			assert.equal(historyLookups.length, 2)
 		}
 
 		const { guard: failedGuard } = createInMemoryGuard({
@@ -90,8 +115,7 @@ describe('src/common/url-admission.ts (DuplicateUrlGuard standalone)', () => {
 			const blocked = await guard.checkCandidate({ url })
 			assert.equal(blocked.allowed, false)
 			if (!blocked.allowed) {
-				assert.equal(blocked.reason, 'history')
-				assert.equal(blocked.historyStatus, status)
+				assert.deepEqual(blocked.reasons, [{ kind: 'history', status }])
 			}
 
 			const overridden = await guard.checkCandidate({ url }, { ignoreHistory: true })
@@ -186,7 +210,7 @@ describe('src/common/url-admission.ts (DuplicateUrlGuard standalone)', () => {
 		let createdCount = 0
 		type BatchOutcome =
 			| { outcome: 'created'; id: number }
-			| { outcome: 'duplicate'; reason: string }
+			| { outcome: 'duplicate'; reasons: DuplicateReason[] }
 			| { outcome: 'failed'; error: string }
 		const batchPromise = guard.admitBatch<UrlAdmissionCandidate, BatchOutcome>(items, {
 			create: async (item) => {
@@ -200,7 +224,7 @@ describe('src/common/url-admission.ts (DuplicateUrlGuard standalone)', () => {
 				tasks.push({ id, ...item, state: 'queued' })
 				return { outcome: 'created', id }
 			},
-			onDuplicate: (_item, decision) => ({ outcome: 'duplicate', reason: decision.reason }),
+			onDuplicate: (_item, decision) => ({ outcome: 'duplicate', reasons: decision.reasons }),
 			onError: (_item, error) => ({ outcome: 'failed', error: String(error) }),
 		})
 
@@ -209,8 +233,8 @@ describe('src/common/url-admission.ts (DuplicateUrlGuard standalone)', () => {
 		const results = await batchPromise
 		assert.deepEqual(results, [
 			{ outcome: 'created', id: 1 },
-			{ outcome: 'duplicate', reason: 'in-flight' },
-			{ outcome: 'duplicate', reason: 'in-flight' },
+			{ outcome: 'duplicate', reasons: [{ kind: 'in-flight' }] },
+			{ outcome: 'duplicate', reasons: [{ kind: 'in-flight' }] },
 			{ outcome: 'created', id: 2 },
 		])
 		// Reservations are released after completion
@@ -230,7 +254,7 @@ describe('src/common/url-admission.ts (DuplicateUrlGuard standalone)', () => {
 		})
 		const blocked = await unpersistedGuard.checkCandidate({ url: 'https://cdn.example/done.bin' })
 		assert.equal(blocked.allowed, false)
-		if (!blocked.allowed) assert.equal(blocked.reason, 'completed-unpersisted')
+		if (!blocked.allowed) assert.deepEqual(blocked.reasons, [{ kind: 'retained-completion' }])
 
 		// Persisted completed task whose history row was deleted is eligible again
 		const { guard: deletedHistoryGuard } = createInMemoryGuard({
@@ -259,7 +283,7 @@ describe('src/common/url-admission.ts (DuplicateUrlGuard standalone)', () => {
 		})
 		const fallbackBlocked = await errorGuard.checkCandidate({ url: 'https://cdn.example/fallback.bin' })
 		assert.equal(fallbackBlocked.allowed, false)
-		if (!fallbackBlocked.allowed) assert.equal(fallbackBlocked.reason, 'completed-fallback')
+		if (!fallbackBlocked.allowed) assert.deepEqual(fallbackBlocked.reasons, [{ kind: 'retained-completion' }])
 		assert.equal(errors.length, 1)
 
 		// Non-matching URL is still admitted when history throws
@@ -301,7 +325,7 @@ describe('src/common/url-admission.ts (DuplicateUrlGuard standalone)', () => {
 			{ excludeTaskId: 1, excludeHistoryId: 101 },
 		)
 		assert.equal(collideHistory.allowed, false)
-		if (!collideHistory.allowed) assert.equal(collideHistory.reason, 'history')
+		if (!collideHistory.allowed) assert.deepEqual(collideHistory.reasons, [{ kind: 'history', status: 'downloaded' }])
 	})
 
 	it('normalizes repeated-query keys symmetrically when enabled and keeps raw keys when disabled (G1–G9)', async () => {
@@ -317,7 +341,7 @@ describe('src/common/url-admission.ts (DuplicateUrlGuard standalone)', () => {
 			})
 			const res = await guard.checkCandidate({ url: S })
 			assert.equal(res.allowed, false)
-			if (!res.allowed) assert.equal(res.reason, 'transient-active')
+			if (!res.allowed) assert.deepEqual(res.reasons, [{ kind: 'task', state: 'queued' }])
 		}
 
 		// G2: stored active S, incoming T, ON -> blocks
@@ -328,7 +352,7 @@ describe('src/common/url-admission.ts (DuplicateUrlGuard standalone)', () => {
 			})
 			const res = await guard.checkCandidate({ url: T })
 			assert.equal(res.allowed, false)
-			if (!res.allowed) assert.equal(res.reason, 'transient-active')
+			if (!res.allowed) assert.deepEqual(res.reasons, [{ kind: 'task', state: 'downloading' }])
 		}
 
 		// G3 & G4: stored active D, OFF -> S admitted, D blocked
@@ -340,7 +364,7 @@ describe('src/common/url-admission.ts (DuplicateUrlGuard standalone)', () => {
 			assert.equal((await guard.checkCandidate({ url: S })).allowed, true)
 			const res = await guard.checkCandidate({ url: D })
 			assert.equal(res.allowed, false)
-			if (!res.allowed) assert.equal(res.reason, 'transient-active')
+			if (!res.allowed) assert.deepEqual(res.reasons, [{ kind: 'task', state: 'paused' }])
 		}
 
 		// G5: in-flight D vs concurrent S, ON -> second is in-flight duplicate
@@ -355,7 +379,7 @@ describe('src/common/url-admission.ts (DuplicateUrlGuard standalone)', () => {
 						await gate
 						return 'created' as const
 					},
-					onDuplicate: (_item, decision) => decision.reason,
+					onDuplicate: (_item, decision) => decision.reasons[0].kind,
 					onError: () => 'error' as const,
 				},
 			)
@@ -373,7 +397,7 @@ describe('src/common/url-admission.ts (DuplicateUrlGuard standalone)', () => {
 			})
 			const res = await guard.checkCandidate({ url: S })
 			assert.equal(res.allowed, false)
-			if (!res.allowed) assert.equal(res.reason, 'completed-fallback')
+			if (!res.allowed) assert.deepEqual(res.reasons, [{ kind: 'retained-completion' }])
 		}
 
 		// G7 & G8: findBlockingStatus receives { normalized: true/false } and toggling takes effect immediately
@@ -408,5 +432,270 @@ describe('src/common/url-admission.ts (DuplicateUrlGuard standalone)', () => {
 			})
 			assert.equal((await guard.checkCandidate({ url: S }, { excludeTaskId: 42 })).allowed, true)
 		}
+	})
+
+	it('lists a live task together with every matching history status', async () => {
+		const url = 'https://example.com/multi.zip'
+		const { guard } = createInMemoryGuard({
+			tasks: [{ id: 1, url, state: 'paused' }],
+			history: new Map([[url, [{ id: 10, status: 'downloaded' }, { id: 11, status: 'queued' }]]]),
+		})
+		const decision = await guard.checkCandidate({ url })
+		assert.equal(decision.allowed, false)
+		if (!decision.allowed) {
+			assert.deepEqual(decision.reasons, [
+				{ kind: 'task', state: 'paused' },
+				{ kind: 'history', status: 'downloaded' },
+				{ kind: 'history', status: 'queued' },
+			])
+		}
+	})
+
+	it('still reports a retained task when history cannot be read, without claiming a history match', async () => {
+		const url = 'https://example.com/unavailable.zip'
+		const errors: unknown[] = []
+		const { guard } = createInMemoryGuard({
+			tasks: [{ id: 1, url, state: 'downloading' }],
+			throwOnHistory: new Error('IDB down'),
+			onHistoryError: error => errors.push(error),
+		})
+		const decision = await guard.checkCandidate({ url })
+		assert.equal(decision.allowed, false)
+		if (!decision.allowed) assert.deepEqual(decision.reasons, [{ kind: 'task', state: 'downloading' }])
+		assert.equal(errors.length, 1)
+	})
+
+	it('omits history reasons for a history-only override while keeping live task blockers', async () => {
+		const url = 'https://example.com/history-only.zip'
+		const { guard } = createInMemoryGuard({
+			tasks: [{ id: 1, url, state: 'queued' }],
+			history: new Map([[url, [{ id: 10, status: 'paused' }]]]),
+		})
+		const decision = await guard.checkCandidate({ url }, { ignoreHistory: true })
+		assert.equal(decision.allowed, false)
+		if (!decision.allowed) assert.deepEqual(decision.reasons, [{ kind: 'task', state: 'queued' }])
+	})
+
+	it('admits an explicitly overridden entry past live tasks and history, and reports the bypass', async () => {
+		const url = 'https://example.com/override.zip'
+		const { guard, tasks } = createInMemoryGuard({
+			tasks: [{ id: 1, url, state: 'paused' }],
+			history: new Map([[url, [{ id: 10, status: 'downloaded' }]]]),
+		})
+		const decision = await guard.checkCandidate({ url }, { overrideDuplicates: true })
+		assert.equal(decision.allowed, true)
+		if (decision.allowed) assert.equal(decision.historyOverridden, false)
+		assert.equal(tasks[0].state, 'paused')
+	})
+
+	it('rejects a multi-entry override before creating or reserving any entries', async () => {
+		const { guard } = createInMemoryGuard()
+		const items: UrlAdmissionCandidate[] = [
+			{ url: 'https://cdn.example/claimed.bin' },
+			{ url: 'https://cdn.example/other.bin' },
+		]
+		const results = await guard.admitBatch<UrlAdmissionCandidate, string>(items, {
+			create: async () => assert.fail('A batch override must not create any entries'),
+			onDuplicate: () => assert.fail('A batch override is an invalid request'),
+			onError: (_item, error) => {
+				assert.match(String(error), /exactly one entry/)
+				return 'error'
+			},
+		}, { overrideDuplicates: true })
+		assert.deepEqual(results, ['error', 'error'])
+		for (const item of items) assert.equal(guard.hasTransientConflict(item), false)
+	})
+
+	it('does not use a downloaded record for one alias to confirm a different completion', async () => {
+		const submittedUrl = 'https://origin.example/file.zip'
+		const url = 'https://cdn.example/file.zip'
+		const { guard, history } = createInMemoryGuard({
+			tasks: [{ id: 1, url, state: 'completed', historyUnpersisted: true }],
+			history: new Map([[submittedUrl, [{ id: 10, status: 'downloaded' }]]]),
+		})
+		const candidate = { url, submittedUrl }
+		const unconfirmed = await guard.checkCandidate(candidate)
+		assert.deepEqual(unconfirmed.allowed ? [] : unconfirmed.reasons, [
+			{ kind: 'history', status: 'downloaded' }, { kind: 'retained-completion' },
+		])
+
+		history.set(url, [{ id: 20, status: 'downloaded' }])
+		const confirmed = await guard.checkCandidate(candidate)
+		assert.deepEqual(confirmed.allowed ? [] : confirmed.reasons, [{ kind: 'history', status: 'downloaded' }])
+	})
+
+	it('keeps an overriding entry reserved while it creates after the claim it collided with releases', async () => {
+		const { guard } = createInMemoryGuard()
+		const url = 'https://cdn.example/gap.bin'
+		let failFirst!: () => void
+		const firstGate = new Promise<void>(resolve => { failFirst = resolve })
+		let releaseOverride!: () => void
+		const overrideGate = new Promise<void>(resolve => { releaseOverride = resolve })
+		const handlers = {
+			onDuplicate: (_item: UrlAdmissionCandidate, decision: Extract<UrlAdmissionDecision, { allowed: false }>) =>
+				decision.reasons.map(reason => reason.kind).join(','),
+			onError: () => 'error',
+		}
+
+		const ordinary = guard.admitBatch<UrlAdmissionCandidate, string>([{ url }], {
+			...handlers,
+			create: async () => {
+				await firstGate
+				throw new Error('creation failed')
+			},
+		})
+		await new Promise(r => setTimeout(r, 0))
+		const override = guard.admitBatch<UrlAdmissionCandidate, string>([{ url }], {
+			...handlers,
+			create: async () => {
+				await overrideGate
+				return 'created'
+			},
+		}, { overrideDuplicates: true })
+		await new Promise(r => setTimeout(r, 0))
+
+		failFirst()
+		assert.deepEqual(await ordinary, ['error'])
+		await new Promise(r => setTimeout(r, 0))
+		assert.equal(guard.hasTransientConflict({ url }), true)
+		assert.deepEqual(await guard.admitBatch<UrlAdmissionCandidate, string>([{ url }], {
+			...handlers,
+			create: async () => 'created',
+		}), ['in-flight'])
+
+		releaseOverride()
+		assert.deepEqual(await override, ['created'])
+		assert.equal(guard.hasTransientConflict({ url }), false)
+	})
+})
+
+describe('AdmissionPolicy (stateless, reused across decisions)', () => {
+	const policy = new AdmissionPolicy()
+	const facts = (f: Partial<AdmissionFacts> = {}): AdmissionFacts => ({
+		states: [], inFlight: false, statuses: [], completionUnconfirmed: false, ...f,
+	})
+	const decide = (f: Partial<AdmissionFacts>, options?: UrlAdmissionOptions) =>
+		policy.decide({ keys: ['k'], facts: facts(f), options })
+	const paused: DuplicateReason = { kind: 'task', state: 'paused' }
+	const inFlight: DuplicateReason = { kind: 'in-flight' }
+	const downloaded: DuplicateReason = { kind: 'history', status: 'downloaded' }
+	const retained: DuplicateReason = { kind: 'retained-completion' }
+
+	it('allows a candidate with no matching facts and no override flag', () => {
+		assert.deepEqual(decide({}), { allowed: true, keys: ['k'], historyOverridden: false })
+	})
+
+	const cases: Array<{
+		name: string
+		facts: Partial<AdmissionFacts>
+		options?: UrlAdmissionOptions
+		allowed: boolean
+		blocking?: DuplicateReason[]
+		historyOverridden?: boolean
+	}> = [
+		{ name: 'blocks a live task with no options', facts: { states: ['paused'] }, allowed: false, blocking: [paused] },
+		{ name: 'blocks in-flight with no options', facts: { inFlight: true }, allowed: false, blocking: [inFlight] },
+		{ name: 'blocks history with no options', facts: { statuses: ['downloaded'] }, allowed: false, blocking: [downloaded] },
+		{
+			name: 'ignoreHistory bypasses history and reports the override',
+			facts: { statuses: ['downloaded'] }, options: { ignoreHistory: true }, allowed: true, historyOverridden: true,
+		},
+		{
+			name: 'ignoreHistory bypasses retained completion and reports the override',
+			facts: { completionUnconfirmed: true }, options: { ignoreHistory: true }, allowed: true, historyOverridden: true,
+		},
+		{
+			name: 'ignoreHistory never bypasses a live task',
+			facts: { states: ['paused'] }, options: { ignoreHistory: true }, allowed: false, blocking: [paused],
+		},
+		{
+			name: 'ignoreHistory never bypasses in-flight',
+			facts: { inFlight: true }, options: { ignoreHistory: true }, allowed: false, blocking: [inFlight],
+		},
+		{
+			name: 'ignoreHistory keeps only the live task as a blocker in a mixed set',
+			facts: { states: ['paused'], statuses: ['downloaded'], completionUnconfirmed: true },
+			options: { ignoreHistory: true }, allowed: false, blocking: [paused],
+		},
+		{
+			name: 'overrideDuplicates bypasses a live task without reporting a history override',
+			facts: { states: ['paused'] }, options: { overrideDuplicates: true }, allowed: true, historyOverridden: false,
+		},
+		{
+			name: 'overrideDuplicates bypasses in-flight',
+			facts: { inFlight: true }, options: { overrideDuplicates: true }, allowed: true, historyOverridden: false,
+		},
+		{
+			name: 'overrideDuplicates bypasses every fact at once',
+			facts: { states: ['paused'], inFlight: true, statuses: ['downloaded'], completionUnconfirmed: true },
+			options: { overrideDuplicates: true }, allowed: true, historyOverridden: false,
+		},
+		{
+			name: 'overrideDuplicates wins over ignoreHistory and reports no history override',
+			facts: { statuses: ['downloaded'] }, options: { ignoreHistory: true, overrideDuplicates: true },
+			allowed: true, historyOverridden: false,
+		},
+		{
+			name: 'false flags behave like no options',
+			facts: { states: ['paused'] }, options: { ignoreHistory: false, overrideDuplicates: false },
+			allowed: false, blocking: [paused],
+		},
+	]
+	for (const c of cases) {
+		it(c.name, () => {
+			const decision = decide(c.facts, c.options)
+			assert.equal(decision.allowed, c.allowed)
+			assert.deepEqual(decision.keys, ['k'])
+			if (decision.allowed) {
+				assert.equal(decision.historyOverridden, c.historyOverridden ?? false)
+			} else {
+				assert.deepEqual(decision.reasons, c.blocking)
+			}
+		})
+	}
+
+	it('lists live task states in display order and appends in-flight last', () => {
+		const decision = decide({ states: ['saving', 'paused', 'queued'], inFlight: true })
+		assert.deepEqual(decision.allowed ? [] : decision.reasons, [
+			{ kind: 'task', state: 'queued' },
+			{ kind: 'task', state: 'paused' },
+			{ kind: 'task', state: 'saving' },
+			{ kind: 'in-flight' },
+		])
+	})
+
+	it('lists history statuses in display order and ignores statuses outside the blocking set', () => {
+		const decision = decide({ statuses: ['paused', 'downloaded', 'queued', 'failed'] })
+		assert.deepEqual(decision.allowed ? [] : decision.reasons, [
+			{ kind: 'history', status: 'downloaded' },
+			{ kind: 'history', status: 'queued' },
+			{ kind: 'history', status: 'paused' },
+		])
+		assert.equal(decide({ statuses: ['failed'] }).allowed, true)
+	})
+
+	it('reports an unconfirmed completion alongside a separate downloaded record', () => {
+		const unconfirmed = decide({ completionUnconfirmed: true })
+		assert.deepEqual(unconfirmed.allowed ? [] : unconfirmed.reasons, [retained])
+		const mixed = decide({ statuses: ['downloaded'], completionUnconfirmed: true })
+		assert.deepEqual(mixed.allowed ? [] : mixed.reasons, [downloaded, retained])
+		assert.equal(decide({ completionUnconfirmed: false }).allowed, true)
+	})
+
+	it('gives the same answer for a candidate regardless of earlier decisions on the same instance', () => {
+		const first = decide({ states: ['paused'] }, { ignoreHistory: true })
+		decide({ inFlight: true })
+		decide({ statuses: ['downloaded'] }, { overrideDuplicates: true })
+		assert.deepEqual(decide({ states: ['paused'] }, { ignoreHistory: true }), first)
+	})
+})
+
+describe('admission option helpers', () => {
+	it('keeps admission options only when one of them changes admission', () => {
+		assert.equal(admissionOptionsFor(undefined), undefined)
+		assert.equal(admissionOptionsFor({}), undefined)
+		assert.equal(admissionOptionsFor({ ignoreHistory: false, overrideDuplicates: false }), undefined)
+		assert.deepEqual(admissionOptionsFor({ ignoreHistory: true }), { ignoreHistory: true })
+		assert.deepEqual(admissionOptionsFor({ overrideDuplicates: true }), { overrideDuplicates: true })
 	})
 })

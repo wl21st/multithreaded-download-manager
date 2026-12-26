@@ -6,7 +6,7 @@ import * as vm from 'node:vm'
 import { fileURLToPath } from 'node:url'
 import { webextEnv } from '../helpers/webext-env.js'
 import { handleWebpageMenuAction, buildOptionsDialogUrl } from '../../src/background/webpage-menu.js'
-import { setupOptionClickDownload } from '../../src/background/option-click-download.js'
+import { setupOptionClickDownload, toOptionClickReply } from '../../src/background/option-click-download.js'
 
 describe('Option+Shift+Click history override (content & background)', () => {
 	let origSendMessage: any
@@ -75,7 +75,7 @@ describe('Option+Shift+Click history override (content & background)', () => {
 				sendMessage: async (msg: any) => {
 					sentMessages.push(msg)
 					if (options?.sendMessage) return options.sendMessage(msg)
-					return msg.action === 'options' ? 'options-dialog' : 'task-created-history-override'
+					return { outcome: msg.action === 'options' ? 'options-dialog' : 'task-created-history-override' }
 				},
 			},
 		}
@@ -226,6 +226,25 @@ describe('Option+Shift+Click history override (content & background)', () => {
 		assert.equal(override.feedbackText, 'optionClickDownloadOverrideAdded')
 	})
 
+	it('renders every exact duplicate reason and the review hint on direct-click feedback', async () => {
+		const { dispatchClick } = await loadContentScript(
+			{ plainClickDownload: true, optionClickDownload: false },
+			{
+				sendMessage: async () => ({
+					outcome: 'task-duplicate',
+					reasons: ['Paused in the download list', 'Downloaded earlier'],
+				}),
+			},
+		)
+		const result = await dispatchClick({ href: 'https://cdn.example/dup.zip' })
+		assert.equal(result.feedbackText, [
+			'optionClickDownloadDuplicate',
+			'Paused in the download list',
+			'Downloaded earlier',
+			'duplicateSkipReview',
+		].join('\n'))
+	})
+
 	it('opens options dialog with ignoreHistory=1 on Option+Shift+Click in option-click-only mode', async () => {
 		const { sentMessages, dispatchClick } = await loadContentScript({
 			plainClickDownload: false,
@@ -298,9 +317,13 @@ describe('Option+Shift+Click history override (content & background)', () => {
 	})
 
 	it('restores click-mutated href on repeat plain-clicks, rapid double-click, mousedown mutations, and Option shortcuts', async () => {
-		const pendingResolvers: Array<(v: string) => void> = []
+		const pendingResolvers: Array<(v: unknown) => void> = []
 		const resolveAll = (value: string) => {
-			while (pendingResolvers.length) pendingResolvers.shift()!(value)
+			while (pendingResolvers.length) pendingResolvers.shift()!(
+				value === 'task-duplicate'
+					? { outcome: value, reasons: ['Already queued'] }
+					: { outcome: value },
+			)
 		}
 		const { MockElement, sentMessages, warnings, docListeners, dispatchMouseDown, dispatchClick, updateStorage } =
 			await loadContentScript(
@@ -370,5 +393,24 @@ describe('Option+Shift+Click history override (content & background)', () => {
 		assert.equal((docListeners.get('pointerdown') ?? []).length, 0)
 		assert.equal((docListeners.get('mousedown') ?? []).length, 0)
 		assert.equal((docListeners.get('click') ?? []).length, 0)
+	})
+})
+
+describe('toOptionClickReply', () => {
+	it('keeps the exact reasons only for duplicate outcomes', () => {
+		assert.deepEqual(toOptionClickReply({ outcome: 'task-duplicate', reasons: ['Paused in the download list'] }), {
+			outcome: 'task-duplicate',
+			reasons: ['Paused in the download list'],
+		})
+	})
+
+	it('reports other outcomes by name alone', () => {
+		for (const outcome of ['task-created', 'task-created-history-override', 'task-failed', 'options-dialog'] as const) {
+			const reply = toOptionClickReply(outcome === 'task-failed'
+				? { outcome, error: 'boom' }
+				: { outcome, task: {} } as any)
+			assert.deepEqual(reply, { outcome })
+			assert.equal('reasons' in reply, false)
+		}
 	})
 })

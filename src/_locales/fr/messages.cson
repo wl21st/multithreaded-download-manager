@@ -208,7 +208,7 @@ optionClickDownloadNote:
 optionClickDownloadAdded:
 	message: "Ajouté au gestionnaire de téléchargements"
 optionClickDownloadDuplicate:
-	message: "Ce lien est déjà dans le gestionnaire de téléchargements"
+	message: "Téléchargement ignoré"
 optionClickDownloadFailed:
 	message: "Impossible d’ajouter le téléchargement"
 # Historique des téléchargements et contournement

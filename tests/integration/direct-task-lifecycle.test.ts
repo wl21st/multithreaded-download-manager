@@ -4,10 +4,11 @@ import { createHash } from 'node:crypto'
 import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
-import { webextEnv, recorded, MockWebExtEvent, MockNativePort } from '../helpers/webext-env.js'
+import { webextEnv, recorded, MockWebExtEvent, MockNativePort, createRealNativeHostPort } from '../helpers/webext-env.js'
 import { RangeServer, makeTestPayload } from '../helpers/range-server.js'
 import { TaskData, MultithreadedTaskData } from '../../src/common/task-data.js'
 import { MAX_WRITE_CHUNK_BYTES, nativeHostClient, PROTOCOL_VERSION } from '../../src/background/native-host-client.js'
+import { DownloadHistory } from '../../src/background/download-history.js'
 
 webextEnv.enableWebRequestFetchBridge(true)
 
@@ -151,6 +152,115 @@ describe('DirectFile MultithreadedTask lifecycle & backpressure integration', ()
 		const savedPath = task.data.completedFilePath!
 		reloaded.remove()
 		assert.equal(fs.existsSync(savedPath), true)
+	})
+
+	it('keeps a removed task downloaded in history when its file was published before removal', async () => {
+		webextEnv.enableRealNativeHostBridge(true)
+		const destDir = mkTmp()
+		await webextEnv.setStorage({
+			destinationMode: 'explicitFolder',
+			destinationPath: destDir,
+			destinationSubfolder: '',
+		})
+
+		const payload = makeTestPayload(64 * 1024)
+		server.setRoute('/removed-late.bin', { data: payload, acceptRanges: true, chunkSize: 4096 })
+
+		const task = await Task.create({
+			...TaskData.default(),
+			url: server.url('/removed-late.bin'),
+			filenameTemplate: 'removed-late.bin',
+			maxThreads: 4,
+			minChunkSize: 1,
+			maxRetries: 1,
+		} as MultithreadedTaskData)
+
+		const storage = (Task as any).storage
+		const realSetCommitted = storage.setCommitted.bind(storage)
+		let commitHeld = false
+		let releaseCommit!: () => void
+		const gate = new Promise<void>(resolve => { releaseCommit = resolve })
+		storage.setCommitted = async (key: unknown, value: { state?: string }) => {
+			if (value?.state === 'completed') {
+				commitHeld = true
+				await gate
+			}
+			return realSetCommitted(key, value)
+		}
+		try {
+			await waitUntil(() => commitHeld)
+			const historyId = task.data.historyId
+			assert.notEqual(historyId, undefined)
+			task.remove()
+			releaseCommit()
+			await waitUntil(() => task.data.state === 'completed')
+			await (task as any).historySyncPromise
+
+			assert.ok(task.data.completedFilePath)
+			assert.deepEqual(new Uint8Array(fs.readFileSync(task.data.completedFilePath!)), payload)
+			assert.equal((await DownloadHistory.getEntry(historyId!))?.status, 'downloaded')
+		} finally {
+			storage.setCommitted = realSetCommitted
+			releaseCommit()
+		}
+	})
+
+	it('resumes from its last checkpoint after a checkpoint times out during pause', { timeout: 150000 }, async () => {
+		webextEnv.enableRealNativeHostBridge(true)
+		const destDir = mkTmp()
+		await webextEnv.setStorage({
+			destinationMode: 'explicitFolder',
+			destinationPath: destDir,
+			destinationSubfolder: '',
+		})
+
+		const payload = makeTestPayload(1024 * 1024)
+		server.setRoute('/timed-out-checkpoint.bin', {
+			data: payload,
+			acceptRanges: true,
+			chunkSize: 4096,
+			chunkDelayMs: 20,
+		})
+
+		let stallNextCheckpoint = false
+		webextEnv.setConnectNativeHandler(app => {
+			const port = createRealNativeHostPort(app)
+			const post = port.postMessage.bind(port)
+			port.postMessage = (msg: any) => {
+				if (stallNextCheckpoint && msg.command === 'checkpoint') return
+				post(msg)
+			}
+			return port
+		})
+
+		const task = await Task.create({
+			...TaskData.default(),
+			url: server.url('/timed-out-checkpoint.bin'),
+			filenameTemplate: 'timed-out-checkpoint.bin',
+			maxThreads: 2,
+			minChunkSize: 1,
+			maxRetries: 1,
+		} as MultithreadedTaskData)
+		await waitUntil(() => task.data.totalSize === payload.length && (task as any).currentSize >= 256 * 1024, 30000)
+		await (task as any).getDirectStorage().persist(task.data.totalSize, false)
+
+		stallNextCheckpoint = true
+		task.pause()
+		await waitUntil(() => task.data.state === 'failed', 60000)
+		assert.match(String(task.data.error), /stopped responding|connection closed/)
+		stallNextCheckpoint = false
+
+		const requestsBeforeRestart = server.requests.length
+		const restarted = await Task.create({ ...task.data }, task.id)
+		void restarted.start()
+		await waitUntil(() => restarted.data.state === 'completed', 30000)
+
+		assert.deepEqual(new Uint8Array(fs.readFileSync(restarted.data.completedFilePath!)), payload)
+		const resumedRanges = server.requests.slice(requestsBeforeRestart)
+			.map(request => request.headers.range)
+			.filter((range): range is string => typeof range === 'string')
+		assert.ok(resumedRanges.length > 0, 'the restarted task must request bytes from the server')
+		assert.notEqual(resumedRanges[0], 'bytes=0-', 'the restarted task must not start over from byte 0')
 	})
 
 	it('enforces bounded inflight buffering under slow storage and aborts cleanly on mid-transfer DISK_FULL', async () => {

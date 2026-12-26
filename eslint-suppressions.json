@@ -100,11 +100,6 @@
       "count": 6
     }
   },
-  "src/util/promise.ts": {
-    "@typescript-eslint/no-floating-promises": {
-      "count": 2
-    }
-  },
   "src/util/webext/settings.ts": {
     "@typescript-eslint/no-floating-promises": {
       "count": 1

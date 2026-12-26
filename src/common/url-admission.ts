@@ -1,4 +1,7 @@
 import { getTaskURLMatchingKeys } from './common.js'
+import { BLOCKING_HISTORY_STATUSES } from './download-history.js'
+import type { BlockingHistoryMatches, DownloadHistoryStatus } from './download-history.js'
+import type { DuplicateReason, TaskAdmissionOptions } from './task-data.js'
 
 export type TransientTaskState =
 	| 'downloading'
@@ -8,12 +11,7 @@ export type TransientTaskState =
 	| 'completed'
 	| 'failed'
 
-export type HistoryRecordStatus =
-	| 'downloaded'
-	| 'queued'
-	| 'downloading'
-	| 'paused'
-	| 'failed'
+export type HistoryRecordStatus = DownloadHistoryStatus
 
 export interface UrlAdmissionCandidate {
 	url?: string
@@ -41,58 +39,120 @@ export interface DuplicateUrlGuardOptions {
 }
 
 export interface PersistentHistorySource {
-	findBlockingStatus(
+	findBlockingMatches(
 		urlKeys: readonly string[],
 		options?: HistoryLookupOptions,
-	): Promise<HistoryRecordStatus | undefined>
+	): Promise<BlockingHistoryMatches>
 }
 
 export interface UrlAdmissionOptions {
 	ignoreHistory?: boolean
+	overrideDuplicates?: boolean
 	excludeTaskId?: number
 	excludeHistoryId?: number
 }
 
-export type UrlAdmissionBlockReason =
-	| 'transient-active'
-	| 'in-flight'
-	| 'history'
-	| 'completed-unpersisted'
-	| 'completed-fallback'
-
 export type UrlAdmissionDecision =
 	| { allowed: true; keys: string[]; historyOverridden: boolean }
-	| {
-		allowed: false
-		reason: UrlAdmissionBlockReason
-		keys: string[]
-		historyStatus?: HistoryRecordStatus
+	| { allowed: false; keys: string[]; reasons: DuplicateReason[] }
+
+const BLOCKING_TASK_STATES = ['queued', 'paused', 'downloading', 'saving'] as const
+export type BlockingTransientTaskState = typeof BLOCKING_TASK_STATES[number]
+
+/** Facts the adapters observe for one candidate. */
+export interface AdmissionFacts {
+	/** Blocking live-task states that match the candidate. */
+	states: readonly BlockingTransientTaskState[]
+	/** True when another entry with the same URL is being reserved right now. */
+	inFlight: boolean
+	/** Blocking persisted history statuses that match the candidate. */
+	statuses: readonly HistoryRecordStatus[]
+	/** True when a completion is not yet confirmed in persisted history. */
+	completionUnconfirmed: boolean
+}
+
+/** Everything one admission decision needs, passed as a single argument. */
+export interface AdmissionRequest {
+	keys: string[]
+	facts: AdmissionFacts
+	options?: UrlAdmissionOptions
+}
+
+/**
+ * Stateless admission policy: every decision is a pure function of its arguments,
+ * so one instance serves any number of decisions.
+ */
+export class AdmissionPolicy {
+	decide(request: AdmissionRequest): UrlAdmissionDecision {
+		const { keys, facts, options } = request
+		const reasons = this.reasonsFor(facts)
+		const bypassed = this.bypassedReasons(reasons, options)
+		const blocking = reasons.filter(reason => !bypassed.includes(reason))
+		if (blocking.length) {
+			return { allowed: false, keys, reasons: blocking }
+		}
+		const historyOverridden = Boolean(
+			options?.ignoreHistory && !options?.overrideDuplicates &&
+			bypassed.some(reason => this.isHistoryOnly(reason)),
+		)
+		return { allowed: true, keys, historyOverridden }
 	}
 
+	private reasonsFor(facts: AdmissionFacts): DuplicateReason[] {
+		const reasons = transientReasons(facts.states, facts.inFlight)
+		const historyReasons: DuplicateReason[] = BLOCKING_HISTORY_STATUSES
+			.filter(status => facts.statuses.includes(status))
+			.map(status => ({ kind: 'history', status }))
+		if (facts.completionUnconfirmed) {
+			historyReasons.push({ kind: 'retained-completion' })
+		}
+		return [...reasons, ...historyReasons]
+	}
+
+	private bypassedReasons(
+		reasons: readonly DuplicateReason[],
+		options?: UrlAdmissionOptions,
+	): readonly DuplicateReason[] {
+		if (options?.overrideDuplicates) return reasons
+		if (options?.ignoreHistory) return reasons.filter(reason => this.isHistoryOnly(reason))
+		return []
+	}
+
+	/**
+	 * Reasons that the history-only option (`ignoreHistory`) can bypass: download
+	 * history records and retained completions. Live tasks and in-flight claims
+	 * are never bypassed by it.
+	 */
+	private isHistoryOnly(reason: DuplicateReason): boolean {
+		return reason.kind === 'history' || reason.kind === 'retained-completion'
+	}
+}
+
 interface TransientKeySnapshot {
-	activeKeys: Set<string>
-	unpersistedCompletedKeys: Set<string>
+	activeKeys: Map<string, Set<BlockingTransientTaskState>>
+	unpersistedCompletions: string[][]
 	completedFallbackKeys: Set<string>
 }
 
-function isBlockingTransientState(state: TransientTaskState): boolean {
-	return (
-		state === 'downloading' ||
-		state === 'saving' ||
-		state === 'queued' ||
-		state === 'paused'
-	)
+function isBlockingTransientState(state: TransientTaskState): state is BlockingTransientTaskState {
+	return BLOCKING_TASK_STATES.some(blocking => blocking === state)
 }
 
-function isBlockingHistoryRecordStatus(
-	status: HistoryRecordStatus | undefined,
-): status is Exclude<HistoryRecordStatus, 'failed'> {
-	return (
-		status === 'downloaded' ||
-		status === 'queued' ||
-		status === 'downloading' ||
-		status === 'paused'
-	)
+function transientReasons(states: readonly BlockingTransientTaskState[], inFlight: boolean): DuplicateReason[] {
+	const reasons: DuplicateReason[] = BLOCKING_TASK_STATES
+		.filter(state => states.includes(state))
+		.map(state => ({ kind: 'task', state }))
+	if (inFlight) reasons.push({ kind: 'in-flight' })
+	return reasons
+}
+
+function matchingStates(keys: readonly string[], snapshot: TransientKeySnapshot): BlockingTransientTaskState[] {
+	return keys.flatMap(key => [...(snapshot.activeKeys.get(key) ?? [])])
+}
+
+/** Keeps admission options only when one of them changes admission. */
+export function admissionOptionsFor(options?: TaskAdmissionOptions): TaskAdmissionOptions | undefined {
+	return options?.ignoreHistory || options?.overrideDuplicates ? options : undefined
 }
 
 /**
@@ -102,7 +162,10 @@ function isBlockingHistoryRecordStatus(
  * with no coupling to IndexedDB, Task classes, or WebExtension APIs.
  */
 export class DuplicateUrlGuard {
-	private readonly inFlightKeys = new Set<string>()
+	private readonly policy = new AdmissionPolicy()
+
+	/** Reference counts per URL key, so each claim releases only its own hold. */
+	private readonly inFlightKeys = new Map<string, number>()
 
 	constructor(
 		private readonly transientSource: TransientTaskSource,
@@ -129,8 +192,8 @@ export class DuplicateUrlGuard {
 		excludeTaskId?: number,
 		normalized = this.shouldNormalizeRepeatedQuery(),
 	): TransientKeySnapshot {
-		const activeKeys = new Set<string>()
-		const unpersistedCompletedKeys = new Set<string>()
+		const activeKeys = new Map<string, Set<BlockingTransientTaskState>>()
+		const unpersistedCompletions: string[][] = []
 		const completedFallbackKeys = new Set<string>()
 
 		for (const task of this.transientSource.getTasks()) {
@@ -138,16 +201,18 @@ export class DuplicateUrlGuard {
 			const keys = this.normalizeCandidateKeys(task, normalized)
 			if (!keys.length) continue
 			if (isBlockingTransientState(task.state)) {
-				for (const key of keys) activeKeys.add(key)
-			} else if (task.state === 'completed') {
 				for (const key of keys) {
-					completedFallbackKeys.add(key)
-					if (task.historyUnpersisted) unpersistedCompletedKeys.add(key)
+					const states = activeKeys.get(key) ?? new Set<BlockingTransientTaskState>()
+					states.add(task.state)
+					activeKeys.set(key, states)
 				}
+			} else if (task.state === 'completed') {
+				for (const key of keys) completedFallbackKeys.add(key)
+				if (task.historyUnpersisted) unpersistedCompletions.push(keys)
 			}
 		}
 
-		return { activeKeys, unpersistedCompletedKeys, completedFallbackKeys }
+		return { activeKeys, unpersistedCompletions, completedFallbackKeys }
 	}
 
 	/**
@@ -157,24 +222,29 @@ export class DuplicateUrlGuard {
 		candidate: Readonly<UrlAdmissionCandidate>,
 		options?: Pick<UrlAdmissionOptions, 'excludeTaskId'>,
 	): boolean {
-		const normalized = this.shouldNormalizeRepeatedQuery()
-		const keys = this.normalizeCandidateKeys(candidate, normalized)
-		if (!keys.length) return false
-		if (keys.some(key => this.inFlightKeys.has(key))) return true
-		const { activeKeys } = this.snapshotTransientKeys(options?.excludeTaskId, normalized)
-		return keys.some(key => activeKeys.has(key))
+		return this.getTransientReasons(candidate, options).length > 0
 	}
 
-	private async evaluatePersistentAndCompleted(
+	getTransientReasons(
+		candidate: Readonly<UrlAdmissionCandidate>,
+		options?: Pick<UrlAdmissionOptions, 'excludeTaskId'>,
+	): DuplicateReason[] {
+		const normalized = this.shouldNormalizeRepeatedQuery()
+		const keys = this.normalizeCandidateKeys(candidate, normalized)
+		if (!keys.length) return []
+		const snapshot = this.snapshotTransientKeys(options?.excludeTaskId, normalized)
+		return transientReasons(matchingStates(keys, snapshot), keys.some(key => this.inFlightKeys.has(key)))
+	}
+
+	private async collectFacts(
 		keys: string[],
 		snapshot: TransientKeySnapshot,
+		inFlight: boolean,
 		options?: UrlAdmissionOptions,
 		normalized = this.shouldNormalizeRepeatedQuery(),
-	): Promise<UrlAdmissionDecision> {
-		const ignoreHistory = Boolean(options?.ignoreHistory)
-		let blockedReason: Extract<UrlAdmissionBlockReason, 'history' | 'completed-unpersisted' | 'completed-fallback'> | undefined
-		let historyStatus: HistoryRecordStatus | undefined
-
+	): Promise<AdmissionFacts> {
+		let matches: BlockingHistoryMatches = { statuses: [], downloadedKeys: [] }
+		let historyFailed = false
 		if (keys.length) {
 			try {
 				const lookupOptions: HistoryLookupOptions = {
@@ -183,35 +253,30 @@ export class DuplicateUrlGuard {
 						? { excludeHistoryId: options.excludeHistoryId }
 						: {}),
 				}
-				const matched = await this.historySource.findBlockingStatus(keys, lookupOptions)
-				if (isBlockingHistoryRecordStatus(matched)) {
-					blockedReason = 'history'
-					historyStatus = matched
-				} else if (keys.some(key => snapshot.unpersistedCompletedKeys.has(key))) {
-					blockedReason = 'completed-unpersisted'
-				}
+				matches = await this.historySource.findBlockingMatches(keys, lookupOptions)
 			} catch (error) {
+				historyFailed = true
 				this.onHistoryError?.(error)
-				if (keys.some(key => snapshot.completedFallbackKeys.has(key))) {
-					blockedReason = 'completed-fallback'
-				}
 			}
 		}
 
-		if (blockedReason && !ignoreHistory) {
-			return {
-				allowed: false,
-				reason: blockedReason,
-				keys,
-				...(historyStatus ? { historyStatus } : {}),
-			}
-		}
+		const completionUnconfirmed = historyFailed
+			? keys.some(key => snapshot.completedFallbackKeys.has(key))
+			: snapshot.unpersistedCompletions.some(completionKeys =>
+				completionKeys.some(key => keys.includes(key)) &&
+				!completionKeys.some(key => matches.downloadedKeys.includes(key)))
+		return { states: matchingStates(keys, snapshot), inFlight, statuses: matches.statuses, completionUnconfirmed }
+	}
 
-		return {
-			allowed: true,
-			keys,
-			historyOverridden: Boolean(blockedReason && ignoreHistory),
-		}
+	private async evaluate(
+		keys: string[],
+		snapshot: TransientKeySnapshot,
+		inFlight: boolean,
+		options?: UrlAdmissionOptions,
+		normalized = this.shouldNormalizeRepeatedQuery(),
+	): Promise<UrlAdmissionDecision> {
+		const facts = await this.collectFacts(keys, snapshot, inFlight, options, normalized)
+		return this.policy.decide({ keys, facts, options })
 	}
 
 	/**
@@ -224,14 +289,8 @@ export class DuplicateUrlGuard {
 		const normalized = this.shouldNormalizeRepeatedQuery()
 		const keys = this.normalizeCandidateKeys(candidate, normalized)
 		const snapshot = this.snapshotTransientKeys(options?.excludeTaskId, normalized)
-
-		if (keys.some(key => snapshot.activeKeys.has(key))) {
-			return { allowed: false, reason: 'transient-active', keys }
-		}
-		if (keys.some(key => this.inFlightKeys.has(key))) {
-			return { allowed: false, reason: 'in-flight', keys }
-		}
-		return this.evaluatePersistentAndCompleted(keys, snapshot, options, normalized)
+		const inFlight = keys.some(key => this.inFlightKeys.has(key))
+		return this.evaluate(keys, snapshot, inFlight, options, normalized)
 	}
 
 	/**
@@ -248,21 +307,20 @@ export class DuplicateUrlGuard {
 		options?: UrlAdmissionOptions,
 	): Promise<R[]> {
 		if (!items.length) return []
+		if (options?.overrideDuplicates && items.length !== 1) {
+			const error = new Error('A duplicate override requires exactly one entry.')
+			return items.map(item => handlers.onError(item, error))
+		}
 		const normalized = this.shouldNormalizeRepeatedQuery()
 		const snapshot = this.snapshotTransientKeys(options?.excludeTaskId, normalized)
 
 		return Promise.all(items.map(async (item): Promise<R> => {
 			const keys = this.normalizeCandidateKeys(item, normalized)
-			if (keys.some(key => snapshot.activeKeys.has(key))) {
-				return handlers.onDuplicate(item, { allowed: false, reason: 'transient-active', keys })
-			}
-			if (keys.some(key => this.inFlightKeys.has(key))) {
-				return handlers.onDuplicate(item, { allowed: false, reason: 'in-flight', keys })
-			}
-
-			for (const key of keys) this.inFlightKeys.add(key)
+			const inFlight = keys.some(key => this.inFlightKeys.has(key))
+			const reservedKeys = inFlight && !options?.overrideDuplicates ? [] : keys
+			this.reserve(reservedKeys)
 			try {
-				const decision = await this.evaluatePersistentAndCompleted(keys, snapshot, options, normalized)
+				const decision = await this.evaluate(keys, snapshot, inFlight, options, normalized)
 				if (!decision.allowed) {
 					return handlers.onDuplicate(item, decision)
 				}
@@ -270,8 +328,20 @@ export class DuplicateUrlGuard {
 			} catch (error) {
 				return handlers.onError(item, error)
 			} finally {
-				for (const key of keys) this.inFlightKeys.delete(key)
+				this.release(reservedKeys)
 			}
 		}))
+	}
+
+	private reserve(keys: readonly string[]): void {
+		for (const key of keys) this.inFlightKeys.set(key, (this.inFlightKeys.get(key) ?? 0) + 1)
+	}
+
+	private release(keys: readonly string[]): void {
+		for (const key of keys) {
+			const count = (this.inFlightKeys.get(key) ?? 0) - 1
+			if (count > 0) this.inFlightKeys.set(key, count)
+			else this.inFlightKeys.delete(key)
+		}
 	}
 }

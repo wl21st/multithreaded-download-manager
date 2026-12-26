@@ -34,7 +34,7 @@ await localSettings.post({ keepCompletedTasksContent: false, saveFileTo: 'downlo
 window.filenameSmoke = {
     async create(url, template) {
         const task = await Task.create({ ...TaskData.default(), state: 'paused', url,
-            filenameTemplate: template, maxThreads: 1, minChunkSize: 1, maxRetries: 0 });
+            filenameTemplate: template, storageAPI: 'SegmentedFile', maxThreads: 1, minChunkSize: 1, maxRetries: 0 });
         void task.start();
         return task.id;
     },

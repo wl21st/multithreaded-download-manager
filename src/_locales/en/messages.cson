@@ -543,6 +543,8 @@ queueLimitInvalidHostname:
 	message: 'Enter an exact hostname without scheme, port, path, or wildcards.'
 queueLimitDuplicateHostname:
 	message: 'A rule for "$1" already exists.'
+queueLimitSaveFailed:
+	message: 'Could not save this limit. The last saved limit is still in effect.'
 # Output filename template customization
 filenameTemplateSection:
 	message: 'Output filename template'
@@ -600,7 +602,7 @@ optionClickDownloadNote:
 optionClickDownloadAdded:
 	message: "Added to Download Manager"
 optionClickDownloadDuplicate:
-	message: "This link is already in Download Manager"
+	message: "Download skipped"
 optionClickDownloadFailed:
 	message: "Could not add the download"
 # Download history & override
@@ -632,6 +634,28 @@ historyStatusPaused:
 	message: "Paused"
 historyStatusFailed:
 	message: "Failed"
+duplicateReasonTaskQueued:
+	message: "Already queued"
+duplicateReasonTaskDownloading:
+	message: "Already downloading"
+duplicateReasonTaskSaving:
+	message: "Already saving"
+duplicateReasonTaskPaused:
+	message: "Paused in the download list"
+duplicateReasonInFlight:
+	message: "Another entry with this URL is being added"
+duplicateReasonHistory:
+	message: "Download history: $1"
+duplicateReasonRetainedCompletion:
+	message: "Completed, but history is not confirmed"
+duplicateSkipGroupLine:
+	message: "$1: $2 URL(s)"
+duplicateSkipReview:
+	message: "Open download options, or use Create a download task in Download Manager and paste the link. Choose Download anyway to proceed."
+duplicateDownloadAnyway:
+	message: "Download anyway"
+duplicateApplyAnyway:
+	message: "Apply anyway"
 historySourceNative:
 	message: "Native"
 historySourceImported:
