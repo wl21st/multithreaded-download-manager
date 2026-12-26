@@ -228,33 +228,6 @@ While repeated-query normalization is disabled, duplicate admission SHALL NOT no
 - **THEN** it is not a duplicate of that record
 - **AND** when `https://a.com/dl?click=1?click=1` is submitted while normalization is disabled, it is a duplicate of that record
 
-### Requirement: Sanitize invalid repeated-question-mark query suffixes before admission
-By default the manager SHALL collapse consecutive identical trailing `?`-delimited query segments before duplicate matching, task creation, or history persistence, and log a credential-safe warning. Users SHALL be able to disable normalization in General options independently of link restoration.
-
-#### Scenario: Already-compounded repeated query suffix is sanitized before task creation and history
-- **WHEN** any submission path (plain click, download monitor, context menu, add dialog, or task edit) submits an HTTP(S) URL with repeated `?`-delimited trailing query segments such as `https://example.com/dl/1?click=1?click=1?click=1` or `https://example.com/dl/1?submit=1?submit=1`
-- **THEN** the manager collapses the URL to `https://example.com/dl/1?click=1` or `https://example.com/dl/1?submit=1` before admission, download, and history storage
-- **AND** logs a warning without exposing URL userinfo or credentials
-
-#### Scenario: Compounded suffix after an existing query collapses only the repeated suffix
-- **WHEN** a submitted URL contains an existing query followed by repeated `?`-delimited trailing segments such as `https://example.com/dl/1?id=42?submit=1?submit=1`
-- **THEN** the manager collapses only the repeated trailing segment to `https://example.com/dl/1?id=42?submit=1`
-- **AND** logs a credential-safe warning
-
-#### Scenario: Compounded URL matches an existing single-suffix task or history record as duplicate
-- **GIVEN** `https://example.com/dl/1?submit=1` is already tracked in an active task or blocking persistent history record
-- **WHEN** `https://example.com/dl/1?submit=1?submit=1` is submitted from any entry point on any platform
-- **THEN** the manager sanitizes it to `https://example.com/dl/1?submit=1`, detects it as a duplicate, and creates no new task or history row
-
-#### Scenario: Valid URLs with distinct nested question marks or standard ampersand parameters are untouched
-- **WHEN** a submitted URL has a distinct nested `?` inside a query value (such as `https://proxy.example/dl?next=https://cdn.example/f?a=1`) or standard `&`-separated query parameters (such as `https://example.com/dl/1?tag=a&tag=a`)
-- **THEN** the manager preserves the URL unchanged and logs no sanitization warning
-
-#### Scenario: Disabled normalization preserves repeated query segments
-- **GIVEN** repeated-query normalization is disabled
-- **WHEN** a download or URL edit submits `https://example.com/download?key=part?key=part`
-- **THEN** the original query is used for duplicate matching, downloading, and persistence without a normalization warning
-
 ### Requirement: Allow explicit per-submission history override with notification
 
 The manager SHALL provide explicit, non-persistent history override controls (never a global disable setting): an unchecked-by-default "Ignore download history" checkbox in Add, Create, and Monitor dialogs, and `Option+Shift+Click` on webpage links when click-to-download is enabled. Dialogs and webpage context menus SHALL NOT bind hidden modifier-key overrides. When an override admits URL(s) present in `downloaded` history, the manager SHALL issue a clear override notification without URL text.
@@ -291,3 +264,16 @@ The manager SHALL provide explicit, non-persistent history override controls (ne
 - **WHEN** the user submits a URL with history override enabled while an active, queued, saving, or paused task for that URL is already in the manager
 - **THEN** the submission returns a duplicate result without creating another task
 - **AND** no history-override notification is issued
+
+### Requirement: Repeated-query normalization can be turned off in General options
+Users SHALL be able to enable or disable repeated-query normalization in General options. The setting SHALL control only duplicate matching. It SHALL NOT change the incoming URL used for downloading or the URL stored on tasks and history rows.
+
+#### Scenario: Disabling normalization in General options
+- **WHEN** the user disables repeated-query normalization in General options
+- **THEN** duplicate matching compares raw keys on both sides
+- **AND** the download and stored URLs remain the incoming URL
+
+#### Scenario: Enabling normalization in General options
+- **WHEN** the user enables repeated-query normalization in General options
+- **THEN** repeated-query variants match as duplicates in both directions
+- **AND** the download and stored URLs remain the incoming URL
