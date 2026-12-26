@@ -139,6 +139,11 @@ The existing context-menu visibility toggle SHALL show or hide whichever webpage
 - **WHEN** the user disables and re-enables the webpage context-menu visibility toggle
 - **THEN** the active top-level entry or submenu disappears and returns once with no orphaned or duplicate entries
 
+#### Scenario: Toggle visibility immediately after a mode change
+- **WHEN** the user changes the webpage menu mode and then disables the context-menu visibility toggle
+- **THEN** the active menu structure for the new mode disappears
+- **AND** re-enabling the toggle shows it again with no orphaned or duplicate entries, including when the browser does not provide a menu removal API
+
 #### Scenario: Ordinary dialog paused button is hidden
 - **GIVEN** `"Show add paused"` is disabled
 - **WHEN** the user creates a task or submits a selection picker via `addPaused` top-level mode or submenu `"Add paused"`

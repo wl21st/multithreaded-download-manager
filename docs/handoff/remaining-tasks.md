@@ -38,13 +38,14 @@ Branch: `wl21st/explain-download-skip-reasons` (PR #27 against `master`).
 
 | Change | Status | Tasks | Still open |
 | --- | --- | --- | --- |
-| `p1-2026-12-25-serialize-direct-storage-open` | fixed | 6/6 | Items 3 to 5 below. |
-| `p1-2026-12-25-bound-native-host-requests` | fixed | 8/8 | Item 1 (wording) and item 2. |
-| `p2-2026-12-25-keep-queue-limits-on-save-failure` | fixed | 7/7 | None. Browser smoke added. |
-| `p2-2026-12-25-fix-webpage-menu-rebuild-visibility` | fixed | 6/6 | None. Browser smoke added. |
+| `p1-2026-12-25-serialize-direct-storage-open` | archived | 6/6 | Items 3 to 5 below. |
+| `p1-2026-12-25-bound-native-host-requests` | archived | 8/8 | Item 1 (wording) and item 2. |
+| `p2-2026-12-25-keep-queue-limits-on-save-failure` | archived | 7/7 | None. Browser smoke added. |
+| `p2-2026-12-25-fix-webpage-menu-rebuild-visibility` | archived | 6/6 | None. Browser smoke added. |
 | `p2-2026-12-25-guard-removed-task-history-status` | archived | 5/5 | None. |
+| `p2-2026-12-25-explain-download-skip-reasons` | not archived | complete | This PR's own change. Archive before or after merge. |
 
-Four changes are still unarchived. Archive them when the PR is ready to merge.
+Archived folders are under `openspec/changes/archive/2026-12-26-*`. The earlier `2026-12-25-*` folders are the previous archives.
 
 ## Items to check, with context
 
@@ -82,5 +83,5 @@ Four changes are still unarchived. Archive them when the PR is ready to merge.
 2. **Browser checks:** all six smokes and the perf run pass.
 3. **Timeout bounds:** item 2.
 4. **Pause UX:** item 1.
-5. **Archive:** the four unarchived OpenSpec changes.
+5. **Archive:** the four handoff changes are archived. `p2-2026-12-25-explain-download-skip-reasons` is still unarchived.
 6. **Release:** no `release` label is set, so the AGENTS.md version and CHANGELOG checks do not apply. Add the label only if this PR is meant to ship as a release.
