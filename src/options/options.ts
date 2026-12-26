@@ -188,7 +188,7 @@ function renderHostLimitRules() {
 	const { hostRules } = queueLimitController.getState()
 	hostLimitsList.innerHTML = ''
 	hostLimitsEmpty.hidden = hostRules.length > 0
-	for (const [index, rule] of hostRules.entries()) {
+	for (const rule of hostRules) {
 		const rowFrag = importTemplate('host-limit-item-template')
 		const row = rowFrag.querySelector('.host-limit-row') as HTMLElement
 		const hostInput = row.querySelector('.host-limit-row-host') as HTMLInputElement
@@ -200,7 +200,8 @@ function renderHostLimitRules() {
 
 		const saveEdit = async () => {
 			clearQueueLimitError(hostLimitsError, hostInput, limitInput)
-			const res = await queueLimitController.editHostRule(index, hostInput.value, limitInput.value)
+			const res = await queueLimitController.editHostRule(rule.host, hostInput.value, limitInput.value)
+			if (!row.isConnected) return
 			if (!res.ok) {
 				const badInput = res.field === 'limit' ? limitInput : hostInput
 				showQueueLimitError(hostLimitsError, formatQueueLimitError(res.reason, res.host), badInput)
@@ -212,8 +213,13 @@ function renderHostLimitRules() {
 		limitInput.addEventListener('change', () => { void saveEdit() })
 		removeBtn.addEventListener('click', async () => {
 			clearQueueLimitError(hostLimitsError, hostLimitHostInput, hostLimitValueInput)
-			await queueLimitController.removeHostRule(index)
-			renderHostLimitRules()
+			removeBtn.disabled = true
+			try {
+				const result = await queueLimitController.removeHostRule(rule.host)
+				if (result.ok) renderHostLimitRules()
+			} finally {
+				removeBtn.disabled = false
+			}
 		})
 		hostLimitsList.append(rowFrag)
 	}

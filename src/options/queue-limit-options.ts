@@ -65,8 +65,8 @@ export class QueueLimitOptionsController {
 		return { ok: true, ...this.getState() }
 	}
 
-	async editHostRule(index: number, rawHost: unknown, rawLimit: unknown): Promise<QueueLimitEditResult> {
-		if (!Number.isSafeInteger(index) || index < 0 || index >= this.hostRules.length) {
+	async editHostRule(currentHost: string, rawHost: unknown, rawLimit: unknown): Promise<QueueLimitEditResult> {
+		if (!this.hostRules.some(rule => rule.host === currentHost)) {
 			return { ok: false, reason: 'invalid-hostname', field: 'host' }
 		}
 		const hostRes = normalizeHostnameRule(rawHost)
@@ -77,24 +77,22 @@ export class QueueLimitOptionsController {
 		if (!limitRes.ok) {
 			return { ok: false, reason: limitRes.reason, field: 'limit' }
 		}
-		if (this.hostRules.some((rule, i) => i !== index && rule.host === hostRes.value)) {
+		if (hostRes.value !== currentHost && this.hostRules.some(rule => rule.host === hostRes.value)) {
 			return { ok: false, reason: 'duplicate-hostname', field: 'host', host: hostRes.value }
 		}
-		const nextRules = this.hostRules.map((rule, i) =>
-			i === index ? { host: hostRes.value, limit: limitRes.value } : { ...rule }
+		const nextRules = this.hostRules.map(rule =>
+			rule.host === currentHost ? { host: hostRes.value, limit: limitRes.value } : { ...rule }
 		)
 		this.hostRules = nextRules
 		await this.bridge.save({ hostDownloadLimits: nextRules })
 		return { ok: true, ...this.getState() }
 	}
 
-	async removeHostRule(index: number): Promise<QueueLimitEditResult> {
-		if (!Number.isSafeInteger(index) || index < 0 || index >= this.hostRules.length) {
+	async removeHostRule(host: string): Promise<QueueLimitEditResult> {
+		const nextRules = this.hostRules.filter(rule => rule.host !== host)
+		if (nextRules.length === this.hostRules.length) {
 			return { ok: false, reason: 'invalid-hostname', field: 'host' }
 		}
-		const nextRules = this.hostRules
-			.filter((_, i) => i !== index)
-			.map(rule => ({ ...rule }))
 		this.hostRules = nextRules
 		await this.bridge.save({ hostDownloadLimits: nextRules })
 		return { ok: true, ...this.getState() }

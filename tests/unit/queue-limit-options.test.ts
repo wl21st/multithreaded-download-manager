@@ -82,24 +82,24 @@ describe('Options queue limit controller', () => {
 		})
 
 		// Edit existing rule validly, then reject invalid edits
-		const editOk = await ctrl.editHostRule(0, 'CDN.Files.Example.com', '5')
+		const editOk = await ctrl.editHostRule('files.example.com', 'CDN.Files.Example.com', '5')
 		assert.equal(editOk.ok, true)
 		assert.deepEqual(ctrl.getState().hostRules, [
 			{ host: 'cdn.files.example.com', limit: 5 },
 			{ host: 'xn--r8jz45g.jp', limit: 3 },
 		])
-		assert.deepEqual(await ctrl.editHostRule(0, 'xn--r8jz45g.jp.', '5'), {
+		assert.deepEqual(await ctrl.editHostRule('cdn.files.example.com', 'xn--r8jz45g.jp.', '5'), {
 			ok: false, reason: 'duplicate-hostname', field: 'host', host: 'xn--r8jz45g.jp',
 		})
-		assert.deepEqual(await ctrl.editHostRule(0, 'cdn.files.example.com', '1.5'), {
+		assert.deepEqual(await ctrl.editHostRule('cdn.files.example.com', 'cdn.files.example.com', '1.5'), {
 			ok: false, reason: 'invalid-limit', field: 'limit',
 		})
-		assert.deepEqual(await ctrl.editHostRule(0, 'bad:8080', '5'), {
+		assert.deepEqual(await ctrl.editHostRule('cdn.files.example.com', 'bad:8080', '5'), {
 			ok: false, reason: 'invalid-hostname', field: 'host',
 		})
 
 		// Remove second rule
-		const removeOk = await ctrl.removeHostRule(1)
+		const removeOk = await ctrl.removeHostRule('xn--r8jz45g.jp')
 		assert.equal(removeOk.ok, true)
 		assert.deepEqual(ctrl.getState().hostRules, [
 			{ host: 'cdn.files.example.com', limit: 5 },
@@ -111,5 +111,32 @@ describe('Options queue limit controller', () => {
 			globalLimit: 6,
 			hostRules: [{ host: 'cdn.files.example.com', limit: 5 }],
 		})
+	})
+
+	it('keeps the next rule when the same row is removed twice before its first save finishes', async () => {
+		const remaining = { host: 'second.example', limit: 3 }
+		let finishSave!: () => void
+		const pendingSave = new Promise<void>(resolve => { finishSave = resolve })
+		const saves: unknown[] = []
+		const controller = new QueueLimitOptionsController({
+			load: async () => ({
+				simultaneousTasks: 4,
+				hostDownloadLimits: [{ host: 'first.example', limit: 2 }, remaining],
+			}),
+			save: patch => {
+				saves.push(patch.hostDownloadLimits)
+				return pendingSave
+			},
+		})
+		await controller.load()
+
+		const removeRow = () => controller.removeHostRule('first.example')
+		const firstClick = removeRow()
+		const secondClick = removeRow()
+		finishSave()
+		await Promise.all([firstClick, secondClick])
+
+		assert.deepEqual(controller.getState().hostRules, [remaining])
+		assert.deepEqual(saves, [[remaining]])
 	})
 })
