@@ -126,7 +126,9 @@ export class TaskFormElement extends HTMLFormElement {
 			}
 			duplicateEntries = duplicateEntries.filter(other => other !== entry)
 			const [result] = (results || []) as TaskCreationResult[]
-			if (result?.outcome === 'failed') {
+			if (result?.outcome === 'duplicate') {
+				duplicateEntries.push({ ...entry, reasons: describeDuplicateReasons(result.reasons) })
+			} else if (result?.outcome === 'failed') {
 				const item = document.createElement('li')
 				item.textContent = formatEntryLabel(entry.formObj.url ?? entry.item.url, result.error)
 				errorList.appendChild(item)

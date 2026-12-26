@@ -927,6 +927,67 @@ describe('src/dialog/create.ts & src/dialog/task-form.ts', () => {
 		assert.equal(recorded.windowsRemoveCalls.length, 0)
 	})
 
+	it('Download anyway submits only that entry with override and keeps it visible while it is still a duplicate', async () => {
+		const dom = buildCreateDocumentDom()
+		const form = dom.form as any as InstanceType<typeof TaskFormElement>
+		const duplicateUrl = 'https://example.com/again.zip'
+		const submissions: any[][] = []
+		webextEnv.browser.runtime.sendMessage = async (message: any) => {
+			if (message?.remoteProxyId !== 'BackgroundRemote' || message.name !== 'createTasks')
+				return origSendMessage(message)
+			submissions.push(message.args)
+			return submissions.length === 1
+				? [{ outcome: 'duplicate', reasons: [{ kind: 'task', state: 'paused' }] }]
+				: [{ outcome: 'duplicate', reasons: [{ kind: 'history', status: 'downloaded' }] }]
+		}
+		form.init()
+		form.setSubmissionMode('paused')
+		dom.form.querySelector('[data-key="url"]')!.disabled = true
+		form.getDataList = () => [{ url: duplicateUrl }]
+
+		dom.form.querySelector('.submit')!.click()
+		await new Promise(resolve => setTimeout(resolve, 0))
+		const rows = dom.form.querySelector('.submission-duplicates')!.children
+		assert.equal(rows.length, 1)
+		assert.match(rows[0].children[0].textContent, /Paused in the download list/)
+
+		;(rows[0].children[1] as any).click()
+		await new Promise(resolve => setTimeout(resolve, 0))
+		assert.equal(submissions.length, 2)
+		const [tasks, , options] = submissions[1]
+		assert.equal(tasks.length, 1)
+		assert.equal(tasks[0].url, duplicateUrl)
+		assert.equal(tasks[0].inum, 1)
+		assert.deepEqual(options, { overrideDuplicates: true })
+		const remaining = dom.form.querySelector('.submission-duplicates')!.children
+		assert.equal(remaining.length, 1)
+		assert.match(remaining[0].children[0].textContent, /Download history: Downloaded/)
+	})
+
+	it('Download anyway clears the entry once that entry is created', async () => {
+		const dom = buildCreateDocumentDom()
+		const form = dom.form as any as InstanceType<typeof TaskFormElement>
+		const duplicateUrl = 'https://example.com/clears.zip'
+		webextEnv.browser.runtime.sendMessage = async (message: any) => {
+			if (message?.remoteProxyId !== 'BackgroundRemote' || message.name !== 'createTasks')
+				return origSendMessage(message)
+			return message.args[2]?.overrideDuplicates
+				? [{ outcome: 'created', taskId: 21 }]
+				: [{ outcome: 'duplicate', reasons: [{ kind: 'in-flight' }] }]
+		}
+		form.init()
+		form.setSubmissionMode('paused')
+		dom.form.querySelector('[data-key="url"]')!.disabled = true
+		form.getDataList = () => [{ url: duplicateUrl }]
+
+		dom.form.querySelector('.submit')!.click()
+		await new Promise(resolve => setTimeout(resolve, 0))
+		;(dom.form.querySelector('.submission-duplicates')!.children[0].children[1] as any).click()
+		await new Promise(resolve => setTimeout(resolve, 0))
+		assert.equal(dom.form.querySelector('.submission-duplicates')!.children.length, 0)
+		assert.equal(dom.form.querySelector('.submission-errors')!.children.length, 0)
+	})
+
 	it('sends Firefox download IDs with manual imports when removal is selected', async () => {
 		await webextEnv.setStorage({ removeAfterImport: true })
 		webextEnv.browser.downloads.search = async () => [

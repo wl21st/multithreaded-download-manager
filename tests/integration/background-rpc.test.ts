@@ -670,6 +670,27 @@ describe('BackgroundRemote & registerRemoteHandler / remoteProxy integration', (
 		assert.equal(editable.data.url, failedUrl)
 	})
 
+	it('applies a history-only override when editing to a downloaded URL with ignoreHistory, but still refuses a live task URL', async () => {
+		const liveUrl = 'https://edit-override.example/live.zip'
+		const doneUrl = 'https://edit-override.example/done.zip'
+		await Task.create({ ...TaskData.default(), url: liveUrl, state: 'paused' })
+		const completedTask = await Task.create({ ...TaskData.default(), url: doneUrl, state: 'paused' })
+		;(completedTask as any).update({ state: 'completed', completedDate: new Date() })
+		completedTask.remove()
+		const editable = await Task.create({ ...TaskData.default(), url: 'https://edit-override.example/editable.zip', state: 'paused' })
+
+		const blocked = await backgroundRemote.editTaskData(editable.id, { url: doneUrl })
+		assert.equal(blocked?.outcome, 'duplicate')
+
+		const overridden = await backgroundRemote.editTaskData(editable.id, { url: doneUrl }, { ignoreHistory: true })
+		assert.deepEqual(overridden, { outcome: 'updated' })
+		assert.equal(editable.data.url, doneUrl)
+
+		const liveRes = await backgroundRemote.editTaskData(editable.id, { url: liveUrl }, { ignoreHistory: true })
+		assert.equal(liveRes?.outcome, 'duplicate')
+		assert.equal(editable.data.url, doneUrl)
+	})
+
 	it('preserves original incoming URLs while matching repeated-? query variants as duplicates when ON (R5, I1–I2, I4–I7)', async () => {
 		const warnings: string[] = []
 		const origWarn = console.warn

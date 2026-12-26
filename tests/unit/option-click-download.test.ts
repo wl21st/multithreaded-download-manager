@@ -6,7 +6,7 @@ import * as vm from 'node:vm'
 import { fileURLToPath } from 'node:url'
 import { webextEnv } from '../helpers/webext-env.js'
 import { handleWebpageMenuAction, buildOptionsDialogUrl } from '../../src/background/webpage-menu.js'
-import { setupOptionClickDownload } from '../../src/background/option-click-download.js'
+import { setupOptionClickDownload, toOptionClickReply } from '../../src/background/option-click-download.js'
 
 describe('Option+Shift+Click history override (content & background)', () => {
 	let origSendMessage: any
@@ -374,5 +374,24 @@ describe('Option+Shift+Click history override (content & background)', () => {
 		assert.equal((docListeners.get('pointerdown') ?? []).length, 0)
 		assert.equal((docListeners.get('mousedown') ?? []).length, 0)
 		assert.equal((docListeners.get('click') ?? []).length, 0)
+	})
+})
+
+describe('toOptionClickReply', () => {
+	it('keeps the exact reasons only for duplicate outcomes', () => {
+		assert.deepEqual(toOptionClickReply({ outcome: 'task-duplicate', reasons: ['Paused in the download list'] }), {
+			outcome: 'task-duplicate',
+			reasons: ['Paused in the download list'],
+		})
+	})
+
+	it('reports other outcomes by name alone', () => {
+		for (const outcome of ['task-created', 'task-created-history-override', 'task-failed', 'options-dialog'] as const) {
+			const reply = toOptionClickReply(outcome === 'task-failed'
+				? { outcome, error: 'boom' }
+				: { outcome, task: {} } as any)
+			assert.deepEqual(reply, { outcome })
+			assert.equal('reasons' in reply, false)
+		}
 	})
 })

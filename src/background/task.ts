@@ -374,7 +374,7 @@ export abstract class Task<Data extends TaskData = TaskData> {
 			const nextKey = getURLMatchingKey(nextUrl, keyOpts)
 			const ownKeys = new Set(getTaskURLMatchingKeys(this.data, keyOpts))
 			if (nextKey && !ownKeys.has(nextKey)) {
-				const reasons = await this.editCandidateReasons(nextUrl, nextUrl)
+				const reasons = await this.editCandidateReasons(nextUrl, nextUrl, options)
 				if (reasons.length) {
 					await Task.notifyDuplicates([reasons])
 					return { outcome: 'duplicate', reasons }
@@ -385,6 +385,7 @@ export abstract class Task<Data extends TaskData = TaskData> {
 			const reasons = await this.editCandidateReasons(
 				data.url ?? this.data.url,
 				data.url ?? this.data.submittedUrl,
+				options,
 			)
 			if (!reasons.length) return { outcome: 'failed', error: M.e_unknownError }
 			await Task.notifyDuplicates([reasons])
@@ -393,10 +394,14 @@ export abstract class Task<Data extends TaskData = TaskData> {
 		return { outcome: 'updated' }
 	}
 
-	private async editCandidateReasons(url: string | undefined, submittedUrl: string | undefined): Promise<DuplicateReason[]> {
+	private async editCandidateReasons(
+		url: string | undefined,
+		submittedUrl: string | undefined,
+		options?: TaskAdmissionOptions,
+	): Promise<DuplicateReason[]> {
 		const decision = await Task.urlAdmissionGuard.checkCandidate(
 			{ url, submittedUrl },
-			{ excludeTaskId: this.id, excludeHistoryId: this.data.historyId },
+			{ ...options, excludeTaskId: this.id, excludeHistoryId: this.data.historyId },
 		)
 		return decision.allowed ? [] : decision.reasons
 	}

@@ -10,6 +10,13 @@
 	let optionClickChanged = false
 	let plainClickChanged = false
 
+	function readOptionClickReply(reply: unknown): { outcome?: string; reasons: string[] } {
+		const fields = typeof reply === 'object' && reply !== null ? reply : {}
+		const outcome = 'outcome' in fields && typeof fields.outcome === 'string' ? fields.outcome : undefined
+		const reasons = 'reasons' in fields && Array.isArray(fields.reasons) ? fields.reasons.map(String) : []
+		return { outcome, reasons }
+	}
+
 	function showFeedback(reply: unknown, x: number, y: number) {
 		if (!feedback) {
 			feedback = document.createElement('div')
@@ -22,10 +29,10 @@
 				box-shadow: 0 2px 10px #0005; pointer-events: none;`
 			document.documentElement.append(feedback)
 		}
-		const { outcome, reasons } = (reply ?? {}) as { outcome?: unknown; reasons?: unknown }
+		const { outcome, reasons } = readOptionClickReply(reply)
 		feedback.textContent = outcome === 'task-duplicate' ? [
 			browser.i18n.getMessage('optionClickDownloadDuplicate'),
-			...(Array.isArray(reasons) ? reasons.map(String) : []),
+			...reasons,
 			browser.i18n.getMessage('duplicateSkipReview'),
 		].join('\n') : browser.i18n.getMessage(
 			outcome === 'task-created-history-override' ? 'optionClickDownloadOverrideAdded' :
@@ -95,7 +102,7 @@
 			reply = await browser.runtime.sendMessage(message)
 		} catch { /* Report the rejected message as a failed submission. */ }
 		if (sequence !== clickSequence) return
-		if (action === 'options' && (reply as { outcome?: unknown } | undefined)?.outcome === 'options-dialog') return
+		if (action === 'options' && readOptionClickReply(reply).outcome === 'options-dialog') return
 		showFeedback(reply, event.clientX, event.clientY)
 	}
 

@@ -3,7 +3,16 @@ import { resolvePlainClickFilenameTemplate } from '../common/filename-template.j
 import { CriticalSection } from '../util/promise.js'
 import { filenameRequirementsInitialized, platformOS } from './filename-template.js'
 import { localSettings, S } from './settings.js'
-import { handleWebpageMenuAction, WEBPAGE_MENU_DOCUMENT_PATTERNS } from './webpage-menu.js'
+import { handleWebpageMenuAction, WEBPAGE_MENU_DOCUMENT_PATTERNS, WebpageMenuOutcome } from './webpage-menu.js'
+
+export type OptionClickReply = { outcome: WebpageMenuOutcome['outcome']; reasons?: string[] }
+
+/** Only duplicate replies carry reasons; every other outcome is reported by name alone. */
+export function toOptionClickReply(result: WebpageMenuOutcome): OptionClickReply {
+	return result.outcome === 'task-duplicate'
+		? { outcome: result.outcome, reasons: result.reasons }
+		: { outcome: result.outcome }
+}
 
 export async function setupOptionClickDownload(deps: Parameters<typeof handleWebpageMenuAction>[3]) {
 	await filenameRequirementsInitialized
@@ -58,8 +67,6 @@ export async function setupOptionClickDownload(deps: Parameters<typeof handleWeb
 		}, {
 			url: sender.url,
 			title: sender.tab.title,
-		}, deps).then(result => result.outcome === 'task-duplicate'
-			? { outcome: result.outcome, reasons: result.reasons }
-			: { outcome: result.outcome })
+		}, deps).then(toOptionClickReply)
 	})
 }
