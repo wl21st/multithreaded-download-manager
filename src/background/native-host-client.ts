@@ -7,6 +7,18 @@ export const PROTOCOL_VERSION = 1
 export const MAX_WRITE_CHUNK_BYTES = 512 * 1024
 const LEGACY_WRITE_CHUNK_BYTES = 256 * 1024
 
+export interface NativeHostTimeouts {
+	quickMs: number
+	longMs: number
+}
+
+export const DEFAULT_NATIVE_HOST_TIMEOUTS: NativeHostTimeouts = {
+	quickMs: 30_000,
+	longMs: 10 * 60_000,
+}
+const LONG_REQUEST_COMMANDS = new Set(['verifyChecksum', 'finalizeTask'])
+const UNBOUNDED_REQUEST_COMMANDS = new Set(['pickFolder'])
+
 export type NativeHostErrorCode =
 	| 'DISK_FULL'
 	| 'VOLUME_UNAVAILABLE'
@@ -24,6 +36,7 @@ export type NativeHostErrorCode =
 	| 'PICKER_UNAVAILABLE'
 	| 'INVALID_REQUEST'
 	| 'IO_ERROR'
+	| 'HELPER_TIMEOUT'
 
 export class NativeHostError extends ExtendableError {
 	constructor(
@@ -169,6 +182,8 @@ export class NativeHostClient {
 	private readonly pending = new Map<string, PendingRequest>()
 	readonly onDisconnect = new SimpleEventListener<[NativeHostError]>()
 
+	constructor(private readonly timeouts: NativeHostTimeouts = DEFAULT_NATIVE_HOST_TIMEOUTS) { }
+
 	private readonly messageListener = (msg: any) => {
 		if (!msg || typeof msg !== 'object') return
 		const reqId = msg.reqId !== undefined && msg.reqId !== null ? String(msg.reqId) : undefined
@@ -253,8 +268,16 @@ export class NativeHostClient {
 			return Promise.reject(err)
 		}
 		const reqId = String(this.nextReqId++)
+		const bound = this.boundFor(command)
+		let timer: ReturnType<typeof setTimeout> | undefined
 		return new Promise<T>((resolve, reject) => {
-			this.pending.set(reqId, { resolve, reject })
+			this.pending.set(reqId, {
+				resolve: value => { clearTimeout(timer); resolve(value) },
+				reject: error => { clearTimeout(timer); reject(error) },
+			})
+			if (bound !== undefined) {
+				timer = setTimeout(() => this.expire(reqId, port, command), bound)
+			}
 			try {
 				port.postMessage({
 					protocolVersion: PROTOCOL_VERSION,
@@ -264,6 +287,7 @@ export class NativeHostClient {
 				})
 			} catch (err: any) {
 				this.pending.delete(reqId)
+				clearTimeout(timer)
 				const wrapped = classifyDisconnectError(port, err && err.message)
 				if (this.port === port) {
 					this.cleanupPortListeners(port)
@@ -274,6 +298,22 @@ export class NativeHostClient {
 				reject(wrapped)
 			}
 		})
+	}
+
+	private boundFor(command: string): number | undefined {
+		if (UNBOUNDED_REQUEST_COMMANDS.has(command)) return undefined
+		return LONG_REQUEST_COMMANDS.has(command) ? this.timeouts.longMs : this.timeouts.quickMs
+	}
+
+	private expire(reqId: string, port: browser.runtime.Port, command: string) {
+		const entry = this.pending.get(reqId)
+		if (!entry) return
+		this.pending.delete(reqId)
+		entry.reject(new NativeHostError(
+			'HELPER_TIMEOUT',
+			`Native helper stopped responding during ${command}.`,
+		))
+		if (this.port === port) this.disconnect()
 	}
 
 	disconnect() {

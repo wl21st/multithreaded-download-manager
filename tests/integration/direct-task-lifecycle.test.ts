@@ -8,6 +8,7 @@ import { webextEnv, recorded, MockWebExtEvent, MockNativePort } from '../helpers
 import { RangeServer, makeTestPayload } from '../helpers/range-server.js'
 import { TaskData, MultithreadedTaskData } from '../../src/common/task-data.js'
 import { MAX_WRITE_CHUNK_BYTES, nativeHostClient, PROTOCOL_VERSION } from '../../src/background/native-host-client.js'
+import { DownloadHistory } from '../../src/background/download-history.js'
 
 webextEnv.enableWebRequestFetchBridge(true)
 
@@ -151,6 +152,57 @@ describe('DirectFile MultithreadedTask lifecycle & backpressure integration', ()
 		const savedPath = task.data.completedFilePath!
 		reloaded.remove()
 		assert.equal(fs.existsSync(savedPath), true)
+	})
+
+	it('keeps a removed task downloaded in history when its file was published before removal', async () => {
+		webextEnv.enableRealNativeHostBridge(true)
+		const destDir = mkTmp()
+		await webextEnv.setStorage({
+			destinationMode: 'explicitFolder',
+			destinationPath: destDir,
+			destinationSubfolder: '',
+		})
+
+		const payload = makeTestPayload(64 * 1024)
+		server.setRoute('/removed-late.bin', { data: payload, acceptRanges: true, chunkSize: 4096 })
+
+		const task = await Task.create({
+			...TaskData.default(),
+			url: server.url('/removed-late.bin'),
+			filenameTemplate: 'removed-late.bin',
+			maxThreads: 4,
+			minChunkSize: 1,
+			maxRetries: 1,
+		} as MultithreadedTaskData)
+
+		const storage = (Task as any).storage
+		const realSetCommitted = storage.setCommitted.bind(storage)
+		let commitHeld = false
+		let releaseCommit!: () => void
+		const gate = new Promise<void>(resolve => { releaseCommit = resolve })
+		storage.setCommitted = async (key: unknown, value: { state?: string }) => {
+			if (value?.state === 'completed') {
+				commitHeld = true
+				await gate
+			}
+			return realSetCommitted(key, value)
+		}
+		try {
+			await waitUntil(() => commitHeld)
+			const historyId = task.data.historyId
+			assert.notEqual(historyId, undefined)
+			task.remove()
+			releaseCommit()
+			await waitUntil(() => task.data.state === 'completed')
+			await (task as any).historySyncPromise
+
+			assert.ok(task.data.completedFilePath)
+			assert.deepEqual(new Uint8Array(fs.readFileSync(task.data.completedFilePath!)), payload)
+			assert.equal((await DownloadHistory.getEntry(historyId!))?.status, 'downloaded')
+		} finally {
+			storage.setCommitted = realSetCommitted
+			releaseCommit()
+		}
 	})
 
 	it('enforces bounded inflight buffering under slow storage and aborts cleanly on mid-transfer DISK_FULL', async () => {

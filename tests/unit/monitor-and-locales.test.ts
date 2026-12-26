@@ -444,7 +444,12 @@ describe('src/background/monitor.ts', () => {
 				assert.equal((Task as any).list[0].data.submittedUrl, compoundedUrl)
 				assert.equal(warnings.length, 0)
 
-				// Keep task active (network fails immediately in unit test environment)
+				// Let the immediate helper-unavailable failure settle, then keep the task active
+				const settleDeadline = Date.now() + 1000
+				while ((Task as any).list[0].data.state !== 'failed' && Date.now() < settleDeadline) {
+					await new Promise(r => setTimeout(r, 0))
+				}
+				assert.equal((Task as any).list[0].data.state, 'failed')
 				;(Task as any).list[0].data.state = 'queued'
 
 				// M1: direct path deduplicates single-suffix URL against existing compounded task
@@ -813,6 +818,7 @@ describe('src/_locales/* parity', () => {
 		'queueLimitInvalidNumber',
 		'queueLimitInvalidHostname',
 		'queueLimitDuplicateHostname',
+		'queueLimitSaveFailed',
 	]
 	const filenameTemplateKeys = [
 		'filenameTemplateSection',

@@ -14,6 +14,18 @@ import {
 	nativeHostClient,
 } from "./native-host-client.js";
 
+interface OpenTransferOptions {
+	isResume: boolean
+	expectedTotalSize?: number
+	subfolder?: string
+}
+
+interface OpenedTransfer {
+	destination: TaskDestination
+	committedRanges: [number, number][]
+	partialSize: number
+}
+
 export const DIRECT_MAX_INFLIGHT_BYTES = 4 * 1024 * 1024 // 4 MiB
 export const DIRECT_MAX_INFLIGHT_FRAMES = 16
 export const DIRECT_CHECKPOINT_INTERVAL_BYTES = 4 * 1024 * 1024 // 4 MiB
@@ -35,8 +47,9 @@ export class DirectFileChunkStorage extends ChunkStorage {
 	private uncheckpointedBytes = 0
 	private lastCheckpointTime = 0
 	private committedRanges: [number, number][] = []
+	private partialSize = 0
 	private readonly creditWaiters: (() => void)[] = []
-	private readonly checkpointSection = new CriticalSection()
+	private readonly transferSection = new CriticalSection()
 	private disconnectSub?: { destroy(): void }
 	private terminalError?: Error
 
@@ -104,11 +117,14 @@ export class DirectFileChunkStorage extends ChunkStorage {
 		this.disposed = false
 	}
 
-	async openForTransfer(options: {
-		isResume: boolean
-		expectedTotalSize?: number
-		subfolder?: string
-	}): Promise<{ destination: TaskDestination; committedRanges: [number, number][]; partialSize: number }> {
+	async openForTransfer(options: OpenTransferOptions): Promise<OpenedTransfer> {
+		return this.transferSection.sync(() => this.openLocked(options))
+	}
+
+	private async openLocked(options: OpenTransferOptions): Promise<OpenedTransfer> {
+		if (this.isOpen && this.destination) {
+			return { destination: this.destination, committedRanges: this.committedRanges, partialSize: this.partialSize }
+		}
 		this.terminalError = undefined
 		this.disposed = false
 		this.finalized = false
@@ -138,6 +154,7 @@ export class DirectFileChunkStorage extends ChunkStorage {
 		})
 		this.isOpen = true
 		this.committedRanges = opened.committedRanges
+		this.partialSize = opened.partialSize
 		this.uncheckpointedBytes = 0
 		this.lastCheckpointTime = performance.now()
 		return {
@@ -148,7 +165,7 @@ export class DirectFileChunkStorage extends ChunkStorage {
 	}
 
 	async load(totalSize: number): Promise<ChunkStorageWriter[]> {
-		if (!this.isOpen && this.destination) {
+		if (this.destination) {
 			await this.openForTransfer({ isResume: true, expectedTotalSize: totalSize })
 		}
 		return this.committedRanges.map(
@@ -212,7 +229,7 @@ export class DirectFileChunkStorage extends ChunkStorage {
 
 	async persist(totalSize: number | undefined, _final: boolean): Promise<void> {
 		if (!this.isOpen || !this.destination || this.terminalError || this.disposed) return
-		await this.checkpointSection.sync(async () => {
+		await this.transferSection.sync(async () => {
 			if (!this.isOpen || !this.destination || this.terminalError || this.disposed) return
 			const res = await this.client.checkpoint({
 				taskUuid: this.destination.taskUuid,
@@ -228,9 +245,7 @@ export class DirectFileChunkStorage extends ChunkStorage {
 		if (!this.destination) {
 			throw new NativeHostError('VOLUME_UNAVAILABLE', 'Direct storage destination is missing')
 		}
-		if (!this.isOpen) {
-			await this.openForTransfer({ isResume: true, expectedTotalSize })
-		}
+		await this.openForTransfer({ isResume: true, expectedTotalSize })
 		const hashLen = expectedHex ? expectedHex.length : length
 		const algorithm = hashLen === 64 ? 'sha256' : 'sha1'
 		return await this.client.verifyChecksum({
@@ -252,7 +267,7 @@ export class DirectFileChunkStorage extends ChunkStorage {
 		if (!this.isOpen) {
 			await validateExistingTaskDestination(this.destination, this.client)
 		}
-		const res = await this.checkpointSection.sync(async () => {
+		const res = await this.transferSection.sync(async () => {
 			return await this.client.finalizeTask({
 				taskUuid: this.destination!.taskUuid,
 				rootPath: this.destination!.realRoot || this.destination!.rootPath,
@@ -276,14 +291,16 @@ export class DirectFileChunkStorage extends ChunkStorage {
 	}
 
 	async abortTransfer() {
-		const dest = this.destination
-		const wasOpen = this.isOpen
-		this.isOpen = false
-		this.detachDisconnectListener()
-		this.notifyCreditWaiters()
-		if (wasOpen && dest) {
-			await this.client.abortTask({ taskUuid: dest.taskUuid }).catch(() => {})
-		}
+		await this.transferSection.sync(async () => {
+			const dest = this.destination
+			const wasOpen = this.isOpen
+			this.isOpen = false
+			this.detachDisconnectListener()
+			this.notifyCreditWaiters()
+			if (wasOpen && dest) {
+				await this.client.abortTask({ taskUuid: dest.taskUuid }).catch(() => {})
+			}
+		})
 	}
 
 	async getFile(): Promise<File> {
@@ -291,20 +308,22 @@ export class DirectFileChunkStorage extends ChunkStorage {
 	}
 
 	async reset() {
-		this.disposed = true
-		this.isOpen = false
-		this.finalized = false
-		this.committedRanges = []
-		this.uncheckpointedBytes = 0
-		this.terminalError = undefined
-		this.detachDisconnectListener()
-		this.notifyCreditWaiters()
-		if (this.destination) {
-			await this.client.cleanupTask({
-				taskUuid: this.destination.taskUuid,
-				rootPath: this.destination.realRoot || this.destination.rootPath,
-			}).catch(() => {})
-		}
+		await this.transferSection.sync(async () => {
+			this.disposed = true
+			this.isOpen = false
+			this.finalized = false
+			this.committedRanges = []
+			this.uncheckpointedBytes = 0
+			this.terminalError = undefined
+			this.detachDisconnectListener()
+			this.notifyCreditWaiters()
+			if (this.destination) {
+				await this.client.cleanupTask({
+					taskUuid: this.destination.taskUuid,
+					rootPath: this.destination.realRoot || this.destination.rootPath,
+				}).catch(() => {})
+			}
+		})
 	}
 
 	async delete() {

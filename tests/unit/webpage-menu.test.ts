@@ -556,3 +556,73 @@ describe('src/background/webpage-menu.ts & init.ts menu registration', () => {
 		assert.equal(parsed.searchParams.get('tabTitle'), 'Project Files')
 	})
 })
+
+describe('webpage menu rebuild flag', () => {
+	function setupRebuildMenu(options: { withRemove: boolean }) {
+		let visibilityListener: ((value?: boolean) => void) | undefined
+		let menuTypeListener: ((value?: string) => void) | undefined
+		const updates: unknown[][] = []
+		const menus: Record<string, unknown> = {
+			create: (props: { id: string }) => props.id,
+			update: async (...args: unknown[]) => { updates.push(args) },
+		}
+		if (options.withRemove) {
+			menus.remove = () => new Promise(resolve => setTimeout(resolve, 5))
+		}
+		const menu = setupWebpageContextMenu({
+			openPanelIn: async () => { },
+			openPopupWindow: async () => { },
+			createTask: async () => ({ outcome: 'failed', error: 'unused' }),
+			getURL: (path: string) => path,
+			listenVisibility: (fn: (value?: boolean) => void) => { visibilityListener = fn },
+			listenMenuType: (fn: (value?: string) => void) => { menuTypeListener = fn },
+			initialMenuType: 'submenu',
+			menus,
+		} as any)
+		return {
+			menu,
+			updates,
+			setVisible: (value: boolean) => visibilityListener!(value),
+			setMenuType: (value: string) => menuTypeListener!(value),
+		}
+	}
+
+	it('applies a visibility change made right after a rebuild that never awaits menus.remove', () => {
+		const { updates, setVisible, setMenuType } = setupRebuildMenu({ withRemove: false })
+
+		setMenuType('downloadDirectly')
+		setVisible(true)
+
+		assert.equal(updates.length, 1)
+	})
+
+	it('accepts a second mode change made right after a rebuild that never awaits menus.remove', async () => {
+		const { menu, setMenuType } = setupRebuildMenu({ withRemove: false })
+
+		setMenuType('downloadDirectly')
+		setMenuType('submenu')
+		await menu.whenIdle()
+
+		assert.notEqual(menu.parentId, undefined)
+	})
+
+	it('applies a mode change made while a rebuild that awaits menus.remove is pending', async () => {
+		const { menu, setMenuType } = setupRebuildMenu({ withRemove: true })
+
+		setMenuType('downloadDirectly')
+		setMenuType('submenu')
+		await menu.whenIdle()
+
+		assert.notEqual(menu.parentId, undefined)
+	})
+
+	it('applies visibility after a rebuild that awaits menus.remove has settled', async () => {
+		const { menu, updates, setVisible, setMenuType } = setupRebuildMenu({ withRemove: true })
+
+		setMenuType('downloadDirectly')
+		await menu.whenIdle()
+		setVisible(true)
+
+		assert.equal(updates.length, 1)
+	})
+})

@@ -240,6 +240,7 @@ export function setupWebpageContextMenu(deps: WebpageMenuDeps) {
 	let activeIds: (string | number)[] = []
 	let lastChildIds: (string | number)[] = []
 	let pendingRebuild: Promise<void> | null = null
+	let rebuilding = false
 
 	const createSubmenuItems = (isVisible: boolean) => {
 		const parentId = deps.menus.create({
@@ -338,15 +339,16 @@ export function setupWebpageContextMenu(deps: WebpageMenuDeps) {
 
 	deps.listenVisibility(value => {
 		visible = Boolean(value)
-		if (pendingRebuild === null && activeRootId !== undefined) {
+		if (activeRootId !== undefined) {
 			void deps.menus.update(activeRootId, { visible })
 		}
 	})
 
 	deps.listenMenuType?.(value => {
 		desiredType = normalizeWebpageContextMenuType(value)
-		if (pendingRebuild !== null || currentType === desiredType) return
+		if (rebuilding || currentType === desiredType) return
 
+		rebuilding = true
 		pendingRebuild = (async () => {
 			try {
 				while (currentType !== desiredType) {
@@ -363,7 +365,7 @@ export function setupWebpageContextMenu(deps: WebpageMenuDeps) {
 					registerForType(targetType)
 				}
 			} finally {
-				pendingRebuild = null
+				rebuilding = false
 			}
 		})()
 	})

@@ -2,7 +2,9 @@ import { describe, it, beforeEach } from 'node:test'
 import assert from 'node:assert/strict'
 import { webextEnv } from '../helpers/webext-env.js'
 import { remoteSettings } from '../../src/common/settings.js'
-import { QueueLimitOptionsController } from '../../src/options/queue-limit-options.js'
+import { QueueLimitOptionsController, QueueLimitStorageBridge } from '../../src/options/queue-limit-options.js'
+
+type QueueLimitSavePatch = Parameters<QueueLimitStorageBridge['save']>[0]
 
 function createRemoteController() {
 	return new QueueLimitOptionsController({
@@ -138,5 +140,111 @@ describe('Options queue limit controller', () => {
 
 		assert.deepEqual(controller.getState().hostRules, [remaining])
 		assert.deepEqual(saves, [[remaining]])
+	})
+
+	it('does not keep a host rule whose save failed and reports save-failed', async () => {
+		let failNextSave = true
+		const saved: QueueLimitSavePatch[] = []
+		const controller = new QueueLimitOptionsController({
+			async load() {
+				return { simultaneousTasks: '10', hostDownloadLimits: [] }
+			},
+			async save(patch) {
+				if (failNextSave) {
+					failNextSave = false
+					throw new Error('storage unavailable')
+				}
+				saved.push(patch)
+			},
+		})
+		await controller.load()
+
+		assert.deepEqual(await controller.addHostRule('failed.example.com', '2'), {
+			ok: false, reason: 'save-failed', field: 'host',
+		})
+		assert.deepEqual(controller.getState().hostRules, [])
+
+		await controller.addHostRule('saved.example.com', '3')
+		assert.deepEqual(saved[saved.length - 1].hostDownloadLimits, [{ host: 'saved.example.com', limit: 3 }])
+		assert.deepEqual(controller.getState().hostRules, [{ host: 'saved.example.com', limit: 3 }])
+	})
+
+	it('keeps the previously saved global limit when its save fails', async () => {
+		let failNextSave = false
+		const controller = new QueueLimitOptionsController({
+			async load() {
+				return { simultaneousTasks: '4', hostDownloadLimits: [] }
+			},
+			async save() {
+				if (failNextSave) {
+					failNextSave = false
+					throw new Error('storage unavailable')
+				}
+			},
+		})
+		await controller.load()
+
+		failNextSave = true
+		assert.deepEqual(await controller.updateGlobalLimit('8'), {
+			ok: false, reason: 'save-failed', field: 'global',
+		})
+		assert.equal(controller.getState().globalLimit, 4)
+	})
+
+	it('keeps the rules as last saved when an edit or removal save fails', async () => {
+		let failNextSave = false
+		const controller = new QueueLimitOptionsController({
+			async load() {
+				return { simultaneousTasks: '4', hostDownloadLimits: [{ host: 'a.example', limit: 2 }] }
+			},
+			async save() {
+				if (failNextSave) {
+					failNextSave = false
+					throw new Error('storage unavailable')
+				}
+			},
+		})
+		await controller.load()
+
+		failNextSave = true
+		assert.deepEqual(await controller.editHostRule('a.example', 'b.example', '5'), {
+			ok: false, reason: 'save-failed', field: 'host',
+		})
+		assert.deepEqual(controller.getState().hostRules, [{ host: 'a.example', limit: 2 }])
+
+		failNextSave = true
+		assert.deepEqual(await controller.removeHostRule('a.example'), {
+			ok: false, reason: 'save-failed', field: 'host',
+		})
+		assert.deepEqual(controller.getState().hostRules, [{ host: 'a.example', limit: 2 }])
+	})
+
+	it('persists only the second rule when two concurrent adds race and the first save fails', async () => {
+		let failNextSave = true
+		const saved: QueueLimitSavePatch[] = []
+		const controller = new QueueLimitOptionsController({
+			async load() {
+				return { simultaneousTasks: '10', hostDownloadLimits: [] }
+			},
+			async save(patch) {
+				await new Promise(resolve => setTimeout(resolve, 5))
+				if (failNextSave) {
+					failNextSave = false
+					throw new Error('storage unavailable')
+				}
+				saved.push(patch)
+			},
+		})
+		await controller.load()
+
+		const [first, second] = await Promise.all([
+			controller.addHostRule('failed.example.com', '2'),
+			controller.addHostRule('saved.example.com', '3'),
+		])
+
+		assert.equal(first.ok, false)
+		assert.equal(second.ok, true)
+		assert.deepEqual(saved[saved.length - 1].hostDownloadLimits, [{ host: 'saved.example.com', limit: 3 }])
+		assert.deepEqual(controller.getState().hostRules, [{ host: 'saved.example.com', limit: 3 }])
 	})
 })

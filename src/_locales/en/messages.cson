@@ -543,6 +543,8 @@ queueLimitInvalidHostname:
 	message: 'Enter an exact hostname without scheme, port, path, or wildcards.'
 queueLimitDuplicateHostname:
 	message: 'A rule for "$1" already exists.'
+queueLimitSaveFailed:
+	message: 'Could not save this limit. The last saved limit is still in effect.'
 # Output filename template customization
 filenameTemplateSection:
 	message: 'Output filename template'

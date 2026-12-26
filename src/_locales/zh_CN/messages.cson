@@ -543,6 +543,8 @@ queueLimitInvalidHostname:
 	message: '请输入精确主机名，不要包含协议、端口、路径或通配符。'
 queueLimitDuplicateHostname:
 	message: '已存在针对“$1”的规则。'
+queueLimitSaveFailed:
+	message: '无法保存此限制，仍使用上次保存的限制。'
 # Output filename template customization
 filenameTemplateSection:
 	message: '输出文件名模板'

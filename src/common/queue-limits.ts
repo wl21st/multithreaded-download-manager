@@ -14,6 +14,7 @@ export type QueueLimitValidationReason =
 	| 'invalid-limit'
 	| 'invalid-hostname'
 	| 'duplicate-hostname'
+	| 'save-failed'
 
 export type QueueValidationResult<T> =
 	| { ok: true; value: T }
