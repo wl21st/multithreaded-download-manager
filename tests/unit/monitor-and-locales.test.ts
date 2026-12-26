@@ -10,6 +10,7 @@ import { localSettings } from '../../src/background/settings.js'
 import { Task } from '../../src/background/task.js'
 import { DownloadHistory } from '../../src/background/download-history.js'
 import { TaskData } from '../../src/common/task-data.js'
+import { describeDuplicateReason } from '../../src/common/duplicate-report.js'
 import '../../src/background/multithreaded-task.js'
 import {
 	isContentTypeIncluded,
@@ -356,6 +357,10 @@ describe('src/background/monitor.ts', () => {
 			assert.deepEqual(queuedRes, { cancel: true })
 			assert.equal(recorded.windowsCreateCalls.length, 0)
 			assert.equal(recorded.notificationsCreateCalls.length, 1)
+			assert.ok(recorded.notificationsCreateCalls[0].message.includes(
+				describeDuplicateReason({ kind: 'task', state: 'queued' }),
+			))
+			assert.equal(recorded.notificationsCreateCalls[0].message.includes(queuedUrl), false)
 
 			// 2. Downloaded history record (after task removal) skips prompt dialog
 			const histUrl = 'https://example.com/files/in-history.zip'

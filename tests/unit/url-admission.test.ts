@@ -6,6 +6,7 @@ import {
 	PersistentHistorySource,
 	TransientTaskRecord,
 	UrlAdmissionCandidate,
+	UrlAdmissionDecision,
 	UrlAdmissionOptions,
 	AdmissionFacts,
 	AdmissionPolicy,
@@ -507,9 +508,53 @@ describe('src/common/url-admission.ts (DuplicateUrlGuard standalone)', () => {
 		assert.deepEqual(await batch, ['created', 'created'])
 		assert.equal(guard.hasTransientConflict({ url: 'https://cdn.example/claimed.bin' }), false)
 	})
+
+	it('keeps an overriding entry reserved while it creates after the claim it collided with releases', async () => {
+		const { guard } = createInMemoryGuard()
+		const url = 'https://cdn.example/gap.bin'
+		let failFirst!: () => void
+		const firstGate = new Promise<void>(resolve => { failFirst = resolve })
+		let releaseOverride!: () => void
+		const overrideGate = new Promise<void>(resolve => { releaseOverride = resolve })
+		const handlers = {
+			onDuplicate: (_item: UrlAdmissionCandidate, decision: Extract<UrlAdmissionDecision, { allowed: false }>) =>
+				decision.reasons.map(reason => reason.kind).join(','),
+			onError: () => 'error',
+		}
+
+		const ordinary = guard.admitBatch<UrlAdmissionCandidate, string>([{ url }], {
+			...handlers,
+			create: async () => {
+				await firstGate
+				throw new Error('creation failed')
+			},
+		})
+		await new Promise(r => setTimeout(r, 0))
+		const override = guard.admitBatch<UrlAdmissionCandidate, string>([{ url }], {
+			...handlers,
+			create: async () => {
+				await overrideGate
+				return 'created'
+			},
+		}, { overrideDuplicates: true })
+		await new Promise(r => setTimeout(r, 0))
+
+		failFirst()
+		assert.deepEqual(await ordinary, ['error'])
+		await new Promise(r => setTimeout(r, 0))
+		assert.equal(guard.hasTransientConflict({ url }), true)
+		assert.deepEqual(await guard.admitBatch<UrlAdmissionCandidate, string>([{ url }], {
+			...handlers,
+			create: async () => 'created',
+		}), ['in-flight'])
+
+		releaseOverride()
+		assert.deepEqual(await override, ['created'])
+		assert.equal(guard.hasTransientConflict({ url }), false)
+	})
 })
 
-describe('AdmissionPolicy (stateless configuration, reused across decisions)', () => {
+describe('AdmissionPolicy (stateless, reused across decisions)', () => {
 	const policy = new AdmissionPolicy()
 	const facts = (f: Partial<AdmissionFacts> = {}): AdmissionFacts => ({
 		states: [], inFlight: false, statuses: [], completionUnconfirmed: false, ...f,
@@ -627,51 +672,6 @@ describe('AdmissionPolicy (stateless configuration, reused across decisions)', (
 		decide({ inFlight: true })
 		decide({ statuses: ['downloaded'] }, { overrideDuplicates: true })
 		assert.deepEqual(decide({ states: ['paused'] }, { ignoreHistory: true }), first)
-	})
-
-	it('holds only its configuration, so a single instance can serve every operation', () => {
-		assert.deepEqual(Object.keys(policy), ['config'])
-	})
-
-	it('fills unspecified configuration from the defaults and copies what it is given', () => {
-		const order: Array<'saving' | 'paused' | 'queued' | 'downloading'> = ['saving', 'paused', 'queued', 'downloading']
-		const partial = new AdmissionPolicy({ taskStateOrder: order })
-		order.reverse()
-		const decision = partial.decide({
-			keys: ['k'],
-			facts: facts({ states: ['queued', 'paused'], statuses: ['paused', 'downloaded'] }),
-		})
-		assert.deepEqual(decision.allowed ? [] : decision.reasons, [
-			{ kind: 'task', state: 'paused' },
-			{ kind: 'task', state: 'queued' },
-			{ kind: 'history', status: 'downloaded' },
-			{ kind: 'history', status: 'paused' },
-		])
-		assert.equal(partial.decide({ keys: ['k'], facts: facts({ statuses: ['downloaded'] }), options: { ignoreHistory: true } }).allowed, true)
-	})
-
-	it('rejects a configuration whose order omits or repeats a reason', () => {
-		assert.throws(() => new AdmissionPolicy({ taskStateOrder: ['saving', 'paused'] }), /taskStateOrder must list/)
-		assert.throws(() => new AdmissionPolicy({ historyStatusOrder: ['downloaded', 'downloaded', 'queued', 'paused'] }),
-			/historyStatusOrder must list/)
-	})
-
-	it('applies a supplied configuration to reason ordering without changing the admission rules', () => {
-		const custom = new AdmissionPolicy({
-			taskStateOrder: ['saving', 'downloading', 'paused', 'queued'],
-			historyStatusOrder: ['paused', 'downloading', 'queued', 'downloaded'],
-		})
-		const decision = custom.decide({
-			keys: ['k'],
-			facts: facts({ states: ['queued', 'saving'], statuses: ['paused', 'downloaded'] }),
-		})
-		assert.deepEqual(decision.allowed ? [] : decision.reasons, [
-			{ kind: 'task', state: 'saving' },
-			{ kind: 'task', state: 'queued' },
-			{ kind: 'history', status: 'paused' },
-			{ kind: 'history', status: 'downloaded' },
-		])
-		assert.equal(custom.decide({ keys: ['k'], facts: facts({ statuses: ['downloaded'] }), options: { ignoreHistory: true } }).allowed, true)
 	})
 })
 

@@ -39,7 +39,6 @@ export interface HistoryLookupOptions {
 
 export interface DuplicateUrlGuardOptions {
 	normalizeRepeatedQuery?: () => boolean
-	policy?: AdmissionPolicy
 }
 
 export interface PersistentHistorySource {
@@ -83,45 +82,17 @@ export interface AdmissionRequest {
 	options?: UrlAdmissionOptions
 }
 
-/** Fixed rules of the admission policy, supplied once when the policy is constructed. */
-export interface AdmissionPolicyConfig {
-	/** Order in which live-task reasons are listed. */
-	taskStateOrder: readonly BlockingTransientTaskState[]
-	/** Order in which history reasons are listed. */
-	historyStatusOrder: readonly BlockingHistoryStatus[]
-}
+/** Order in which live-task reasons are listed. */
+const TASK_STATE_ORDER: readonly BlockingTransientTaskState[] = ['queued', 'paused', 'downloading', 'saving']
 
-export const DEFAULT_ADMISSION_POLICY_CONFIG: AdmissionPolicyConfig = {
-	taskStateOrder: ['queued', 'paused', 'downloading', 'saving'],
-	historyStatusOrder: ['downloaded', 'queued', 'downloading', 'paused'],
-}
-
-/** An order must list every required reason exactly once, or a reason could never block. */
-function assertCompleteOrder(name: string, order: readonly string[], required: readonly string[]): void {
-	const complete = order.length === required.length && required.every(item => order.includes(item))
-	if (!complete) {
-		throw new Error(`${name} must list each of ${required.join(', ')} exactly once`)
-	}
-}
+/** Order in which history reasons are listed. */
+const HISTORY_STATUS_ORDER: readonly BlockingHistoryStatus[] = ['downloaded', 'queued', 'downloading', 'paused']
 
 /**
- * Stateless admission policy. Configure it once and reuse it: every decision is a
- * pure function of its arguments, so one instance serves any number of decisions.
+ * Stateless admission policy: every decision is a pure function of its arguments,
+ * so one instance serves any number of decisions.
  */
 export class AdmissionPolicy {
-	private readonly config: Readonly<AdmissionPolicyConfig>
-
-	constructor(config: Partial<AdmissionPolicyConfig> = {}) {
-		const taskStateOrder = [...(config.taskStateOrder ?? DEFAULT_ADMISSION_POLICY_CONFIG.taskStateOrder)]
-		const historyStatusOrder = [...(config.historyStatusOrder ?? DEFAULT_ADMISSION_POLICY_CONFIG.historyStatusOrder)]
-		assertCompleteOrder('taskStateOrder', taskStateOrder, DEFAULT_ADMISSION_POLICY_CONFIG.taskStateOrder)
-		assertCompleteOrder('historyStatusOrder', historyStatusOrder, DEFAULT_ADMISSION_POLICY_CONFIG.historyStatusOrder)
-		this.config = Object.freeze({
-			taskStateOrder: Object.freeze(taskStateOrder),
-			historyStatusOrder: Object.freeze(historyStatusOrder),
-		})
-	}
-
 	decide(request: AdmissionRequest): UrlAdmissionDecision {
 		const { keys, facts, options } = request
 		const reasons = this.reasonsFor(facts)
@@ -138,12 +109,12 @@ export class AdmissionPolicy {
 	}
 
 	private reasonsFor(facts: AdmissionFacts): DuplicateReason[] {
-		const reasons: DuplicateReason[] = this.config.taskStateOrder
+		const reasons: DuplicateReason[] = TASK_STATE_ORDER
 			.filter(state => facts.states.includes(state))
 			.map(state => ({ kind: 'task', state }))
 		if (facts.inFlight) reasons.push({ kind: 'in-flight' })
 
-		const historyReasons: DuplicateReason[] = this.config.historyStatusOrder
+		const historyReasons: DuplicateReason[] = HISTORY_STATUS_ORDER
 			.filter(status => facts.statuses.includes(status))
 			.map(status => ({ kind: 'history', status }))
 		const confirmed = facts.statuses.includes('downloaded')
@@ -199,18 +170,17 @@ export function admissionOptionsFor(options?: TaskAdmissionOptions): TaskAdmissi
  * with no coupling to IndexedDB, Task classes, or WebExtension APIs.
  */
 export class DuplicateUrlGuard {
-	private readonly policy: AdmissionPolicy
+	private readonly policy = new AdmissionPolicy()
 
-	private readonly inFlightKeys = new Set<string>()
+	/** Reference counts per URL key, so each claim releases only its own hold. */
+	private readonly inFlightKeys = new Map<string, number>()
 
 	constructor(
 		private readonly transientSource: TransientTaskSource,
 		private readonly historySource: PersistentHistorySource,
 		private readonly onHistoryError?: (error: unknown) => void,
 		private readonly options?: DuplicateUrlGuardOptions,
-	) {
-		this.policy = options?.policy ?? new AdmissionPolicy()
-	}
+	) { }
 
 	private shouldNormalizeRepeatedQuery(): boolean {
 		return Boolean(this.options?.normalizeRepeatedQuery?.())
@@ -350,8 +320,8 @@ export class DuplicateUrlGuard {
 		return Promise.all(items.map(async (item): Promise<R> => {
 			const keys = this.normalizeCandidateKeys(item, normalized)
 			const inFlight = keys.some(key => this.inFlightKeys.has(key))
-			const reservedKeys = inFlight ? [] : keys
-			for (const key of reservedKeys) this.inFlightKeys.add(key)
+			const reservedKeys = inFlight && !options?.overrideDuplicates ? [] : keys
+			this.reserve(reservedKeys)
 			try {
 				const decision = await this.evaluate(keys, snapshot, inFlight, options, normalized)
 				if (!decision.allowed) {
@@ -361,8 +331,20 @@ export class DuplicateUrlGuard {
 			} catch (error) {
 				return handlers.onError(item, error)
 			} finally {
-				for (const key of reservedKeys) this.inFlightKeys.delete(key)
+				this.release(reservedKeys)
 			}
 		}))
+	}
+
+	private reserve(keys: readonly string[]): void {
+		for (const key of keys) this.inFlightKeys.set(key, (this.inFlightKeys.get(key) ?? 0) + 1)
+	}
+
+	private release(keys: readonly string[]): void {
+		for (const key of keys) {
+			const count = (this.inFlightKeys.get(key) ?? 0) - 1
+			if (count > 0) this.inFlightKeys.set(key, count)
+			else this.inFlightKeys.delete(key)
+		}
 	}
 }

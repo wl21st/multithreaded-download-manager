@@ -1418,11 +1418,11 @@ export class MultithreadedTask extends Task<MultithreadedTaskData> {
 		this.startTime = undefined
 	}
 
-	editData(data: Partial<MultithreadedTaskData>): boolean {
+	editData(data: Partial<MultithreadedTaskData>, options?: { overrideDuplicates?: boolean }): boolean {
 		if (this.legacyMigrationInProgress) return false
 		const wasQueued = this.data.state === 'queued'
 		const prevHost = this.getSubmittedHost()
-		const applied = super.editData(data)
+		const applied = super.editData(data, options)
 		if (!applied) return false
 		if (wasQueued && this.data.state === 'queued') {
 			const nextHost = this.getSubmittedHost()

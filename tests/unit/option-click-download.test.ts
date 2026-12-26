@@ -226,6 +226,25 @@ describe('Option+Shift+Click history override (content & background)', () => {
 		assert.equal(override.feedbackText, 'optionClickDownloadOverrideAdded')
 	})
 
+	it('renders every exact duplicate reason and the review hint on direct-click feedback', async () => {
+		const { dispatchClick } = await loadContentScript(
+			{ plainClickDownload: true, optionClickDownload: false },
+			{
+				sendMessage: async () => ({
+					outcome: 'task-duplicate',
+					reasons: ['Paused in the download list', 'Downloaded earlier'],
+				}),
+			},
+		)
+		const result = await dispatchClick({ href: 'https://cdn.example/dup.zip' })
+		assert.equal(result.feedbackText, [
+			'optionClickDownloadDuplicate',
+			'Paused in the download list',
+			'Downloaded earlier',
+			'duplicateSkipReview',
+		].join('\n'))
+	})
+
 	it('opens options dialog with ignoreHistory=1 on Option+Shift+Click in option-click-only mode', async () => {
 		const { sentMessages, dispatchClick } = await loadContentScript({
 			plainClickDownload: false,
