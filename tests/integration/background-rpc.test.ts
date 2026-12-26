@@ -341,6 +341,36 @@ describe('BackgroundRemote & registerRemoteHandler / remoteProxy integration', (
 		}
 	})
 
+	it('names the exact reason in the notification for a direct context-menu download skip', async () => {
+		const { handleWebpageMenuAction } = await import('../../src/background/webpage-menu.js')
+		const { M } = await import('../../src/util/webext/i18n.js')
+		const pausedUrl = 'https://example.com/direct-menu-paused.zip'
+		await Task.create({ ...TaskData.default(), url: pausedUrl, state: 'paused' })
+		webextEnv.resetRecorded()
+
+		const outcome = await handleWebpageMenuAction(
+			'download',
+			{ linkUrl: pausedUrl },
+			{ id: 5, url: 'https://page.example/article' },
+			{
+				openPanelIn: async () => undefined,
+				openPopupWindow: async () => undefined,
+				getURL: path => path,
+				createTask: data => Task.createAdmittedBatch([data]).then(results => results[0]),
+			},
+		)
+
+		const reasons = [
+			M('duplicateReasonTaskPaused'),
+			M('duplicateReasonHistory', M('historyStatusPaused')),
+		]
+		assert.deepEqual(outcome, { outcome: 'task-duplicate', reasons })
+		assert.equal(recorded.notificationsCreateCalls.length, 1)
+		const message: string = recorded.notificationsCreateCalls[0].message
+		for (const reason of reasons) assert.ok(message.includes(reason), reason)
+		assert.equal(/https?:\/\//.test(message), false)
+	})
+
 	it('cleans up only accepted manual imports in the background after the dialog closes', async () => {
 		const duplicateUrl = 'https://example.com/duplicate-import.zip'
 		await Task.create({ ...TaskData.default(), url: duplicateUrl, state: 'paused' })
