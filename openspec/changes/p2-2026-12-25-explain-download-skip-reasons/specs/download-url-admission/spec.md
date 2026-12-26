@@ -137,6 +137,7 @@ An Add, Create, or opened Monitor dialog SHALL stay open after a duplicate skip 
 
 - **WHEN** the user chooses **Download anyway** for an entry whose URL is still reserved by another submission
 - **THEN** the manager may create a new task without releasing or replacing that reservation
+- **AND** an ordinary request for the same URL is skipped as a pending submission until that new creation finishes
 
 #### Scenario: Nothing remains to review
 

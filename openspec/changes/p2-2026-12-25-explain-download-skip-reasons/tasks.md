@@ -21,7 +21,7 @@
 ## 4. Verification
 
 - [x] 4.1 Run `npm run check` and `openspec validate p2-2026-12-25-explain-download-skip-reasons --strict`. Run the Spec-axis review against these revised artifacts.
-- [x] 4.2 Exercise the workflow in Firefox with a URL matching a paused task and a downloaded history record, a repeated URL in one batch, and a direct webpage skip. Verify that explicit overrides preserve the existing task and original submission options.
+- [x] 4.2 Exercise the workflow in Firefox with a URL matching a paused task and a downloaded history record, a repeated URL in one batch, and a direct webpage skip. Verify that explicit overrides preserve the existing task and original submission options. Evidence: `scripts/firefox-skip-reasons-e2e.py` (Run line in its header) passed 15/15 checks on Firefox 162.0.2 with the build from this change.
 
 ## Workflow follow-up
 
