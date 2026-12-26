@@ -3,7 +3,7 @@ import {
 	matchFilenameTemplatePreset,
 	resolveFilenameTemplateString,
 } from "../common/filename-template.js";
-import { FilenameOS, sanitizeFilenamePath } from "../background/filename.js";
+import { FilenameOS, sanitizeFilenamePath } from "../common/filename-sanitize.js";
 import { DEFAULT_FILENAME_TEMPLATE, FilenameMissingTitleMode } from "../common/settings.js";
 import { TaskData } from "../common/task-data.js";
 
