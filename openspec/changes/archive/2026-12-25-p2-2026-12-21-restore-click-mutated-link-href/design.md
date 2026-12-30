@@ -1,5 +1,7 @@
 # Design
 
+> **Status update (2026-12-25):** The repeated-query collapse decisions below (sections 3 and the ingress rationale) were superseded by `2026-12-25-p2-2026-12-23-match-repeated-query-variants-as-duplicates` (#22) and removed from the main spec by `2026-12-25-p2-2026-12-25-remove-ingress-query-sanitization`. Downloads and stored URLs keep the incoming URL. Repeated-query variants match as duplicates through normalized keys (`collapseRepeatedQuerySuffixes`). `RepeatedQueryUrlSanitizer.sanitize` is no longer called at ingress. The DOM `href` restoration decisions still apply.
+
 ## Context
 
 See `proposal.md` for motivation and `specs/` for behavioral contracts. Two technical constraints shape this design:

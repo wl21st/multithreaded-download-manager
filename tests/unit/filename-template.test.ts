@@ -2,7 +2,7 @@ import { describe, it, afterEach } from 'node:test'
 import assert from 'node:assert/strict'
 import { webextEnv } from '../helpers/webext-env.js'
 import { localSettings } from '../../src/background/settings.js'
-import { sanitizeFilenamePath } from "../../src/background/filename.js"
+import { sanitizeFilenamePath } from "../../src/common/filename-sanitize.js"
 import { TaskData } from '../../src/common/task-data.js'
 import {
 	resolveFilenameTemplate,

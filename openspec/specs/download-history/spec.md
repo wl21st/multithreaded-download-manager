@@ -8,7 +8,7 @@ Persist download attempt and completion records in a dedicated IndexedDB store i
 
 ### Requirement: Persist download history independently of active tasks
 
-The manager SHALL persist download history in a `download_history` IndexedDB store separate from `tasks`, keyed by auto-incrementing `id` to keep multiple events per URL. Records SHALL store `urlKey`, `url`, `host`, `filename`, `status` (`downloaded`, `queued`, `downloading`, `paused`, `failed`), `totalSize`, `createdDate`, `updatedDate`, `completedDate`, `referrer`, `imported`, and `importDate`, with lean secondary indexes for admission and filtering.
+The manager SHALL persist download history in a `download_history` IndexedDB store separate from `tasks`, keyed by auto-incrementing `id` to keep multiple events per URL. Records SHALL store `urlKey`, `url`, `host`, `filename`, `status` (`downloaded`, `queued`, `downloading`, `paused`, `failed`), `totalSize`, `createdDate`, `updatedDate`, `completedDate`, `referrer`, `imported`, and `importDate`, with lean secondary indexes for admission and filtering. The `url` field SHALL preserve the original submitted URL, and a distinct effective final URL SHALL be stored separately in `finalUrl`. The manager SHALL maintain raw matching keys (`urlKey`, `finalUrlKey`) and separate repeated-query-normalized matching keys (`normalizedUrlKey`, `normalizedFinalUrlKey`) without rewriting either stored URL. Normalized keys are for duplicate admission only.
 
 #### Scenario: Failed attempt followed by successful download
 
@@ -36,6 +36,7 @@ The manager SHALL persist download history in a `download_history` IndexedDB sto
 
 - **WHEN** admission checks whether a submitted URL matches persistent download history
 - **THEN** it queries the submitted and final URL-key composite indexes for each blocking status (`downloaded`, `queued`, `downloading`, or `paused`) without scanning all history records
+- **AND** neither key type replaces a stored URL or a URL used for a download or retry
 - **AND** it uses `by_urlKey_status` and `by_finalUrlKey_status` for raw matching, or `by_normalizedUrlKey_status` and `by_normalizedFinalUrlKey_status` when repeated-query normalization is enabled
 - **AND** history records matching only `failed` do not block admission
 
@@ -71,7 +72,7 @@ The History UI SHALL provide a CSV export action that downloads an RFC 4180-comp
 
 ### Requirement: Import download history from CSV
 
-The History UI SHALL provide a CSV import action that parses full exported CSVs or minimal CSVs with a `url` column (defaulting omitted `status` to `downloaded`). Valid HTTP(S) rows SHALL be inserted with `imported: true` and `importDate` set to the import timestamp, while invalid URLs and matching existing duplicates SHALL be skipped and summarized in the UI.
+The History UI SHALL provide a CSV import action that parses full exported CSVs or minimal CSVs with a `url` column (defaulting omitted `status` to `downloaded`). Valid HTTP(S) rows SHALL be inserted with `imported: true` and `importDate` set to the import timestamp, while invalid URLs and matching existing duplicates SHALL be skipped and summarized in the UI. CSV import SHALL preserve the validated URL value without repeated-query rewriting and derive both matching keys separately; CSV export SHALL emit the stored original URL, not its normalized key.
 
 #### Scenario: Import exported CSV file
 
@@ -85,8 +86,25 @@ The History UI SHALL provide a CSV import action that parses full exported CSVs 
 - **WHEN** the user imports a CSV with only a `url` header and HTTP(S) URLs
 - **THEN** each valid URL is inserted with `status: 'downloaded'`, `imported: true`, and `importDate` set to the import timestamp
 
+#### Scenario: Import a repeated-query URL
+- **WHEN** a valid CSV row contains `https://a.com/dl?click=1?click=1`
+- **THEN** the stored and exported URL retains both suffixes, and the raw and normalized matching keys are derived separately
+- **AND** with normalization enabled, admission can match the single-suffix variant without changing the imported URL
+
 #### Scenario: Re-import the same CSV file
 
 - **WHEN** the user imports the same CSV file a second time
 - **THEN** matching rows (same `urlKey`, `status`, and `completedDate`, or same `urlKey` and `status` when `completedDate` is empty) are skipped as duplicates without creating redundant entries
 - **AND** the UI reports imported, skipped-duplicate, and invalid counts
+
+### Requirement: A removed task whose file was published keeps its downloaded status
+When a task is removed while its completion is still being committed, and its file was already published, the task's history row MUST end as `downloaded`. Removal MUST NOT change that status to `failed`.
+
+#### Scenario: Removal during the final commit after publication
+- **WHEN** a direct-storage task publishes its file and a removal lands before its `completed` state is committed
+- **THEN** its history row ends as `downloaded`
+- **AND** the row's `completedDate` reflects the completion
+
+#### Scenario: Removal before publication still fails the row
+- **WHEN** an incomplete task is removed before its file is published
+- **THEN** its history row ends as `failed`

@@ -22,7 +22,7 @@ A ranged response SHALL match the requested byte interval and the expected compl
 
 ### Requirement: Reuse bytes only for the same representation
 
-Parallel requests and restarted transfers SHALL establish that their responses belong to the same representation using a persisted strong validator and a compatible byte encoding. Existing partial data SHALL remain intact when the representation changes or its identity cannot be established.
+Parallel requests and restarted transfers SHALL establish that their responses belong to the same representation using a persisted strong validator and a compatible byte encoding. Duplicate-admission matching keys MUST NOT be used as a transfer URL or as evidence of representation identity: range, retry and restart requests use the applicable unnormalized submitted or actual effective URL. Existing partial data SHALL remain intact when the representation changes or its identity cannot be established.
 
 #### Scenario: Conditional range returns a full response
 

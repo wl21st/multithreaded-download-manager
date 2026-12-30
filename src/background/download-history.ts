@@ -1,6 +1,7 @@
 import { getURLMatchingKey, isValidProtocolURL } from '../common/common.js'
 import {
 	BLOCKING_HISTORY_STATUSES,
+	BlockingHistoryMatches,
 	DownloadHistoryEntry,
 	DownloadHistoryImportSummary,
 	DownloadHistoryQuery,
@@ -325,10 +326,10 @@ export class DownloadHistoryStore {
 		return matchedFinal !== undefined
 	}
 
-	async findBlockingHistoryStatus(
+	async findBlockingHistoryMatches(
 		urlKeys: readonly string[],
 		options?: { excludeId?: number; normalized?: boolean },
-	): Promise<DownloadHistoryStatus | undefined> {
+	): Promise<BlockingHistoryMatches> {
 		await this.flushPendingWrites()
 		const normalized = Boolean(options?.normalized)
 		const keyOpts = normalized ? { normalizeRepeatedQuery: true } : undefined
@@ -338,7 +339,7 @@ export class DownloadHistoryStore {
 			const key = getURLMatchingKey(raw, keyOpts) ?? raw
 			if (!lookupKeys.includes(key)) lookupKeys.push(key)
 		}
-		if (!lookupKeys.length) return undefined
+		if (!lookupKeys.length) return { statuses: [], downloadedKeys: [] }
 
 		const excludeId = options?.excludeId
 		const db = await this.openDatabase()
@@ -354,28 +355,31 @@ export class DownloadHistoryStore {
 				store.index(DOWNLOAD_HISTORY_INDEXES.byFinalUrlKeyStatus),
 			]
 
+		const matchedStatuses: DownloadHistoryStatus[] = []
+		const downloadedKeys: string[] = []
 		for (const status of BLOCKING_HISTORY_STATUSES) {
+			let matchedStatus = false
 			for (const key of lookupKeys) {
+				let matchedKey = false
 				for (const index of indexes) {
 					if (excludeId !== undefined) {
 						const keys = await idbRequest<IDBValidKey[]>(index.getAllKeys([key, status]))
-						if (keys.some(matched => Number(matched) !== excludeId)) {
-							await idbTransaction(tx)
-							return status
-						}
+						matchedKey = keys.some(id => Number(id) !== excludeId)
 					} else {
-						const matched = await idbRequest(index.getKey([key, status]))
-						if (matched !== undefined) {
-							await idbTransaction(tx)
-							return status
-						}
+						matchedKey = (await idbRequest(index.getKey([key, status]))) !== undefined
 					}
+					if (matchedKey) break
 				}
+				if (!matchedKey) continue
+				matchedStatus = true
+				if (status !== 'downloaded') break
+				downloadedKeys.push(key)
 			}
+			if (matchedStatus) matchedStatuses.push(status)
 		}
 
 		await idbTransaction(tx)
-		return undefined
+		return { statuses: matchedStatuses, downloadedKeys }
 	}
 
 	async updateEntry(

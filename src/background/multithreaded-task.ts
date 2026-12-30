@@ -14,7 +14,8 @@ import { M } from "../util/webext/i18n.js";
 import { isNativeHostError } from "./native-host-client.js";
 import { measureSegmentedLegacyBytes, streamLegacyTaskToDirectStorage } from "./legacy-migration.js";
 import { resolveFilename, platformOS } from "./filename-template.js";
-import { fallbackFilename, sanitizeFilenamePath, isFilenameRejection, filenameDiagnostic, hasMeaningfulFilename } from "./filename.js";
+import { sanitizeFilenamePath } from "../common/filename-sanitize.js";
+import { fallbackFilename, isFilenameRejection, filenameDiagnostic, hasMeaningfulFilename } from "./filename.js";
 import { NETWORK_OPTIONS_KEYS } from "../common/settings.js";
 import {
 	extractHostnameFromUrl,
@@ -1418,19 +1419,21 @@ export class MultithreadedTask extends Task<MultithreadedTaskData> {
 		this.startTime = undefined
 	}
 
-	editData(data: Partial<MultithreadedTaskData>): boolean {
-		if (this.legacyMigrationInProgress) return false
+	protected getEditRefusal() {
+		if (this.legacyMigrationInProgress) return { outcome: 'failed' as const, error: M.e_unknownError }
+		return super.getEditRefusal()
+	}
+
+	protected applyEdit(data: Partial<MultithreadedTaskData>): void {
 		const wasQueued = this.data.state === 'queued'
 		const prevHost = this.getSubmittedHost()
-		const applied = super.editData(data)
-		if (!applied) return false
+		super.applyEdit(data)
 		if (wasQueued && this.data.state === 'queued') {
 			const nextHost = this.getSubmittedHost()
 			if (nextHost !== prevHost) {
 				MultithreadedTask.scheduler.updateQueuedHost(this.id, nextHost)
 			}
 		}
-		return true
 	}
 
 	pause() {

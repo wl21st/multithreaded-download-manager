@@ -446,7 +446,7 @@ optionClickDownloadNote:
 optionClickDownloadAdded:
 	message: "Добавлено в менеджер загрузок"
 optionClickDownloadDuplicate:
-	message: "Эта ссылка уже есть в менеджере загрузок"
+	message: "Загрузка пропущена"
 optionClickDownloadFailed:
 	message: "Не удалось добавить загрузку"
 # История загрузок и игнорирование

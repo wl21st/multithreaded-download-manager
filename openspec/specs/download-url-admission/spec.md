@@ -8,32 +8,32 @@ Prevent repeat submissions from creating extra tasks for URLs that are already t
 
 ### Requirement: Skip URLs already in the manager
 
-The manager SHALL reject a URL matching a retained task in `queued`, `downloading`, `saving`, or `paused` state, or a persistent history record in `downloaded`, `queued`, `downloading`, or `paused` status. URLs matching only failed tasks or failed history records SHALL remain eligible. URL matching SHALL ignore fragments and preserve query order. Redirected tasks SHALL retain submitted and final URLs for matching.
+By default, the manager SHALL reject a URL matching a retained `queued`, `downloading`, `saving`, or `paused` task, a pending submission, or a `downloaded`, `queued`, `downloading`, or `paused` history record. URLs matching only failed tasks or failed history records SHALL remain eligible. URL matching SHALL ignore fragments and preserve query order. Redirected tasks SHALL retain submitted and final URLs for matching.
 
 #### Scenario: An existing task has the URL
 
-- **WHEN** a submitted URL matches a paused, queued, downloading, or saving task
+- **WHEN** a submitted URL matches a paused, queued, downloading, or saving task and no explicit duplicate override is supplied
 - **THEN** the submission returns a duplicate result without creating a task or starting a transfer for it
 - **AND** the existing task keeps its state and settings
 
 #### Scenario: A failed-only URL is submitted again
 
-- **WHEN** a submitted URL matches only retained failed task(s) and failed history record(s)
-- **THEN** the manager admits a new task and leaves the failed task row(s) intact
+- **WHEN** a submitted URL matches only retained failed tasks and failed history records
+- **THEN** the manager admits a new task and leaves the failed task rows intact
 
 #### Scenario: A URL is blocked by persistent history
 
-- **WHEN** a submitted URL matches a `downloaded`, `queued`, `downloading`, or `paused` history record and no matching active task exists
+- **WHEN** a submitted URL matches blocking history and neither override is supplied
 - **THEN** the submission returns a duplicate result without creating a task
 
 #### Scenario: History override bypasses a persistent record
 
-- **WHEN** a submission specifies history override for a URL matching a blocking history record and no matching active, queued, saving, or paused task exists
+- **WHEN** a submission specifies history override for a URL matching a blocking history record and no retained blocking task or pending submission matches
 - **THEN** the manager admits a new task and issues one clear history-override notification without URL text
 
 #### Scenario: History override does not bypass a retained task
 
-- **WHEN** a submission specifies history override for a URL matching an active, queued, saving, or paused task
+- **WHEN** a submission specifies only history override for a URL matching an active, queued, saving, or paused task
 - **THEN** the submission returns a duplicate result without creating another task
 
 #### Scenario: A monitored form redirects to a GET download
@@ -43,30 +43,30 @@ The manager SHALL reject a URL matching a retained task in `queued`, `downloadin
 
 #### Scenario: The same URL is submitted concurrently
 
-- **WHEN** two requests submit the same new URL before its first task finishes initializing
+- **WHEN** two ordinary requests submit the same new URL before its first task finishes initializing
 - **THEN** at most one request creates a task
 
 #### Scenario: A redirected task is restored
 
-- **WHEN** a retained task previously followed a redirect and the user submits its original URL after restarting Firefox
-- **THEN** the manager skips the original URL
+- **WHEN** a task previously followed a redirect and completed (whether still retained or cleared) and the user submits its original URL after restarting Firefox
+- **THEN** the manager skips the original URL unless the user explicitly overrides the applicable duplicate check
 
 #### Scenario: A form produces distinct downloads
 
 - **WHEN** two monitored form submissions to the same URL redirect to different GET download URLs
-- **THEN** the manager admits both downloads if neither final URL is already retained
+- **THEN** the manager admits both downloads if neither final URL is already retained or `downloaded` in history
 
 #### Scenario: URLs differ only by fragment or have different queries
 
 - **WHEN** an added URL is submitted again with a different fragment
-- **THEN** the manager skips it
+- **THEN** the manager skips it by default
 - **AND** submitting a URL with a distinct query remains eligible to create a task
 
 #### Scenario: A completed task is removed or cleared from the panel
 
-- **WHEN** a completed task is removed manually, cleared from the panel, or removed by startup cleanup
+- **WHEN** a completed task is removed manually, cleared from the panel, had its file deleted, or was removed by startup cleanup
 - **AND** its blocking persistent history record remains
-- **THEN** the URL remains blocked unless the submission specifies history override
+- **THEN** the URL remains blocked by default
 - **AND** any file preserved by task removal stays in the destination
 
 #### Scenario: Clearing a task does not clear its history
@@ -81,18 +81,19 @@ The manager SHALL reject a URL matching a retained task in `queued`, `downloadin
 
 ### Requirement: Report skipped URLs once per submission
 
-The manager SHALL provide a duplicate result to each submission path and issue one Firefox notification per submission that skipped any URLs. The notification SHALL state the skipped count without including URL text. Other entries in the submission SHALL remain eligible to be added.
+The manager SHALL provide a duplicate result to each submission path and send one Firefox skip notification for a submission that skips any URLs. The notification SHALL show the total skipped count, group entries by their specific reasons, and tell the user how to review and proceed. It SHALL NOT include URL text. Other entries in the submission SHALL remain eligible to be added.
 
 #### Scenario: Mixed batch
 
-- **WHEN** a batch contains new URLs and repeated URLs, including repeated entries within the batch
+- **WHEN** a batch contains new and repeated URLs, including an entry that matches both a paused task and a downloaded history record
 - **THEN** the manager creates one task for each distinct eligible URL
-- **AND** it sends one notification with the number of entries skipped
+- **AND** the notification counts each skip once in the total and once under each applicable reason
 
 #### Scenario: A direct context-menu action is skipped
 
-- **WHEN** the user chooses a direct download or add-paused action for a URL already in the manager
-- **THEN** Firefox receives one duplicate notification without opening a dialog
+- **WHEN** a direct context-menu action or a monitor pre-check skips a URL
+- **THEN** Firefox receives one skip notification naming the reasons and telling the user how to review the URL in a download dialog
+- **AND** no dialog opens automatically
 
 ### Requirement: Recover from task creation failures
 
@@ -106,7 +107,7 @@ When task creation fails, the manager SHALL leave a way to complete the download
 #### Scenario: An add dialog submission contains failures
 
 - **WHEN** task creation fails for any entries in an add dialog submission
-- **THEN** the dialog stays open, shows which entries failed, and offers to retry only those entries with their original options and batch positions
+- **THEN** the dialog stays open, shows which entries failed, and offers to retry only those entries with their original submitted URLs, options, and batch positions; a duplicate-matching key MUST NOT replace a request URL
 
 ### Requirement: Keep skipped Firefox imports intact
 
@@ -117,41 +118,14 @@ The manager SHALL apply Firefox import cleanup only to items accepted as new tas
 - **WHEN** a manual conversion or an automatic import encounters a duplicate URL
 - **THEN** the source Firefox download continues in its existing state and its history entry is retained
 
-### Requirement: Sanitize invalid repeated-question-mark query suffixes before admission
-By default the manager SHALL collapse consecutive identical trailing `?`-delimited query segments before duplicate matching, task creation, or history persistence, and log a credential-safe warning. Users SHALL be able to disable normalization in General options independently of link restoration.
-
-#### Scenario: Already-compounded repeated query suffix is sanitized before task creation and history
-- **WHEN** any submission path (plain click, download monitor, context menu, add dialog, or task edit) submits an HTTP(S) URL with repeated `?`-delimited trailing query segments such as `https://example.com/dl/1?click=1?click=1?click=1` or `https://example.com/dl/1?submit=1?submit=1`
-- **THEN** the manager collapses the URL to `https://example.com/dl/1?click=1` or `https://example.com/dl/1?submit=1` before admission, download, and history storage
-- **AND** logs a warning without exposing URL userinfo or credentials
-
-#### Scenario: Compounded suffix after an existing query collapses only the repeated suffix
-- **WHEN** a submitted URL contains an existing query followed by repeated `?`-delimited trailing segments such as `https://example.com/dl/1?id=42?submit=1?submit=1`
-- **THEN** the manager collapses only the repeated trailing segment to `https://example.com/dl/1?id=42?submit=1`
-- **AND** logs a credential-safe warning
-
-#### Scenario: Compounded URL matches an existing single-suffix task or history record as duplicate
-- **GIVEN** `https://example.com/dl/1?submit=1` is already tracked in an active task or blocking persistent history record
-- **WHEN** `https://example.com/dl/1?submit=1?submit=1` is submitted from any entry point on any platform
-- **THEN** the manager sanitizes it to `https://example.com/dl/1?submit=1`, detects it as a duplicate, and creates no new task or history row
-
-#### Scenario: Valid URLs with distinct nested question marks or standard ampersand parameters are untouched
-- **WHEN** a submitted URL has a distinct nested `?` inside a query value (such as `https://proxy.example/dl?next=https://cdn.example/f?a=1`) or standard `&`-separated query parameters (such as `https://example.com/dl/1?tag=a&tag=a`)
-- **THEN** the manager preserves the URL unchanged and logs no sanitization warning
-
-#### Scenario: Disabled normalization preserves repeated query segments
-- **GIVEN** repeated-query normalization is disabled
-- **WHEN** a download or URL edit submits `https://example.com/download?key=part?key=part`
-- **THEN** the original query is used for duplicate matching, downloading, and persistence without a normalization warning
-
 ### Requirement: Preserve the original incoming URL in both queue and history DB
-Whether normalization is enabled or disabled, admission, monitoring, and task editing SHALL NOT rewrite the incoming URL. Queued tasks SHALL persist it in `TaskData.submittedUrl`, initialize `TaskData.url` to it for downloads (and pause/resume before redirect), and history DB rows SHALL persist it in `DownloadHistoryEntry.url` and raw `urlKey`.
+Whether normalization is enabled or disabled, admission, monitoring, and task editing SHALL NOT rewrite the incoming URL. Queued tasks SHALL persist it in `TaskData.submittedUrl`, initialize `TaskData.url` to it for downloads, retries, and pause/resume before a redirect, and history DB rows SHALL persist it in `DownloadHistoryEntry.url` and derive the raw `urlKey` separately. A real HTTP redirect MAY update the effective transfer URL in `TaskData.url`; subsequent requests to that destination SHALL use the unnormalized effective URL, while `submittedUrl` preserves the original. An explicit URL edit may replace the submitted URL. Duplicate-matching keys, including normalized keys for submitted and final URLs, MUST NOT be used as download or retry targets.
 
 #### Scenario: Download and pause/resume use the original incoming URL when normalization is enabled
 - **GIVEN** normalization is enabled
 - **WHEN** `https://a.com/dl?click=1?click=1` is admitted for download
 - **THEN** the queued task stores `submittedUrl` as `https://a.com/dl?click=1?click=1` and initializes `url` to `https://a.com/dl?click=1?click=1`
-- **AND** the download request (and pause/resume before any redirect) uses `https://a.com/dl?click=1?click=1`
+- **AND** the download request (and retry or pause/resume before any redirect) uses `https://a.com/dl?click=1?click=1`
 - **AND** its history DB record stores `url` as `https://a.com/dl?click=1?click=1` and `urlKey` as the raw key for `https://a.com/dl?click=1?click=1`
 - **AND** its history DB record stores `normalizedUrlKey` as the normalized key for `https://a.com/dl?click=1`
 
@@ -159,8 +133,15 @@ Whether normalization is enabled or disabled, admission, monitoring, and task ed
 - **GIVEN** normalization is disabled
 - **WHEN** `https://a.com/dl?click=1?click=1` is admitted for download
 - **THEN** the queued task stores `submittedUrl` as `https://a.com/dl?click=1?click=1` and initializes `url` to `https://a.com/dl?click=1?click=1`
-- **AND** the download request (and pause/resume before any redirect) uses `https://a.com/dl?click=1?click=1`
+- **AND** the download request (and retry or pause/resume before any redirect) uses `https://a.com/dl?click=1?click=1`
 - **AND** its history DB record stores `url` as `https://a.com/dl?click=1?click=1` and `urlKey` as the raw key for `https://a.com/dl?click=1?click=1`
+
+#### Scenario: A retry follows an actual HTTP redirect
+- **GIVEN** a task was submitted with `https://a.com/dl?click=1?click=1` and actually redirected to `https://cdn.a.com/f?token=x?token=x`
+- **WHEN** the task retries or resumes a network request to the effective destination
+- **THEN** the request uses the unnormalized effective URL, including both token suffixes
+- **AND** the originally submitted URL remains stored separately
+- **AND** normalization, if enabled, affects only the keys compared for duplicate admission
 
 ### Requirement: Compare normalized URL keys on both sides when normalization is enabled
 While repeated-query normalization is enabled, duplicate admission SHALL compare the normalized incoming URL with the normalized keys of retained tasks and persistent history (submitted and final URLs) by exact equality. This SHALL include records saved before this behavior existed, while normalization was disabled, or through history import. Incoming and stored task and history URLs SHALL NOT be rewritten.
@@ -257,11 +238,11 @@ While repeated-query normalization is disabled, duplicate admission SHALL NOT no
 
 ### Requirement: Allow explicit per-submission history override with notification
 
-The manager SHALL provide explicit, non-persistent history override controls (never a global disable setting): an unchecked-by-default "Ignore download history" checkbox in Add, Create, and Monitor dialogs, and `Option+Shift+Click` on webpage links when click-to-download is enabled. Dialogs and webpage context menus SHALL NOT bind hidden modifier-key overrides. When an override admits URL(s) that history would block, the manager SHALL issue a clear override notification without URL text.
+The manager SHALL provide explicit, non-persistent history override controls (never a global disable setting): an unchecked-by-default "Ignore download history" checkbox in Add, Create, and Monitor dialogs, and `Option+Shift+Click` on webpage links when click-to-download is enabled. Dialogs and webpage context menus SHALL NOT bind hidden modifier-key overrides. When an override admits URL(s) present in `downloaded` history, the manager SHALL issue a clear override notification without URL text.
 
 #### Scenario: Dialog submission overrides download history
 
-- **WHEN** the user checks "Ignore download history" in the Add, Create, or Monitor dialog and submits a URL that has a blocking history record (and no active, queued, saving, or paused task)
+- **WHEN** the user checks "Ignore download history" in the Add, Create, or Monitor dialog and submits a URL that has a `downloaded` record in history (and no active, queued, saving, or paused task)
 - **THEN** the manager creates a new download task for that URL
 - **AND** issues one Firefox notification stating that the URL was in download history and an override download was started
 
@@ -272,7 +253,7 @@ The manager SHALL provide explicit, non-persistent history override controls (ne
 
 #### Scenario: Webpage Option+Shift+Click overrides history in plain-click mode
 
-- **WHEN** `plainClickDownload` is enabled and the user `Option+Shift+Click`s a link whose URL has a blocking history record
+- **WHEN** `plainClickDownload` is enabled and the user `Option+Shift+Click`s a link whose URL is `downloaded` in history
 - **THEN** the manager creates a new direct download task ignoring history
 - **AND** displays a clear override notification and in-page override confirmation toast
 
@@ -291,3 +272,77 @@ The manager SHALL provide explicit, non-persistent history override controls (ne
 - **WHEN** the user submits a URL with history override enabled while an active, queued, saving, or paused task for that URL is already in the manager
 - **THEN** the submission returns a duplicate result without creating another task
 - **AND** no history-override notification is issued
+
+### Requirement: Repeated-query normalization can be turned off in General options
+Users SHALL be able to enable or disable repeated-query normalization in General options. The setting SHALL control only duplicate matching. It SHALL NOT change the incoming or effective URL used for downloads, retries, or resume, or the URL stored on tasks and history rows.
+
+#### Scenario: Disabling normalization in General options
+- **WHEN** the user disables repeated-query normalization in General options
+- **THEN** duplicate matching compares raw keys on both sides
+- **AND** the download and stored URLs remain the incoming URL
+
+#### Scenario: Enabling normalization in General options
+- **WHEN** the user enables repeated-query normalization in General options
+- **THEN** repeated-query variants match as duplicates in both directions
+- **AND** the download and stored URLs remain the incoming URL
+
+### Requirement: Duplicate results list the exact reasons
+
+A duplicate result SHALL list every distinct blocker found: each matching retained task state, any pending submission, each matching blocking history status, and any retained completion not confirmed in history. It SHALL NOT list bypassed checks as blockers or describe an unfinished record or pending submission as a completed download.
+
+#### Scenario: Several blockers match one URL
+
+- **WHEN** an ordinary submission matches a paused task, a saving task, and a downloaded history record
+- **THEN** the result identifies the paused task, the saving task, and the previous download as distinct reasons
+
+#### Scenario: An earlier entry is still being checked
+
+- **WHEN** another entry in the same batch has reserved a matching URL
+- **THEN** the result identifies the pending submission, even if the earlier entry later does not create a task
+
+#### Scenario: History cannot be read
+
+- **WHEN** a URL matches a retained blocking task but history lookup fails
+- **THEN** the result still identifies the retained task state
+- **AND** it does not claim a history match without evidence
+
+#### Scenario: A retained completion is unconfirmed
+
+- **WHEN** a retained completed download blocks the URL and a matching completed history record is unavailable
+- **THEN** the result identifies the retained completion
+
+### Requirement: Users can proceed with a skipped entry
+
+An Add, Create, or opened Monitor dialog SHALL stay open after a duplicate skip and list each skipped entry with its reasons and one **Download anyway** action. The action SHALL bypass only duplicate checks for that entry on that attempt. It SHALL preserve the original submitted URL, options, start mode, and batch position and SHALL NOT affect earlier tasks or reservations or apply to other entries.
+
+#### Scenario: Every submitted entry is skipped
+
+- **WHEN** every entry submitted from a download dialog matches only a retained task or pending submission
+- **THEN** the dialog stays open and each entry shows its reasons and a **Download anyway** action
+
+#### Scenario: Download anyway proceeds despite multiple blockers
+
+- **WHEN** the user chooses **Download anyway** for an entry matching a paused task and download history
+- **THEN** the manager resubmits only that entry with its original submitted URL, options, and batch position
+- **AND** it leaves the existing paused task and other listed entries alone
+
+#### Scenario: Download anyway proceeds during a pending submission
+
+- **WHEN** the user chooses **Download anyway** for an entry whose URL is still reserved by another submission
+- **THEN** the manager may create a new task without releasing or replacing that reservation
+- **AND** an ordinary request for the same URL is skipped as a pending submission until that new creation finishes
+
+#### Scenario: Nothing remains to review
+
+- **WHEN** no failed or skipped entry remains after submission
+- **THEN** the dialog closes
+
+### Requirement: Users can proceed with a duplicate URL edit
+
+When a URL edit is refused because of a duplicate, the edit dialog SHALL keep the pending edits visible, show all duplicate reasons, and offer **Apply anyway** for that edit. The explicit action bypasses only duplicate checks. A refusal unrelated to duplicate detection SHALL NOT be presented as a duplicate.
+
+#### Scenario: A URL edit matches a retained task and history
+
+- **WHEN** a user attempts an edit to a URL that matches another task and a history record
+- **THEN** both reasons are displayed and the edit is not applied until the user explicitly proceeds
+- **AND** applying the edit does not change the other task

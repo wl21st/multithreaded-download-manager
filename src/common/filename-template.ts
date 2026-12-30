@@ -1,7 +1,7 @@
 import { TaskData } from "./task-data.js";
 import { ExtendableError } from "../util/error.js";
 import { DEFAULT_FILENAME_TEMPLATE, FilenameMissingTitleMode } from "./settings.js";
-import { FilenameOS, sanitizeFilenamePath } from "../background/filename.js";
+import { FilenameOS, sanitizeFilenamePath } from "./filename-sanitize.js";
 
 class FilenameTemplateError extends ExtendableError { }
 

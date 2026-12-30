@@ -24,13 +24,13 @@ export class CriticalSection {
 export class Timer {
 	private id?: number
 
-	constructor(public onTimer: () => any, public defaultInterval = 0,
+	constructor(private readonly onTimer: () => any, public defaultInterval = 0,
 		public allowConcurrent = false) { }
 
 	start(interval = this.defaultInterval) {
 		this.stop()
 		const id: number = setInterval(() => {
-			if (this.id === id) this.dispatch()
+			if (this.id === id) void this.runNow()
 		}, interval)
 		this.id = id
 	}
@@ -40,7 +40,7 @@ export class Timer {
 		const id: number = setTimeout(() => {
 			if (this.id !== id) return
 			this.id = undefined
-			this.dispatch()
+			void this.runNow()
 		}, interval)
 		this.id = id
 	}
@@ -55,7 +55,7 @@ export class Timer {
 
 	private concurrentCount = 0
 
-	private async dispatch() {
+	async runNow() {
 		if (!this.allowConcurrent && this.concurrentCount) return
 		this.concurrentCount++
 		try { await this.onTimer() } finally { this.concurrentCount-- }

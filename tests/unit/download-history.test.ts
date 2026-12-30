@@ -449,22 +449,59 @@ describe('src/background/download-history.ts (DownloadHistoryStore)', () => {
 			ids.set(status, id)
 		}
 
-		assert.equal(await store.findBlockingHistoryStatus(['https://status.example/downloaded.bin']), 'downloaded')
-		assert.equal(await store.findBlockingHistoryStatus(['https://status.example/queued.bin']), 'queued')
-		assert.equal(await store.findBlockingHistoryStatus(['https://status.example/downloading.bin']), 'downloading')
-		assert.equal(await store.findBlockingHistoryStatus(['https://status.example/paused.bin']), 'paused')
-		assert.equal(await store.findBlockingHistoryStatus(['https://status.example/failed.bin']), undefined)
+		assert.deepEqual(await store.findBlockingHistoryMatches(['https://status.example/downloaded.bin']), {
+			statuses: ['downloaded'], downloadedKeys: ['https://status.example/downloaded.bin'],
+		})
+		assert.deepEqual((await store.findBlockingHistoryMatches(['https://status.example/queued.bin'])).statuses, ['queued'])
+		assert.deepEqual((await store.findBlockingHistoryMatches(['https://status.example/downloading.bin'])).statuses, ['downloading'])
+		assert.deepEqual((await store.findBlockingHistoryMatches(['https://status.example/paused.bin'])).statuses, ['paused'])
+		assert.deepEqual((await store.findBlockingHistoryMatches(['https://status.example/failed.bin'])).statuses, [])
 
 		// excludeId skips self row
-		assert.equal(
-			await store.findBlockingHistoryStatus(['https://status.example/paused.bin'], { excludeId: ids.get('paused') }),
-			undefined,
+		assert.deepEqual(
+			(await store.findBlockingHistoryMatches(['https://status.example/paused.bin'], { excludeId: ids.get('paused') })).statuses,
+			[],
 		)
 
 		// Fire-and-forget markIncompleteRemovedAsFailed is awaited by subsequent reads
 		void store.markIncompleteRemovedAsFailed(ids.get('queued')!, 'queued')
-		assert.equal(await store.findBlockingHistoryStatus(['https://status.example/queued.bin']), undefined)
+		assert.deepEqual((await store.findBlockingHistoryMatches(['https://status.example/queued.bin'])).statuses, [])
 		assert.equal((await store.getEntry(ids.get('queued')!))?.status, 'failed')
+	})
+
+	it('reports every distinct blocking status for one URL', async () => {
+		const url = 'https://status.example/several.bin'
+		await store.addEntry({
+			urlKey: url,
+			url,
+			host: 'status.example',
+			filename: 'several-downloaded.bin',
+			status: 'downloaded',
+			totalSize: null,
+			createdDate: '2026-12-20T00:00:00.000Z',
+			updatedDate: '2026-12-20T00:00:00.000Z',
+			completedDate: '2026-12-20T00:01:00.000Z',
+			referrer: null,
+			imported: false,
+			importDate: null,
+		})
+		await store.addEntry({
+			urlKey: url,
+			url,
+			host: 'status.example',
+			filename: 'several-paused.bin',
+			status: 'paused',
+			totalSize: null,
+			createdDate: '2026-12-20T00:00:00.000Z',
+			updatedDate: '2026-12-20T00:00:00.000Z',
+			completedDate: null,
+			referrer: null,
+			imported: false,
+			importDate: null,
+		})
+		assert.deepEqual(await store.findBlockingHistoryMatches([url]), {
+			statuses: ['downloaded', 'paused'], downloadedKeys: [url],
+		})
 	})
 
 	it('stores normalizedUrlKey/normalizedFinalUrlKey on all writes, upgrades v2->v3, and queries normalized indexes (H1–H5, H7–H8, H10)', async () => {
@@ -567,15 +604,15 @@ describe('src/background/download-history.ts (DownloadHistoryStore)', () => {
 				imported: false,
 				importDate: null,
 			})
-			assert.equal(
-				await store.findBlockingHistoryStatus([statusBase], { normalized: true }),
-				status === 'failed' ? undefined : status,
+			assert.deepEqual(
+				(await store.findBlockingHistoryMatches([statusBase], { normalized: true })).statuses,
+				status === 'failed' ? [] : [status],
 			)
-			assert.equal(await store.findBlockingHistoryStatus([statusBase]), undefined)
+			assert.deepEqual((await store.findBlockingHistoryMatches([statusBase])).statuses, [])
 			if (status !== 'failed') {
-				assert.equal(
-					await store.findBlockingHistoryStatus([statusBase], { normalized: true, excludeId: sid }),
-					undefined,
+				assert.deepEqual(
+					(await store.findBlockingHistoryMatches([statusBase], { normalized: true, excludeId: sid })).statuses,
+					[],
 				)
 			}
 		}
@@ -686,7 +723,7 @@ describe('src/background/download-history.ts (DownloadHistoryStore)', () => {
 		assert.equal((await store.getEntry(alreadyFailedId))?.status, 'failed')
 		assert.equal((await store.getEntry(alreadyFailedId))?.updatedDate, '2026-12-01T10:00:00.000Z')
 		assert.equal((await store.getEntry(downloadedId))?.status, 'downloaded')
-		assert.equal(await store.findBlockingHistoryStatus(['https://cdn.example/stale-dl.bin']), undefined)
+		assert.deepEqual((await store.findBlockingHistoryMatches(['https://cdn.example/stale-dl.bin'])).statuses, [])
 	})
 
 	it('reconciles orphaned active native history entries while keeping active, imported, and downloaded rows', async () => {

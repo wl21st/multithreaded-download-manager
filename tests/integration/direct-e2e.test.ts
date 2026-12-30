@@ -80,7 +80,7 @@ describe('End-to-end direct-to-disk download lifecycle (real native-host/host.mj
 			data: payload,
 			acceptRanges: true,
 			chunkSize: 32 * 1024,
-			chunkDelayMs: 10,
+			chunkDelayMs: 50,
 		})
 
 		// Pre-create colliding file to verify collision-free finalization preserves original
@@ -125,6 +125,10 @@ describe('End-to-end direct-to-disk download lifecycle (real native-host/host.mj
 
 		// Simulate browser restart: wait for pause flush/abort to settle, drop in-memory task, and disconnect host
 		await (task as any).flushBeforeRemove.sync(() => { })
+		const committedAtPause = JSON.parse(fs.readFileSync(metaFile, 'utf-8')).committedRanges as [number, number][]
+		const committedBytes = committedAtPause.reduce((sum, [, length]) => sum + length, 0)
+		assert.ok(committedBytes < payload.length,
+			'pause must land mid-download so the reload has ranges left to fetch')
 		const savedData = { ...task.data, creationDate: new Date(task.data.creationDate) }
 		const savedId = task.id
 		const idx = (Task as any).list.indexOf(task)

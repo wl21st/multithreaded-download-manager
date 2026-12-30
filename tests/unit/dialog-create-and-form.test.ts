@@ -385,6 +385,9 @@ function buildTaskFormDom(): FakeHTMLFormElement {
 	const errors = makeElement('ul')
 	errors.classList.add('submission-errors')
 	failures.appendChild(errors)
+	const duplicates = makeElement('ul')
+	duplicates.classList.add('submission-duplicates')
+	failures.appendChild(duplicates)
 	const retryButton = makeElement('button')
 	retryButton.classList.add('retry-failed')
 	retryButton.type = 'button'
@@ -874,7 +877,7 @@ describe('src/dialog/create.ts & src/dialog/task-form.ts', () => {
 		])
 	})
 
-	it('shows failed entries and retries only those entries with their original submission options', async () => {
+	it('retains original retry options when Download anyway also fails', async () => {
 		const dom = buildCreateDocumentDom()
 		const form = dom.form as any as InstanceType<typeof TaskFormElement>
 		const acceptedUrl = 'https://example.com/accepted.zip'
@@ -885,13 +888,17 @@ describe('src/dialog/create.ts & src/dialog/task-form.ts', () => {
 			if (message?.remoteProxyId !== 'BackgroundRemote' || message.name !== 'createTasks')
 				return origSendMessage(message)
 			submissions.push(message.args)
+			if (message.args[2]?.overrideDuplicates) {
+				return [{ outcome: 'failed', error: 'Override initialization failed' }]
+			}
 			return submissions.length === 1 ? [
 				{ outcome: 'created', taskId: 10 },
-				{ outcome: 'duplicate' },
+				{ outcome: 'duplicate', reasons: [] },
 				{ outcome: 'failed', error: 'Task initialization failed' },
 			] : [{ outcome: 'created', taskId: 11 }]
 		}
 		form.init()
+		form.getIgnoreHistory = () => true
 		form.setSubmissionMode('paused')
 		dom.form.querySelector('[data-key="url"]')!.disabled = true
 		dom.form.querySelector('[data-key="filenameTemplate"]')!.value = 'reports'
@@ -910,17 +917,90 @@ describe('src/dialog/create.ts & src/dialog/task-form.ts', () => {
 		const errors = dom.form.querySelector('.submission-errors')!
 		assert.deepEqual(errors.children.map(item => item.textContent), [`${failedUrl} — Task initialization failed`])
 
+		const skippedRow = dom.form.querySelector('.submission-duplicates')!.children[0]
+		skippedRow.children[1].click()
+		await new Promise(resolve => setTimeout(resolve, 0))
+		assert.deepEqual(submissions[1][2], { overrideDuplicates: true })
+		assert.deepEqual(errors.children.map(item => item.textContent), [
+			`${failedUrl} — Task initialization failed`,
+			`${duplicateUrl} — Override initialization failed`,
+		])
+
 		dom.form.querySelector('.retry-failed')!.click()
 		await new Promise(resolve => setTimeout(resolve, 0))
-		assert.equal(submissions.length, 2)
-		const [tasks, sourceDownloadIds] = submissions[1]
+		assert.equal(submissions.length, 4)
+		const [tasks, sourceDownloadIds, admissionOptions] = submissions[2]
 		assert.deepEqual(tasks.map(({ url, state, inum, filenameTemplate }: any) =>
 			({ url, state, inum, filenameTemplate })), [{
 			url: failedUrl, state: 'paused', inum: 3, filenameTemplate: 'reports/',
 		}])
 		assert.deepEqual(sourceDownloadIds, [503])
+		assert.deepEqual(admissionOptions, { ignoreHistory: true })
+		assert.equal(submissions[3][0][0].url, duplicateUrl)
+		assert.deepEqual(submissions[3][2], { ignoreHistory: true })
 		assert.equal(dom.form.querySelector('.submission-failures')!.hidden, true)
 		assert.equal(recorded.windowsRemoveCalls.length, 1)
+	})
+
+	it('Download anyway submits only that entry with override and keeps it visible while it is still a duplicate', async () => {
+		const dom = buildCreateDocumentDom()
+		const form = dom.form as any as InstanceType<typeof TaskFormElement>
+		const duplicateUrl = 'https://example.com/again.zip'
+		const submissions: any[][] = []
+		webextEnv.browser.runtime.sendMessage = async (message: any) => {
+			if (message?.remoteProxyId !== 'BackgroundRemote' || message.name !== 'createTasks')
+				return origSendMessage(message)
+			submissions.push(message.args)
+			return submissions.length === 1
+				? [{ outcome: 'duplicate', reasons: [{ kind: 'task', state: 'paused' }] }]
+				: [{ outcome: 'duplicate', reasons: [{ kind: 'history', status: 'downloaded' }] }]
+		}
+		form.init()
+		form.setSubmissionMode('paused')
+		dom.form.querySelector('[data-key="url"]')!.disabled = true
+		form.getDataList = () => [{ url: duplicateUrl }]
+
+		dom.form.querySelector('.submit')!.click()
+		await new Promise(resolve => setTimeout(resolve, 0))
+		const rows = dom.form.querySelector('.submission-duplicates')!.children
+		assert.equal(rows.length, 1)
+		assert.match(rows[0].children[0].textContent, /Paused in the download list/)
+
+		;(rows[0].children[1] as any).click()
+		await new Promise(resolve => setTimeout(resolve, 0))
+		assert.equal(submissions.length, 2)
+		const [tasks, , options] = submissions[1]
+		assert.equal(tasks.length, 1)
+		assert.equal(tasks[0].url, duplicateUrl)
+		assert.equal(tasks[0].inum, 1)
+		assert.deepEqual(options, { overrideDuplicates: true })
+		const remaining = dom.form.querySelector('.submission-duplicates')!.children
+		assert.equal(remaining.length, 1)
+		assert.match(remaining[0].children[0].textContent, /Download history: Downloaded/)
+	})
+
+	it('Download anyway clears the entry once that entry is created', async () => {
+		const dom = buildCreateDocumentDom()
+		const form = dom.form as any as InstanceType<typeof TaskFormElement>
+		const duplicateUrl = 'https://example.com/clears.zip'
+		webextEnv.browser.runtime.sendMessage = async (message: any) => {
+			if (message?.remoteProxyId !== 'BackgroundRemote' || message.name !== 'createTasks')
+				return origSendMessage(message)
+			return message.args[2]?.overrideDuplicates
+				? [{ outcome: 'created', taskId: 21 }]
+				: [{ outcome: 'duplicate', reasons: [{ kind: 'in-flight' }] }]
+		}
+		form.init()
+		form.setSubmissionMode('paused')
+		dom.form.querySelector('[data-key="url"]')!.disabled = true
+		form.getDataList = () => [{ url: duplicateUrl }]
+
+		dom.form.querySelector('.submit')!.click()
+		await new Promise(resolve => setTimeout(resolve, 0))
+		;(dom.form.querySelector('.submission-duplicates')!.children[0].children[1] as any).click()
+		await new Promise(resolve => setTimeout(resolve, 0))
+		assert.equal(dom.form.querySelector('.submission-duplicates')!.children.length, 0)
+		assert.equal(dom.form.querySelector('.submission-errors')!.children.length, 0)
 	})
 
 	it('sends Firefox download IDs with manual imports when removal is selected', async () => {
@@ -1215,7 +1295,7 @@ describe('src/dialog/edit.ts Enter submission and focus behavior', () => {
 		}
 	})
 
-	it('defaults to highest-scoring Top 5 suggestion on open, supports human override, preserves ?id= tasks, and keeps preset memory', async () => {
+	it('defaults to the highest-scoring suggestion, supports human override, and keeps preset memory', async () => {
 		await webextEnv.setStorage({ filenameTemplate: '*name*', filenameMissingTitleMode: 'strip' })
 		const ls = (globalThis as any).localStorage
 		ls.setItem('filenamePreset./dialog/edit.html', 'hostFolder')
@@ -1274,18 +1354,30 @@ describe('src/dialog/edit.ts Enter submission and focus behavior', () => {
 			cleanup1()
 		}
 
-		// 2) Existing task (?id=7) preserves its stored filenameTemplate
-		const root2 = makeElement('body')
-		const form2 = buildTaskFormDom()
-		root2.appendChild(form2)
-		activeDocument = root2
+	})
+
+	it('loads the existing task and stored filename settings when edit context initialization fails', async () => {
+		const root = makeElement('body')
+		const form = buildTaskFormDom()
+		root.appendChild(form)
+		activeDocument = root
+		;(globalThis as any).location = new URL('moz-extension://id/dialog/edit.html')
+		const previousDetection = webextEnv.getStorage().legacyFilenameDetectURLEncoded
+		await webextEnv.setStorage({ legacyFilenameDetectURLEncoded: false })
+		const requests: string[] = []
 		webextEnv.browser.runtime.sendMessage = async (msg: any) => {
+			if (msg?.name === 'getEditDialogInitData') {
+				requests.push(msg.name)
+				throw new Error('Edit context unavailable')
+			}
 			if (msg?.remoteProxyId === 'BackgroundRemote' && msg?.name === 'getTaskData') {
+				requests.push(msg.name)
+				assert.deepEqual(msg.args, [7])
 				return {
 					id: 7,
 					type: 'MultithreadedTask',
 					state: 'paused',
-					url: 'https://cdn.example.com/download.zip',
+					url: 'https://cdn.example.com/Annual%20Budget.pdf',
 					tabTitle: 'Release Notes',
 					filenameTemplate: 'kept-custom.zip',
 					creationDate: new Date(2026, 11, 7),
@@ -1297,12 +1389,22 @@ describe('src/dialog/edit.ts Enter submission and focus behavior', () => {
 			}
 			return origSendMessage(msg)
 		}
-		const { cleanup: cleanup2 } = await initEditDialog('moz-extension://id/dialog/edit.html?id=7')
+		const { cleanup } = await initEditDialog('moz-extension://id/dialog/edit.html?id=7')
 		try {
-			const filenameInput2 = form2.querySelector('[data-key="filenameTemplate"]')!
-			assert.equal(filenameInput2.value, 'kept-custom.zip')
+			assert.deepEqual(requests, ['getEditDialogInitData', 'getTaskData'])
+			assert.equal(form.hidden, false)
+			assert.equal(form.querySelector('.submit')!.disabled, false)
+			assert.equal(form.querySelector('[data-key="url"]')!.value, 'https://cdn.example.com/Annual%20Budget.pdf')
+			const options = form.querySelector('.filename-suggestion-select')!.children
+			assert.equal(options.find(option => option.value === '*name*')?.textContent, 'Annual_20Budget.pdf')
+			assert.equal(form.querySelector('[data-key="filenameTemplate"]')!.value, 'kept-custom.zip')
 		} finally {
-			cleanup2()
+			cleanup()
+			if (previousDetection === undefined) {
+				await webextEnv.browser.storage.local.remove('legacyFilenameDetectURLEncoded')
+			} else {
+				await webextEnv.setStorage({ legacyFilenameDetectURLEncoded: previousDetection })
+			}
 		}
 	})
 

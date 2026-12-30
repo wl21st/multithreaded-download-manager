@@ -27,14 +27,14 @@ import { Task } from './background/task.js';
 import { MultithreadedTask } from './background/multithreaded-task.js';
 import { TaskData } from './common/task-data.js';
 import { localSettings } from './background/settings.js';
-import { sanitizeFilenamePath } from './background/filename.js';
+import { sanitizeFilenamePath } from './common/filename-sanitize.js';
 await MultithreadedTask.initialization;
 await localSettings.post({ keepCompletedTasksContent: false, saveFileTo: 'downloadFolder',
     showNotificationOnAllCompleted: false, playSoundOnAllCompleted: false });
 window.filenameSmoke = {
     async create(url, template) {
         const task = await Task.create({ ...TaskData.default(), state: 'paused', url,
-            filenameTemplate: template, maxThreads: 1, minChunkSize: 1, maxRetries: 0 });
+            filenameTemplate: template, storageAPI: 'SegmentedFile', maxThreads: 1, minChunkSize: 1, maxRetries: 0 });
         void task.start();
         return task.id;
     },

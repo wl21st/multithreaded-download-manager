@@ -282,6 +282,9 @@ function buildPanelEditModalDom() {
 			const retry = makeEl('button')
 			retry.classList.add('retry-failed')
 			el.appendChild(ul)
+			const dups = makeEl('ul')
+			dups.classList.add('submission-duplicates')
+			el.appendChild(dups)
 			el.appendChild(retry)
 		}
 		form.appendChild(el)
@@ -487,6 +490,43 @@ describe('src/panel/edit-modal.ts in-panel Edit modal', () => {
 		}
 	})
 
+	it('cannot apply a delayed duplicate edit to another task', async () => {
+		const dom = buildPanelEditModalDom()
+		activeDoc.body = dom.body
+		let finish!: (response: unknown) => void
+		const delayed = new Promise(resolve => { finish = resolve })
+		const editedTaskIds: number[] = []
+		webextEnv.browser.runtime.sendMessage = async msg => {
+			if (msg.name === 'getEditDialogInitData') {
+				return { settings: new Settings(), os: 'mac', fallbackEncoding: 'UTF-8' }
+			}
+			if (msg.name === 'editTaskData') {
+				editedTaskIds.push(msg.args[0])
+				return delayed
+			}
+			return origSendMessage(msg)
+		}
+		const modalCtrl = createPanelEditModal(dom.modal as any)
+		const task: TaskData = { ...TaskData.default(), state: 'paused' }
+		try {
+			await modalCtrl.open(1, { ...task, url: 'https://example.com/a.zip' })
+			dom.form.querySelector('[data-key="url"]')!.value = 'https://example.com/duplicate.zip'
+			dom.form.querySelector('.submit')!.click()
+			modalCtrl.close()
+			await modalCtrl.open(2, { ...task, url: 'https://example.com/b.zip' })
+
+			finish({ outcome: 'duplicate', reasons: [{ kind: 'task', state: 'paused' }] })
+			await new Promise(resolve => setTimeout(resolve, 0))
+			const duplicateRows = dom.form.querySelector('.submission-duplicates')!
+			duplicateRows.children[0]?.children[1]?.click()
+			assert.deepEqual(editedTaskIds, [1])
+			assert.equal(dom.modal.hidden, false)
+			assert.equal(duplicateRows.children.length, 0)
+		} finally {
+			modalCtrl.cleanup()
+		}
+	})
+
 	it('cancels an Edit request whose task is removed while context is pending', async () => {
 		const dom = buildPanelEditModalDom()
 		activeDoc.body = dom.body
@@ -505,6 +545,35 @@ describe('src/panel/edit-modal.ts in-panel Edit modal', () => {
 			assert.equal(modalCtrl.activeTaskId, undefined)
 		} finally {
 			modalCtrl.cleanup()
+		}
+	})
+
+	it('uses stored filename settings when the initial edit context request fails', async () => {
+		const dom = buildPanelEditModalDom()
+		activeDoc.body = dom.body
+		await webextEnv.setStorage({ legacyFilenameDetectURLEncoded: false })
+		let requests = 0
+		webextEnv.browser.runtime.sendMessage = async msg => {
+			if (msg.name === 'getEditDialogInitData') {
+				requests++
+				throw new Error('Edit context unavailable')
+			}
+			return origSendMessage(msg)
+		}
+		const modalCtrl = createPanelEditModal(dom.modal as any)
+		try {
+			await modalCtrl.open(1, {
+				...TaskData.default(), state: 'paused',
+				url: 'https://example.com/Annual%20Budget.pdf', filenameTemplate: '*name*',
+			})
+			assert.equal(requests, 1)
+			assert.equal(dom.modal.hidden, false)
+			assert.equal(dom.form.querySelector('.submit')!.disabled, false)
+			const options = dom.form.querySelector('.filename-suggestion-select')!.children
+			assert.equal(options.find(option => option.value === '*name*')?.textContent, 'Annual_20Budget.pdf')
+		} finally {
+			modalCtrl.cleanup()
+			await webextEnv.clearStorage()
 		}
 	})
 

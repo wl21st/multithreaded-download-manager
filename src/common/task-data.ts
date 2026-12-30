@@ -93,19 +93,27 @@ export interface TaskData {
 	historyId?: number
 }
 
+export type DuplicateReason =
+	| { kind: 'task'; state: 'queued' | 'downloading' | 'saving' | 'paused' }
+	| { kind: 'in-flight' }
+	| { kind: 'history'; status: 'downloaded' | 'queued' | 'downloading' | 'paused' }
+	| { kind: 'retained-completion' }
+
 export interface TaskAdmissionOptions {
 	ignoreHistory?: boolean
+	overrideDuplicates?: boolean
 }
 
 export type TaskCreationResult =
 	| { outcome: 'created'; taskId: number; historyOverridden?: boolean }
-	| { outcome: 'duplicate' }
+	| { outcome: 'duplicate'; reasons: DuplicateReason[] }
 	| { outcome: 'failed'; error: string }
 
 export type TaskEditResult =
 	| { outcome: 'updated' }
-	| { outcome: 'duplicate' }
+	| { outcome: 'duplicate'; reasons: DuplicateReason[] }
 	| { outcome: 'readonly' }
+	| { outcome: 'failed'; error: string }
 
 export const TaskData = {
 	isEditable(data: TaskData) {

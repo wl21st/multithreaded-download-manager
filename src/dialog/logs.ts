@@ -32,7 +32,7 @@ if (Number.isInteger(id)) {
 			tableContainer.scrollHeight - tableContainer.clientHeight
 	}, 1000)
 	timer.start()
-	timer.onTimer()
+	void timer.runNow()
 }
 
 const rawDataButton = document.getElementById('raw-data') as HTMLInputElement

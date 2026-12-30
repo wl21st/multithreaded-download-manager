@@ -6,6 +6,17 @@ Defines default Enter-key submission behavior, primary-button emphasis, Top 5 hu
 
 ## Requirements
 
+### Requirement: Preserve explicitly entered URLs on submission and retry
+The dialog SHALL submit the actual URL entered by the user or captured for a monitored download, without repeated-query rewriting. It SHALL retain that URL when retrying a failed submission or proceeding with a skipped entry. An explicit URL edit SHALL use the edited URL; repeated-query normalization SHALL only affect duplicate admission.
+
+#### Scenario: Retry a failed submission with a compounded query
+- **WHEN** a submission of `https://a.com/dl?click=1?click=1` fails and the user retries it
+- **THEN** the retry submits the same URL and options, not the normalized duplicate key
+
+#### Scenario: Apply an explicit URL edit
+- **WHEN** an editable task's URL is changed and the edit is admitted, including after a duplicate override
+- **THEN** the task retains the user-entered URL, not its normalized comparison key
+
 ### Requirement: Default primary button activation on Enter in the Edit Task dialog
 The Edit Task dialog SHALL activate its primary submit action (**Download** for new or monitored tasks, **OK** for editable existing tasks) when the user presses `Enter` with no modifier keys while the dialog is editable, including on initial open and while focus is on a `<select>` control.
 

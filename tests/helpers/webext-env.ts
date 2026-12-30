@@ -74,7 +74,7 @@ let connectNativeHandler: ((application: string) => MockNativePort) | undefined
 let realNativeHostEnabled = false
 const activeRealHostChildren = new Set<ChildProcess>()
 
-function createRealNativeHostPort(application: string): MockNativePort {
+export function createRealNativeHostPort(application: string): MockNativePort {
 	const onMessage = new MockWebExtEvent<(msg: any) => void>()
 	const onDisconnect = new MockWebExtEvent<(port: MockNativePort) => void>()
 	const hostScript = path.join(REPO_ROOT, 'native-host/host.mjs')

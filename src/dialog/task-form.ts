@@ -13,6 +13,21 @@ import {
 	hasFilenameTemplateToken,
 } from "../common/filename-template.js";
 import { M } from "../util/webext/i18n.js";
+import { describeDuplicateReasons, formatEntryLabel } from "../common/duplicate-report.js";
+import { admissionOptionsFor } from "../common/url-admission.js";
+
+interface DuplicateEntry {
+	item: TaskFormItem
+	formObj: Partial<TaskData>
+	admissionOptions?: TaskAdmissionOptions
+	reasons: string[]
+}
+
+interface TaskFormSubmission {
+	items: TaskFormItem[]
+	formObj: Partial<TaskData>
+	admissionOptions?: TaskAdmissionOptions
+}
 
 export type TaskFormSubmissionMode = 'download' | 'paused'
 export type TaskFormItem = Partial<TaskData> & { removeSourceDownloadId?: number }
@@ -35,6 +50,8 @@ export class TaskFormElement extends HTMLFormElement {
 	private suppressPresetMemoryUpdate = false
 	private syncFilenameControls?: () => void
 	private suggestionSelectInitialized = false
+	private resetSubmissionReview?: () => void
+	duplicateOverrideMessage: 'duplicateDownloadAnyway' | 'duplicateApplyAnyway' = 'duplicateDownloadAnyway'
 
 	init(options: TaskFormInitOptions = {}) {
 		const handleClose = options.onClose ?? closeWindow
@@ -77,47 +94,87 @@ export class TaskFormElement extends HTMLFormElement {
 			} finally { this.addingPaused-- }
 		})
 
-		let retryItems: TaskFormItem[] = []
-		let retryOptions: Partial<TaskData> = {}
-		let retryAdmissionOptions: TaskAdmissionOptions | undefined
-		const submit = async (
-			dataList: TaskFormItem[],
-			formObj: Partial<TaskData>,
-			admissionOptions?: TaskAdmissionOptions,
-		) => {
-			if (submitButton.disabled) return
-			submitButton.disabled = addPausedButton.disabled = retryButton.disabled = true
-			let results: void | TaskCreationResult[]
-			try {
-				results = await this.submitData(dataList, formObj, admissionOptions)
-			} catch (error) {
-				results = dataList.map(() => ({ outcome: 'failed', error: String(error) }))
-			} finally {
-				submitButton.disabled = addPausedButton.disabled = retryButton.disabled = false
-			}
-
-			errorList.textContent = ''
-			retryItems = []
-			for (const [index, result] of (results || []).entries()) {
-				if (result.outcome !== 'failed') continue
-				const data = dataList[index]
+		let submissionSession = 0
+		let retries: TaskFormSubmission[] = []
+		let duplicateEntries: DuplicateEntry[] = []
+		const duplicateList = this.querySelector<HTMLUListElement>('.submission-duplicates')!
+		const failureMessage = this.querySelector<HTMLElement>('.submission-error-message')
+		const renderReview = () => {
+			duplicateList.textContent = ''
+			for (const entry of duplicateEntries) {
 				const item = document.createElement('li')
-				item.textContent = `${formObj.url ?? data.url} — ${result.error}`
-				errorList.appendChild(item)
-				retryItems.push({ ...data, inum: data.inum ?? index + 1 })
+				const label = document.createElement('span')
+				label.textContent = formatEntryLabel(entry.formObj.url ?? entry.item.url, entry.reasons.join('; '))
+				const button = document.createElement('button')
+				button.type = 'button'
+				button.className = 'download-anyway dialog-button'
+				button.textContent = M(this.duplicateOverrideMessage)
+				button.addEventListener('click', () => void downloadAnyway(entry))
+				item.appendChild(label)
+				item.appendChild(button)
+				duplicateList.appendChild(item)
 			}
+			retryButton.hidden = retries.length === 0
+			if (failureMessage) failureMessage.hidden = retryButton.hidden
+			failures.hidden = retryButton.hidden && duplicateEntries.length === 0
+		}
+		const resetSubmissionReview = this.resetSubmissionReview = () => {
+			submissionSession++
+			retries = []
+			duplicateEntries = []
+			errorList.textContent = ''
+			renderReview()
+		}
+		const downloadAnyway = (entry: DuplicateEntry) => {
+			if (submitButton.disabled || !duplicateEntries.includes(entry)) return
+			duplicateEntries = duplicateEntries.filter(other => other !== entry)
+			void submit([{ items: [entry.item], formObj: entry.formObj, admissionOptions: entry.admissionOptions }], true)
+		}
+		const submit = async (submissions: TaskFormSubmission[], override = false) => {
+			const session = submissionSession
+			const submitData = this.submitData
+			submitButton.disabled = addPausedButton.disabled = retryButton.disabled = true
+			try {
+				for (const { items, formObj, admissionOptions } of submissions) {
+					let results: void | TaskCreationResult[]
+					try {
+						results = await submitData(items, formObj, override ? { overrideDuplicates: true } : admissionOptions)
+					} catch (error) {
+						results = items.map(() => ({ outcome: 'failed', error: String(error) }))
+					}
+					if (session !== submissionSession) return
 
-			failures.hidden = retryItems.length === 0
-			if (retryItems.length) {
-				retryOptions = formObj
-				retryAdmissionOptions = admissionOptions
-				return
+					const failedItems: TaskFormItem[] = []
+					for (const [index, result] of (results || []).entries()) {
+						const data = items[index]
+						const item = { ...data, inum: data.inum ?? index + 1 }
+						if (result.outcome === 'duplicate') {
+							duplicateEntries.push({ item, formObj, admissionOptions, reasons: describeDuplicateReasons(result.reasons) })
+						} else if (result.outcome === 'failed') {
+							const label = document.createElement('li')
+							label.textContent = formatEntryLabel(formObj.url ?? item.url, result.error)
+							errorList.appendChild(label)
+							failedItems.push(item)
+						}
+					}
+					if (failedItems.length) retries.push({ items: failedItems, formObj, admissionOptions })
+				}
+			} finally {
+				if (session === submissionSession) {
+					submitButton.disabled = addPausedButton.disabled = retryButton.disabled = false
+				}
 			}
+			renderReview()
+			if (retries.length || duplicateEntries.length) return
 			this.saveNetworkOptions()
 			void handleClose()
 		}
 		retryButton.addEventListener('click', () => {
-			void submit(retryItems, retryOptions, retryAdmissionOptions)
+			if (submitButton.disabled || !retries.length) return
+			const submissions = retries
+			retries = []
+			errorList.textContent = ''
+			void submit(submissions)
 		})
 
 		this.addEventListener('submit', async event => {
@@ -144,7 +201,8 @@ export class TaskFormElement extends HTMLFormElement {
 
 			const admissionOptions: TaskAdmissionOptions | undefined =
 				this.getIgnoreHistory() ? { ignoreHistory: true } : undefined
-			await submit(dataList, formObj, admissionOptions)
+			resetSubmissionReview()
+			await submit([{ items: dataList, formObj, admissionOptions }])
 		})
 
 		this.querySelector('.cancel')!.addEventListener('click', () => { void handleClose() })
@@ -400,6 +458,8 @@ export class TaskFormElement extends HTMLFormElement {
 	}
 
 	resetForTaskLoad() {
+		this.resetSubmissionReview?.()
+		this.duplicateOverrideMessage = 'duplicateDownloadAnyway'
 		this.classList.remove('editing', 'readonly', 'no-range', 'monitor', 'submit-paused')
 		this.addingPaused = 0
 		this.submissionMode = 'download'
@@ -426,13 +486,10 @@ export class TaskFormElement extends HTMLFormElement {
 			'.destination-label',
 			'.original-filename-label',
 			'.filename-suggestions-label',
-			'.submission-failures',
 		]) {
 			const el = this.querySelector<HTMLElement>(sel)
 			if (el) el.hidden = true
 		}
-		const errList = this.querySelector('.submission-errors')
-		if (errList) errList.textContent = ''
 		this.setFilenameSuggestions([])
 		this.submitData = () => { }
 		this.getDataList = () => [{}]
@@ -457,7 +514,7 @@ export class TaskFormElement extends HTMLFormElement {
 		} as MultithreadedTaskData))
 		const sourceDownloadIds = dataList.map(item => item.removeSourceDownloadId ?? null)
 		const hasSourceIds = sourceDownloadIds.some(id => id !== null)
-		const admissionOptions = options?.ignoreHistory ? { ignoreHistory: true } : undefined
+		const admissionOptions = admissionOptionsFor(options)
 		const results = admissionOptions
 			? await backgroundRemote.createTasks(
 				tasks,

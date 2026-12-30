@@ -543,6 +543,8 @@ queueLimitInvalidHostname:
 	message: '请输入精确主机名，不要包含协议、端口、路径或通配符。'
 queueLimitDuplicateHostname:
 	message: '已存在针对“$1”的规则。'
+queueLimitSaveFailed:
+	message: '无法保存此限制，仍使用上次保存的限制。'
 # Output filename template customization
 filenameTemplateSection:
 	message: '输出文件名模板'
@@ -600,7 +602,7 @@ optionClickDownloadNote:
 optionClickDownloadAdded:
 	message: "已添加到下载管理器"
 optionClickDownloadDuplicate:
-	message: "此链接已在下载管理器中"
+	message: "已跳过下载"
 optionClickDownloadFailed:
 	message: "无法添加下载任务"
 # 下载历史与覆盖
@@ -632,6 +634,28 @@ historyStatusPaused:
 	message: "已暂停"
 historyStatusFailed:
 	message: "失败"
+duplicateReasonTaskQueued:
+	message: "已在队列中"
+duplicateReasonTaskDownloading:
+	message: "正在下载"
+duplicateReasonTaskSaving:
+	message: "正在保存"
+duplicateReasonTaskPaused:
+	message: "已在下载列表中暂停"
+duplicateReasonInFlight:
+	message: "另一条相同地址的记录正在添加"
+duplicateReasonHistory:
+	message: "下载历史：$1"
+duplicateReasonRetainedCompletion:
+	message: "已完成，但历史记录未能确认"
+duplicateSkipGroupLine:
+	message: "$1：$2 个地址"
+duplicateSkipReview:
+	message: "打开下载选项，或在下载管理器中选择“新建下载任务”并粘贴链接。选择“仍然下载”以继续。"
+duplicateDownloadAnyway:
+	message: "仍然下载"
+duplicateApplyAnyway:
+	message: "仍然应用"
 historySourceNative:
 	message: "原生"
 historySourceImported:

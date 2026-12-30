@@ -6,7 +6,7 @@ import {
 	hasFilenameTemplateToken,
 	resolveFilenameTemplateString,
 } from "../common/filename-template.js";
-import { sanitizeFilenamePath } from "./filename.js";
+import { sanitizeFilenamePath } from "../common/filename-sanitize.js";
 
 export let platformOS: browser.runtime.PlatformOs = 'win'
 export const filenameRequirementsInitialized =

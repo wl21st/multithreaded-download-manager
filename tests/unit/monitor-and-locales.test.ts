@@ -10,6 +10,7 @@ import { localSettings } from '../../src/background/settings.js'
 import { Task } from '../../src/background/task.js'
 import { DownloadHistory } from '../../src/background/download-history.js'
 import { TaskData } from '../../src/common/task-data.js'
+import { describeDuplicateReason } from '../../src/common/duplicate-report.js'
 import '../../src/background/multithreaded-task.js'
 import {
 	isContentTypeIncluded,
@@ -356,6 +357,10 @@ describe('src/background/monitor.ts', () => {
 			assert.deepEqual(queuedRes, { cancel: true })
 			assert.equal(recorded.windowsCreateCalls.length, 0)
 			assert.equal(recorded.notificationsCreateCalls.length, 1)
+			assert.ok(recorded.notificationsCreateCalls[0].message.includes(
+				describeDuplicateReason({ kind: 'task', state: 'queued' }),
+			))
+			assert.equal(recorded.notificationsCreateCalls[0].message.includes(queuedUrl), false)
 
 			// 2. Downloaded history record (after task removal) skips prompt dialog
 			const histUrl = 'https://example.com/files/in-history.zip'
@@ -439,7 +444,12 @@ describe('src/background/monitor.ts', () => {
 				assert.equal((Task as any).list[0].data.submittedUrl, compoundedUrl)
 				assert.equal(warnings.length, 0)
 
-				// Keep task active (network fails immediately in unit test environment)
+				// Let the immediate helper-unavailable failure settle, then keep the task active
+				const settleDeadline = Date.now() + 1000
+				while ((Task as any).list[0].data.state !== 'failed' && Date.now() < settleDeadline) {
+					await new Promise(r => setTimeout(r, 0))
+				}
+				assert.equal((Task as any).list[0].data.state, 'failed')
 				;(Task as any).list[0].data.state = 'queued'
 
 				// M1: direct path deduplicates single-suffix URL against existing compounded task
@@ -808,6 +818,7 @@ describe('src/_locales/* parity', () => {
 		'queueLimitInvalidNumber',
 		'queueLimitInvalidHostname',
 		'queueLimitDuplicateHostname',
+		'queueLimitSaveFailed',
 	]
 	const filenameTemplateKeys = [
 		'filenameTemplateSection',
@@ -850,12 +861,19 @@ describe('src/_locales/* parity', () => {
 		'stateFilterCompleted',
 		'stateFilterFailed',
 	]
+	const duplicateReportKeys = [
+		'duplicateReasonTaskQueued', 'duplicateReasonTaskDownloading', 'duplicateReasonTaskSaving',
+		'duplicateReasonTaskPaused', 'duplicateReasonInFlight', 'duplicateReasonHistory',
+		'duplicateReasonRetainedCompletion', 'duplicateSkipGroupLine', 'duplicateSkipReview',
+		'duplicateDownloadAnyway', 'duplicateApplyAnyway',
+	]
 	const baselineKeys = enKeys.filter(k =>
 		!recoveryKeys.includes(k) && !aboutKeys.includes(k) &&
 		!directStorageKeys.includes(k) && !webpageMenuKeys.includes(k) &&
 		!queueLimitKeys.includes(k) &&
 		!filenameTemplateKeys.includes(k) &&
-		!panelUiKeys.includes(k)
+		!panelUiKeys.includes(k) &&
+		!duplicateReportKeys.includes(k)
 	)
 	const localeDirs = fs.readdirSync(localesDir, { withFileTypes: true })
 		.filter((d: any) => d.isDirectory())

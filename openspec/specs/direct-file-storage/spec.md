@@ -114,3 +114,49 @@ The change MUST include reproducible before/after baseline benchmarks covering b
 - **THEN** `native-host` CPU usage stays below 30% (down from ~100% single-core saturation)
 - **AND** Firefox CPU usage stays below 50% (down from ~150%)
 - **AND** aggregate download throughput is maintained or improved with all `direct-file-storage` durability and recovery tests passing
+
+### Requirement: Single shared transfer open per task
+The system MUST serialize transfer-open requests for one direct-storage task. Concurrent callers that need an open transfer MUST share one in-flight open, MUST resolve to the same destination identity (`taskUuid` and partial-file paths), and MUST NOT issue a second native-host open for that task while an open is pending or already established.
+
+#### Scenario: Concurrent first open with no destination
+- **WHEN** two callers request an open transfer for a task with no destination at the same time
+- **THEN** both callers receive the same destination identity
+- **AND** the native host receives exactly one open request for that task
+
+#### Scenario: Concurrent resume while the transfer is closed
+- **WHEN** a task with an existing destination has no open transfer and two callers (for example, load and checksum verification) request one at the same time
+- **THEN** the native host receives exactly one open request
+- **AND** both callers operate on the same open transfer
+
+#### Scenario: Abort while an open is pending
+- **WHEN** a transfer abort is requested while an open for the same task is still pending
+- **THEN** the abort takes effect after the open completes
+- **AND** the transfer is closed and the native host session for that task is aborted
+
+### Requirement: Bounded native-host request time
+Every native-host request other than the interactive folder picker MUST complete or fail within a bounded time. When the bound expires, the request MUST fail with a timeout error, the helper connection MUST be torn down so the helper closes its open sessions, and each affected transfer MUST report an actionable error. Transfers interrupted this way MUST remain resumable from their durable checkpoint. A reply that arrives after its request timed out MUST be ignored.
+
+#### Scenario: Quick command never answers
+- **WHEN** a quick native-host request such as `openTask`, `writeChunk`, or `checkpoint` receives no reply within its bound
+- **THEN** the request fails with a timeout error
+- **AND** the helper connection is torn down
+- **AND** the affected transfer reports an error that explains the helper stopped responding
+
+#### Scenario: Pause while the helper is stalled
+- **WHEN** a user pauses a direct-storage task while a checkpoint request is unanswered
+- **THEN** the pause completes once the bound expires and the transfer is closed
+- **AND** the task reports the helper timeout as its error instead of pausing silently
+- **AND** its last durable checkpoint is preserved so the task can resume from it
+
+#### Scenario: Long verification or finalization
+- **WHEN** `verifyChecksum` or `finalizeTask` is still running after the quick-command bound
+- **THEN** the request continues to run until its longer bound expires
+- **AND** it is not reported as a timeout before that bound
+
+#### Scenario: Folder picker awaiting the user
+- **WHEN** a folder picker is open and the user has not yet chosen a folder
+- **THEN** no timeout applies to the picker request
+
+#### Scenario: Late reply after a timeout
+- **WHEN** a reply arrives for a request that already timed out
+- **THEN** the reply is ignored and does not resolve or reject any other request

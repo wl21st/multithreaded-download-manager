@@ -123,14 +123,14 @@ let showTooltipTimer = new Timer(() => {
 	browser.browserAction.setTitle({ title: S.showTooltip ? Task.getTooltip() : null })
 })
 function updateTooltip(hasProgressing = !!Task.countProgressing()) {
-	if (S.showTooltip) showTooltipTimer.onTimer()
+	if (S.showTooltip) void showTooltipTimer.runNow()
 	if (S.showTooltip && hasProgressing)
 		showTooltipTimer.start(2000)
 	else
 		showTooltipTimer.stop()
 }
 localSettings.listen('showTooltip', value => {
-	if (!value) showTooltipTimer.onTimer()
+	if (!value) void showTooltipTimer.runNow()
 	updateTooltip()
 }, 'skip' /* called in updateBadge */)
 

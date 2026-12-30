@@ -1,5 +1,7 @@
 # Design
 
+> **Status clarification:** This archived design describes the earlier history implementation. The later `2026-12-25-p2-2026-12-23-match-repeated-query-variants-as-duplicates` and `2026-12-25-p2-2026-12-25-remove-ingress-query-sanitization` changes supersede its matching-key details. Derive raw and normalized keys separately; preserve the original submitted URL and unnormalized effective final URL for download/retry and history. The historical phrase “Normalize url” below means derive a key, not rewrite the URL. Current requirements live in `openspec/specs/download-url-admission/spec.md` and `openspec/specs/download-history/spec.md`.
+
 ## Context
 
 The manager persists live tasks in the `tasks` IndexedDB database (`SimpleStorage.create('tasks')` in `src/background/task.ts`), keyed by numeric `taskId`. Every retained row in `tasks` is loaded into `Task.list` during startup initialization and rendered in the panel UI; `tasks` already drives the download queue via `state: 'queued'` and `queueOrder`. Duplicate admission (`Task.admitTasks`) currently builds a `Set` of normalized URL keys from `Task.list` across all states, which both forgets completed URLs once cleared or removed on startup and rejects re-adding URLs whose only existing task is `failed`. `src/manifest.cson` already grants `unlimitedStorage`.

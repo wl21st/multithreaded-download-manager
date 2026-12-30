@@ -4,12 +4,14 @@ import './monitor.js'
 
 import { isWebExtOOPDisabled } from './webext-oop.js';
 import { registerRemoteHandler } from "../util/webext/remote.js";
+import type { EditSuggestionInitData } from "../common/edit-context.js";
 import { MultithreadedTaskData, TaskData, TaskCreationResult, TaskAdmissionOptions } from "../common/task-data.js";
 import { DownloadHistoryQuery } from "../common/download-history.js";
 import { DownloadHistory } from "./download-history.js";
 import { changePanelFilterHistory } from './panel-filter-history.js';
 import { PanelFilterHistoryChange } from '../panel/panel-filter.js';
 import { removeBrowserDownload } from "../common/common.js";
+import { admissionOptionsFor } from "../common/url-admission.js";
 import { Task } from "./task.js";
 import { openPopupWindow, openOptions } from "./open-window.js";
 import { SimpleMutableFile } from "../util/storage.js";
@@ -39,11 +41,8 @@ function serializeHostError(err: unknown) {
 	}
 }
 
-export interface EditDialogInitData {
+export interface EditDialogInitData extends EditSuggestionInitData {
 	taskData?: TaskData
-	settings: EditDialogSettings
-	os: browser.runtime.PlatformOs
-	fallbackEncoding: string
 }
 
 export class BackgroundRemote {
@@ -63,7 +62,7 @@ export class BackgroundRemote {
 		sourceDownloadIds?: (number | null)[],
 		options?: TaskAdmissionOptions,
 	): Promise<TaskCreationResult[]> {
-		const admissionOptions = options?.ignoreHistory ? { ignoreHistory: true } : undefined
+		const admissionOptions = admissionOptionsFor(options)
 		const results = await Task.createAdmittedBatch(dataList, admissionOptions)
 		if (sourceDownloadIds) await Promise.all(results.map(async (result, index) => {
 			const id = sourceDownloadIds[index]
@@ -143,10 +142,10 @@ export class BackgroundRemote {
 		}
 	}
 
-	async editTaskData(id: number, data: Partial<TaskData>) {
+	async editTaskData(id: number, data: Partial<TaskData>, options?: TaskAdmissionOptions) {
 		const task = Task.get(id)
 		if (!task) return undefined
-		return task.editDataAdmitted(data)
+		return task.editDataAdmitted(data, options)
 	}
 
 	playAllCompletedSound() { Task.playAllCompletedSound() }

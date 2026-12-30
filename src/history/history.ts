@@ -206,9 +206,18 @@ export async function initHistoryPage(options: HistoryPageOptions = {}) {
 		}
 	}
 
+	const invalidateFilteredActions = () => {
+		deleteFilteredButton.disabled = exportButton.disabled = true
+		return ++activeRequestId
+	}
+
 	const refresh = async (resetPage = false) => {
+		if (searchTimer !== undefined) {
+			clearTimeout(searchTimer)
+			searchTimer = undefined
+		}
 		if (resetPage) currentPage = 0
-		const reqId = ++activeRequestId
+		const reqId = invalidateFilteredActions()
 		const query = buildHistoryQuery(
 			{ searchInput, statusSelect, sourceSelect, duplicatesSelect },
 			currentPage,
@@ -250,6 +259,7 @@ export async function initHistoryPage(options: HistoryPageOptions = {}) {
 			void refresh(true)
 			return
 		}
+		invalidateFilteredActions()
 		searchTimer = setTimeout(() => {
 			searchTimer = undefined
 			void refresh(true)
@@ -274,6 +284,7 @@ export async function initHistoryPage(options: HistoryPageOptions = {}) {
 	})
 
 	const exportFiltered = async () => {
+		if (exportButton.disabled) return
 		const ids = lastResult.allIds
 		if (!ids.length) return
 		const fetched = (await backend.getDownloadHistoryByIds(ids)) ?? []
@@ -312,6 +323,7 @@ export async function initHistoryPage(options: HistoryPageOptions = {}) {
 	})
 
 	deleteFilteredButton.addEventListener('click', () => {
+		if (deleteFilteredButton.disabled) return
 		const ids = lastResult.allIds
 		if (!ids.length) return
 		if (!confirmFn(M('historyConfirmDeleteFiltered', ids.length))) return

@@ -1,5 +1,7 @@
 # Proposal
 
+> **Status update (2026-12-25):** The repeated-query collapse in this change was superseded by `2026-12-25-p2-2026-12-23-match-repeated-query-variants-as-duplicates` (#22) and removed from the main spec by `2026-12-25-p2-2026-12-25-remove-ingress-query-sanitization`. Downloads and stored URLs keep the incoming URL. Repeated-query variants match as duplicates through normalized keys (`collapseRepeatedQuerySuffixes`). `RepeatedQueryUrlSanitizer.sanitize` is no longer called at ingress. The DOM `href` restoration in this change still applies.
+
 ## Why
 
 When MDM intercepts a webpage link click and prevents browser navigation—either via macOS click-download shortcuts (`plainClickDownload` / `optionClickDownload`) or via cross-platform download monitoring (`monitorDownload` returning `{ cancel: true }` on macOS, Windows, and Linux)—the webpage stays open. On sites whose pointer or click handlers mutate the anchor's `href` in place (for example, appending `?click=1` or `?submit=1`), the mutated `href` sticks in the DOM and compounds on repeat clicks (`dl/1?click=1`, `dl/1?click=1?click=1`, `dl/1?submit=1?submit=1`), defeating duplicate URL detection and polluting tasks and persistent download history with invalid URLs.

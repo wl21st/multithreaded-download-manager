@@ -24,7 +24,18 @@ function createFixture(rootDir: string) {
 
 	fs.writeFileSync(
 		changelogPath,
-		'## [1.2.3] - 2026-12-03\n\n### Added\n- Fixture release.\n',
+		[
+			'## [1.2.3] - 2026-12-03',
+			'',
+			'### Added',
+			'- Fixture release.',
+			'',
+			'## [1.2.2] - 2026-12-02',
+			'',
+			'### Fixed',
+			'- Previous fixture release.',
+			'',
+		].join('\n'),
 		'utf-8'
 	)
 	fs.writeFileSync(
@@ -190,6 +201,11 @@ describe('build.js', () => {
 				assert.equal(fs.existsSync(path.join(distDir, 'panel/panel.html')), true)
 				assert.equal(fs.existsSync(path.join(distDir, 'panel/panel.css')), true)
 				assert.equal(fs.existsSync(path.join(distDir, 'changelog.json')), true)
+				const changelog = JSON.parse(
+					fs.readFileSync(path.join(distDir, 'changelog.json'), 'utf-8')
+				) as { releases: Array<{ version: string }> }
+				assert.deepEqual(changelog.releases.map(release => release.version), ['1.2.3', '1.2.2'])
+				assert.equal(changelog.releases[0].version, res.version)
 				assert.equal(fs.existsSync(path.join(tmpDir, 'typings/generated/messages.d.ts')), true)
 
 				const xpiPath = path.join(tmpDir, 'fixture-1.2.3.unsigned.xpi')
@@ -259,6 +275,24 @@ describe('build.js', () => {
 			try {
 				assert.equal(fs.existsSync(dtsPath), true)
 				assert.equal(fs.existsSync(path.join(distDir, 'panel/panel.html')), true)
+
+				// FSEvents can drop events for changes made right after the watcher is armed,
+				// so retry the sentinel write until the root watcher reports it.
+				const readyCson = path.join(srcDir, 'ready.cson')
+				const readyJson = path.join(distDir, 'ready.json')
+				let armed = false
+				for (let attempt = 1; attempt <= 20 && !armed; attempt++) {
+					fs.writeFileSync(readyCson, `ready: ${attempt}\n`, 'utf-8')
+					const deadline = Date.now() + 250
+					while (!armed && Date.now() < deadline) {
+						await controller.flush()
+						armed = fs.existsSync(readyJson)
+						if (!armed) await new Promise(r => setTimeout(r, 20))
+					}
+				}
+				assert.equal(armed, true, 'watcher never reported the sentinel file')
+				fs.unlinkSync(readyCson)
+				await waitFor(() => !fs.existsSync(readyJson), () => controller.flush())
 
 				// 1. Add a new subdirectory and CSON file
 				const newSubDir = path.join(srcDir, 'extra')
