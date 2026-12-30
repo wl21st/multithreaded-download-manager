@@ -32,7 +32,7 @@ The manager SHALL provide a global maximum for active tasks, defaulting to 10, a
 
 ### Requirement: Use the submitted URL hostname for queue assignment
 
-The manager SHALL group tasks by the normalized hostname of the submitted download URL. It SHALL use exact hostname matching across URL schemes, ports, and paths, and SHALL keep the assignment through redirects and restart. For older tasks with only a stored transfer URL, it SHALL derive the hostname from that URL. An explicit URL edit SHALL determine the hostname for future admission.
+The manager SHALL group tasks by the normalized hostname of the submitted download URL. It SHALL use exact hostname matching across URL schemes, ports, and paths, and SHALL keep the assignment through redirects and restart. Hostname grouping SHALL NOT rewrite the submitted or effective transfer URL. Repeated-query normalization remains a duplicate-admission concern separate from queue assignment. For older tasks with only a stored transfer URL, it SHALL derive the hostname from that URL. An explicit URL edit SHALL determine the hostname for future admission.
 
 #### Scenario: Related hostname variants
 

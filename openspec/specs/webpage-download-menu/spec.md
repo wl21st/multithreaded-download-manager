@@ -168,13 +168,18 @@ Without a selection context, the top-level entry and submenu download actions MU
 - **THEN** download action entries are disabled on display and no download task or request is created on click
 
 ### Requirement: Restore click-mutated link href after extension navigation cancellation
-When the extension cancels browser navigation for a clicked webpage link—via a click-download shortcut or download monitoring on any platform—it SHALL submit the post-click URL, restore the anchor's `href` attribute to its pre-gesture value generically for any mutation, and log a credential-safe warning. It MUST NOT alter `href` when navigation is not cancelled by the extension or when a page handler cancels the click.
+When the extension cancels browser navigation for a clicked webpage link—via a click-download shortcut or download monitoring on any platform—it SHALL submit the post-click URL, restore the anchor's `href` attribute to its pre-gesture value generically for any mutation, and log a credential-safe warning. It MUST NOT alter `href` when navigation is not cancelled by the extension or when a page handler cancels the click. Restoring the DOM attribute is separate from the admitted request: the captured post-click URL MUST remain unnormalized for downloading and retry, even if its comparison key is normalized for deduplication.
 
 #### Scenario: Repeat plain left-click on a link whose click handler appends any query parameter
 - **GIVEN** silent download on plain left-click is enabled and a webpage link's click handler appends a query suffix (such as `?click=1` or `?submit=1`) to its `href`
 - **WHEN** the user plain-clicks the link a first time and then clicks the same link a second time
 - **THEN** the first click submits the post-click URL with a single suffix, synchronously restores the link's `href` to its pre-click value, and logs a warning without URL credentials
 - **AND** the second click submits the same single-suffix URL, is detected as a duplicate, and creates no additional task
+
+#### Scenario: The captured post-click URL contains repeated query suffixes
+- **WHEN** an intercepted link already has a compounded post-click URL and the submission is accepted or deliberately retried
+- **THEN** the download or retry uses that captured URL without collapsing its query suffixes
+- **AND** any repeated-query normalization is confined to duplicate-matching keys
 
 #### Scenario: Rapid double-click before background admission finishes
 - **GIVEN** silent download on plain left-click is enabled and a webpage link's click handler mutates `href` on click

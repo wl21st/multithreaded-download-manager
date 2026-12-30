@@ -107,7 +107,7 @@ When task creation fails, the manager SHALL leave a way to complete the download
 #### Scenario: An add dialog submission contains failures
 
 - **WHEN** task creation fails for any entries in an add dialog submission
-- **THEN** the dialog stays open, shows which entries failed, and offers to retry only those entries with their original options and batch positions
+- **THEN** the dialog stays open, shows which entries failed, and offers to retry only those entries with their original submitted URLs, options, and batch positions; a duplicate-matching key MUST NOT replace a request URL
 
 ### Requirement: Keep skipped Firefox imports intact
 
@@ -119,13 +119,13 @@ The manager SHALL apply Firefox import cleanup only to items accepted as new tas
 - **THEN** the source Firefox download continues in its existing state and its history entry is retained
 
 ### Requirement: Preserve the original incoming URL in both queue and history DB
-Whether normalization is enabled or disabled, admission, monitoring, and task editing SHALL NOT rewrite the incoming URL. Queued tasks SHALL persist it in `TaskData.submittedUrl`, initialize `TaskData.url` to it for downloads (and pause/resume before redirect), and history DB rows SHALL persist it in `DownloadHistoryEntry.url` and raw `urlKey`.
+Whether normalization is enabled or disabled, admission, monitoring, and task editing SHALL NOT rewrite the incoming URL. Queued tasks SHALL persist it in `TaskData.submittedUrl`, initialize `TaskData.url` to it for downloads, retries, and pause/resume before a redirect, and history DB rows SHALL persist it in `DownloadHistoryEntry.url` and derive the raw `urlKey` separately. A real HTTP redirect MAY update the effective transfer URL in `TaskData.url`; subsequent requests to that destination SHALL use the unnormalized effective URL, while `submittedUrl` preserves the original. An explicit URL edit may replace the submitted URL. Duplicate-matching keys, including normalized keys for submitted and final URLs, MUST NOT be used as download or retry targets.
 
 #### Scenario: Download and pause/resume use the original incoming URL when normalization is enabled
 - **GIVEN** normalization is enabled
 - **WHEN** `https://a.com/dl?click=1?click=1` is admitted for download
 - **THEN** the queued task stores `submittedUrl` as `https://a.com/dl?click=1?click=1` and initializes `url` to `https://a.com/dl?click=1?click=1`
-- **AND** the download request (and pause/resume before any redirect) uses `https://a.com/dl?click=1?click=1`
+- **AND** the download request (and retry or pause/resume before any redirect) uses `https://a.com/dl?click=1?click=1`
 - **AND** its history DB record stores `url` as `https://a.com/dl?click=1?click=1` and `urlKey` as the raw key for `https://a.com/dl?click=1?click=1`
 - **AND** its history DB record stores `normalizedUrlKey` as the normalized key for `https://a.com/dl?click=1`
 
@@ -133,8 +133,15 @@ Whether normalization is enabled or disabled, admission, monitoring, and task ed
 - **GIVEN** normalization is disabled
 - **WHEN** `https://a.com/dl?click=1?click=1` is admitted for download
 - **THEN** the queued task stores `submittedUrl` as `https://a.com/dl?click=1?click=1` and initializes `url` to `https://a.com/dl?click=1?click=1`
-- **AND** the download request (and pause/resume before any redirect) uses `https://a.com/dl?click=1?click=1`
+- **AND** the download request (and retry or pause/resume before any redirect) uses `https://a.com/dl?click=1?click=1`
 - **AND** its history DB record stores `url` as `https://a.com/dl?click=1?click=1` and `urlKey` as the raw key for `https://a.com/dl?click=1?click=1`
+
+#### Scenario: A retry follows an actual HTTP redirect
+- **GIVEN** a task was submitted with `https://a.com/dl?click=1?click=1` and actually redirected to `https://cdn.a.com/f?token=x?token=x`
+- **WHEN** the task retries or resumes a network request to the effective destination
+- **THEN** the request uses the unnormalized effective URL, including both token suffixes
+- **AND** the originally submitted URL remains stored separately
+- **AND** normalization, if enabled, affects only the keys compared for duplicate admission
 
 ### Requirement: Compare normalized URL keys on both sides when normalization is enabled
 While repeated-query normalization is enabled, duplicate admission SHALL compare the normalized incoming URL with the normalized keys of retained tasks and persistent history (submitted and final URLs) by exact equality. This SHALL include records saved before this behavior existed, while normalization was disabled, or through history import. Incoming and stored task and history URLs SHALL NOT be rewritten.
@@ -267,7 +274,7 @@ The manager SHALL provide explicit, non-persistent history override controls (ne
 - **AND** no history-override notification is issued
 
 ### Requirement: Repeated-query normalization can be turned off in General options
-Users SHALL be able to enable or disable repeated-query normalization in General options. The setting SHALL control only duplicate matching. It SHALL NOT change the incoming URL used for downloading or the URL stored on tasks and history rows.
+Users SHALL be able to enable or disable repeated-query normalization in General options. The setting SHALL control only duplicate matching. It SHALL NOT change the incoming or effective URL used for downloads, retries, or resume, or the URL stored on tasks and history rows.
 
 #### Scenario: Disabling normalization in General options
 - **WHEN** the user disables repeated-query normalization in General options
@@ -306,7 +313,7 @@ A duplicate result SHALL list every distinct blocker found: each matching retain
 
 ### Requirement: Users can proceed with a skipped entry
 
-An Add, Create, or opened Monitor dialog SHALL stay open after a duplicate skip and list each skipped entry with its reasons and one **Download anyway** action. The action SHALL bypass only duplicate checks for that entry on that attempt. It SHALL preserve the original options, start mode, and batch position and SHALL NOT affect earlier tasks or reservations or apply to other entries.
+An Add, Create, or opened Monitor dialog SHALL stay open after a duplicate skip and list each skipped entry with its reasons and one **Download anyway** action. The action SHALL bypass only duplicate checks for that entry on that attempt. It SHALL preserve the original submitted URL, options, start mode, and batch position and SHALL NOT affect earlier tasks or reservations or apply to other entries.
 
 #### Scenario: Every submitted entry is skipped
 
@@ -316,7 +323,7 @@ An Add, Create, or opened Monitor dialog SHALL stay open after a duplicate skip 
 #### Scenario: Download anyway proceeds despite multiple blockers
 
 - **WHEN** the user chooses **Download anyway** for an entry matching a paused task and download history
-- **THEN** the manager resubmits only that entry with its original options and batch position
+- **THEN** the manager resubmits only that entry with its original submitted URL, options, and batch position
 - **AND** it leaves the existing paused task and other listed entries alone
 
 #### Scenario: Download anyway proceeds during a pending submission

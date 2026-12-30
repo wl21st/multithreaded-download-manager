@@ -17,8 +17,8 @@ This draft records findings for further study. Design, requirements, and impleme
 
 ### Behavior to Preserve
 
-- Keep [PR #19](https://github.com/wl21st/multithreaded-download-manager/pull/19)'s link restoration and default-enabled repair of repeated trailing suffixes, including its off switch. Ordinary deduplication continues to preserve query order and repeated parameters.
-- Keep the final GET as the identity for monitored form downloads so one form can produce distinct files. The existing Shift-click history override covers deliberate re-downloads in the intended workflow.
+- Keep [PR #19](https://github.com/wl21st/multithreaded-download-manager/pull/19)'s DOM link restoration, but preserve the superseding [PR #22](https://github.com/wl21st/multithreaded-download-manager/pull/22) rule: original submitted URLs and unnormalized effective redirect URLs are used for downloads and retries and stored separately. The default-enabled repeated-query option normalizes duplicate-matching keys on both sides only; its off switch selects raw keys. Preserve query order and non-identical or ordinary ampersand-delimited repeated parameters.
+- Keep the final GET as the identity for monitored form downloads so one form can produce distinct files. The existing explicit history override covers deliberate re-downloads in the intended workflow without rewriting the submitted URL.
 
 ### Questions for Further Study
 
@@ -37,4 +37,4 @@ None identified.
 
 ## Impact
 
-Potential areas for study are task admission, transfer startup, and the submitted and effective URL fields in download history. This proposal captures source findings and public implementation comparisons. Live behavior for two concurrently admitted aliases has yet to be verified.
+Potential areas for study are task admission, transfer startup, and the submitted and effective URL fields in download history. Any new identity rule must be comparison-only and must not replace or rewrite a network request or persisted URL. This proposal captures source findings and public implementation comparisons. Live behavior for two concurrently admitted aliases has yet to be verified.

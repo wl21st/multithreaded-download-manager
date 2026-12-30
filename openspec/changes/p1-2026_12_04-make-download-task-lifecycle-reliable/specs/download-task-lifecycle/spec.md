@@ -6,6 +6,16 @@ Keep each download's task state consistent with its active operations and its st
 
 ## ADDED Requirements
 
+### Requirement: Preserve transfer URLs across retry and recovery
+
+Retries and resumed network operations SHALL use the original submitted URL before a real redirect or the unnormalized effective URL after a redirect, as specified by `download-url-admission`. The submitted URL SHALL remain persisted separately. Repeated-query-normalized duplicate keys MUST NOT be used as transfer or recovery targets.
+
+#### Scenario: Retry or restore a task with a compounded URL
+
+- **WHEN** a failed or interrupted task with repeated query suffixes needs another network request
+- **THEN** that request retains the applicable unnormalized submitted or effective URL
+- **AND** the normalization setting cannot change the requested resource
+
 ### Requirement: Exclusive task operation ownership
 
 Task operations SHALL settle once. Reset, removal, or cancellation SHALL invalidate work belonging to the superseded operation, and cleanup SHALL wait for owned writes to finish or be cancelled.
