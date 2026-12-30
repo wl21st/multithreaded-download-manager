@@ -34,8 +34,10 @@ The manager SHALL persist download history in a `download_history` IndexedDB sto
 
 #### Scenario: Admission checks blocking history via composite indexes
 
-- **WHEN** admission checks whether a URL key has a blocking history record
-- **THEN** it queries the composite URL-key and status indexes, for submitted and final URL keys, for each of `downloaded`, `queued`, `downloading`, and `paused` without scanning all history records
+- **WHEN** admission checks whether a submitted URL matches persistent download history
+- **THEN** it queries the submitted and final URL-key composite indexes for each blocking status (`downloaded`, `queued`, `downloading`, or `paused`) without scanning all history records
+- **AND** it uses `by_urlKey_status` and `by_finalUrlKey_status` for raw matching, or `by_normalizedUrlKey_status` and `by_normalizedFinalUrlKey_status` when repeated-query normalization is enabled
+- **AND** history records matching only `failed` do not block admission
 
 ### Requirement: Provide a History UI with search, filters, and deletion
 
@@ -53,9 +55,10 @@ The manager SHALL provide a panel toolbar button opening a dedicated History pag
 
 #### Scenario: Delete filtered or individual history records
 
-- **WHEN** the user deletes a `downloaded` record from the History UI
+- **WHEN** the user deletes a blocking history record from the History UI
 - **THEN** the record is removed from `download_history`
-- **AND** if no other `downloaded`, `queued`, `downloading`, or `paused` record exists for that URL (and no active task exists), the URL becomes eligible for normal admission again
+- **AND** the URL remains blocked if another matching blocking history record, retained blocking task or completion, or pending submission exists
+- **AND** if no such blockers remain, the URL becomes eligible under the normal duplicate admission checks
 
 ### Requirement: Export filtered download history to CSV
 
@@ -72,9 +75,10 @@ The History UI SHALL provide a CSV import action that parses full exported CSVs 
 
 #### Scenario: Import exported CSV file
 
-- **WHEN** the user imports a previously exported CSV containing `downloaded` and `failed` rows
+- **WHEN** the user imports a previously exported CSV containing `downloaded`, `queued`, `downloading`, `paused`, or `failed` rows
 - **THEN** valid non-duplicate rows are inserted into `download_history` with `imported: true` and `importDate` populated
-- **AND** imported `downloaded`, `queued`, `downloading`, or `paused` rows block future non-override admissions of those URLs while imported `failed` rows remain eligible for re-adding
+- **AND** imported rows that have a blocking status (`downloaded`, `queued`, `downloading`, or `paused`) block future matching submissions unless an applicable duplicate override is supplied
+- **AND** imported `failed` rows do not block re-adding by themselves; other admission checks still apply
 
 #### Scenario: Import minimal URL-only CSV
 
