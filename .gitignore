@@ -17,3 +17,4 @@ typings/generated
 node_modules
 
 .archify
+graphify-out
