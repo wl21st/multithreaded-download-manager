@@ -527,13 +527,13 @@ describe('DirectFile MultithreadedTask lifecycle & backpressure integration', ()
 		const connectedAt = slow.lastTransferTime
 		sendSlow()
 		await waitUntil(() => slow.bufferedBytes > 0)
-		const timer = (task as any).directCoalesceTimer
+		const timer = (task as any).directWritePump.coalesceTimer
 		assert.ok(timer)
 
 		sendFast()
 		const firstChunk = (task as any).firstChunk
 		await waitUntil(() => firstChunk.next.currentSize >= frameSize)
-		if (!firstChunk.currentSize) assert.equal((task as any).directCoalesceTimer, timer)
+		if (!firstChunk.currentSize) assert.equal((task as any).directWritePump.coalesceTimer, timer)
 		assert.ok(slow.lastTransferTime > connectedAt)
 		await waitUntil(() => firstChunk.currentSize === 8 * 1024)
 		// Leave both responses open after their final assigned byte.
