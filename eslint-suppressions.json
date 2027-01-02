@@ -1,17 +1,12 @@
 {
   "src/background/background.ts": {
     "@typescript-eslint/no-floating-promises": {
-      "count": 2
+      "count": 1
     }
   },
   "src/background/chunk-storage.ts": {
     "@typescript-eslint/no-floating-promises": {
       "count": 2
-    }
-  },
-  "src/background/connection.ts": {
-    "@typescript-eslint/no-floating-promises": {
-      "count": 1
     }
   },
   "src/background/init.ts": {
@@ -24,9 +19,6 @@
   },
   "src/background/monitor.ts": {
     "@typescript-eslint/no-floating-promises": {
-      "count": 2
-    },
-    "@typescript-eslint/no-misused-promises": {
       "count": 2
     }
   },
@@ -45,7 +37,7 @@
   },
   "src/background/task.ts": {
     "@typescript-eslint/no-floating-promises": {
-      "count": 4
+      "count": 3
     }
   },
   "src/common/base.ts": {

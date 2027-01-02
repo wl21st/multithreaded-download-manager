@@ -293,7 +293,7 @@ class XTaskElement extends HTMLElement {
 
 	readonly data: Readonly<TaskData> = {} as TaskData
 	readonly progress: TaskProgress = {
-		items: [], currentSize: 0, currentThreads: 0, currentWarnings: 0
+		items: {}, currentSize: 0, currentThreads: 0, currentWarnings: 0
 	}
 
 	update(data: Partial<TaskData>, initialProgress?: TaskProgress) {
@@ -397,7 +397,7 @@ class XTaskElement extends HTMLElement {
 	updateProgress(value: TaskProgress) {
 		if (value.reset)
 			for (const key of Object.keys(this.progress.items))
-				delete this.progress.items[key as any]
+				delete this.progress.items[Number(key)]
 		Object.assign(this.progress.items, value.items)
 		this.drawProgress(value.items, !!value.reset)
 		this.progress.currentSize = value.currentSize
@@ -727,7 +727,7 @@ const taskFilter = filterElements
 
 document.getElementById('clear-completed-tasks')!.addEventListener('click', () => {
 	XTaskElement.getVisible().filter(t => t.data.state === 'completed')
-		.forEach(t => t.action_remove())
+		.forEach(t => void backgroundRemote.callTaskMethod(t.taskId, 'remove'))
 })
 
 document.getElementById('clear-failed-tasks')!.addEventListener('click', () => {
@@ -770,14 +770,20 @@ document.getElementById('open-helper-options')!.addEventListener('click', async 
 })
 
 void async function () {
-	const helperStatus = await backgroundRemote.getHelperStatus()
+	const [helperStatus, storageAvailable, connectionAvailable, warningDismissed] =
+		await Promise.all([
+			backgroundRemote.getHelperStatus(),
+			backgroundRemote.isStorageAvailable(),
+			backgroundRemote.isConnectionAPIAvailable(),
+			remoteSettings.get('firefox75WarningDismissed'),
+		])
 	if (!helperStatus || !helperStatus.available)
 		document.getElementById('native-helper-unavailable')!.hidden = false
-	if (!await backgroundRemote.isStorageAvailable())
+	if (!storageAvailable)
 		document.getElementById('no-storage-access')!.hidden = false
-	if (!await backgroundRemote.isConnectionAPIAvailable())
+	if (!connectionAvailable)
 		document.getElementById('connection-api-unavailable')!.hidden = false
-	if (!await remoteSettings.get('firefox75WarningDismissed'))
+	if (!warningDismissed)
 		document.getElementById('firefox-75-warning')!.hidden = false
 }()
 

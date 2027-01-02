@@ -82,7 +82,7 @@ export abstract class Task<Data extends TaskData = TaskData> {
 			// fix network parameters with incorrect type in v1
 			for (const key of NETWORK_OPTIONS_KEYS) {
 				const value = (data as MultithreadedTaskData)[key]
-				if (typeof data === 'string' && value !== '')
+				if (typeof value === 'string' && value !== '')
 					(data as MultithreadedTaskData)[key] = Number(value)
 			}
 			// fileAccessId is invalid after browser restart; completedFilePath persists on disk.
@@ -426,14 +426,14 @@ export abstract class Task<Data extends TaskData = TaskData> {
 		Task.updateBadge()
 	}
 
-	static async syncInit() {
+	static syncInit() {
 		void taskSyncRemote.init(this.list.map(task => ({
 			id: task.id, data: task.data, progress: task.getProgress()
 		})))
 	}
 
 	static countProgressing() {
-		return [...this.list].filter(
+		return this.list.filter(
 			v => DownloadState.isProgressing(v.data.state)).length
 	}
 
@@ -447,7 +447,7 @@ export abstract class Task<Data extends TaskData = TaskData> {
 		if (!this.allCompletedSoundURL)
 			this.allCompletedSoundURL = fetch('/sounds/completed.ogg')
 				.then(r => r.blob()).then(b => URL.createObjectURL(b))
-		new Audio(await this.allCompletedSoundURL).play()
+		new Audio(await this.allCompletedSoundURL).play().catch(() => { })
 	}
 
 	private static notifyCompleted() {
@@ -465,7 +465,7 @@ export abstract class Task<Data extends TaskData = TaskData> {
 	static getTooltip() {
 		const MAX_ITEMS = 5
 
-		let list = [...this.list].filter(
+		let list = this.list.filter(
 			v => DownloadState.isProgressing(v.data.state))
 		if (!list.length) return null
 		if (!S.newTaskAtTop) list = list.reverse()

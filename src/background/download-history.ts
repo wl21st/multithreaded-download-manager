@@ -39,30 +39,36 @@ interface StoredHistoryEntry extends DownloadHistoryEntry {
 	importedIndex: 0 | 1
 }
 
-function toStoredRecord(
-	input: DownloadHistoryRecordInput,
-): Omit<StoredHistoryEntry, 'id'> {
-	const record: Omit<StoredHistoryEntry, 'id'> = {
-		...input,
-		importedIndex: input.imported ? 1 : 0,
-	}
+function normalizeStoredRecord<T extends Omit<StoredHistoryEntry, 'id'>>(
+	record: T,
+): T {
+	record.importedIndex = record.imported ? 1 : 0
 	record.normalizedUrlKey =
-		input.normalizedUrlKey ||
-		getURLMatchingKey(input.url, { normalizeRepeatedQuery: true }) ||
-		getURLMatchingKey(input.urlKey, { normalizeRepeatedQuery: true }) ||
-		input.urlKey
+		record.normalizedUrlKey ||
+		getURLMatchingKey(record.url, { normalizeRepeatedQuery: true }) ||
+		getURLMatchingKey(record.urlKey, { normalizeRepeatedQuery: true }) ||
+		record.urlKey
 	if (!record.finalUrlKey || record.finalUrlKey === record.urlKey) {
 		delete record.finalUrlKey
 		delete record.finalUrl
 		delete record.normalizedFinalUrlKey
 	} else {
 		record.normalizedFinalUrlKey =
-			input.normalizedFinalUrlKey ||
+			record.normalizedFinalUrlKey ||
 			getURLMatchingKey(record.finalUrl || undefined, { normalizeRepeatedQuery: true }) ||
 			getURLMatchingKey(record.finalUrlKey, { normalizeRepeatedQuery: true }) ||
 			record.finalUrlKey
 	}
 	return record
+}
+
+function toStoredRecord(
+	input: DownloadHistoryRecordInput,
+): Omit<StoredHistoryEntry, 'id'> {
+	return normalizeStoredRecord({
+		...input,
+		importedIndex: input.imported ? 1 : 0,
+	})
 }
 
 function toPublicEntry(stored: StoredHistoryEntry): DownloadHistoryEntry {
@@ -449,28 +455,11 @@ export class DownloadHistoryStore {
 			await idbTransaction(tx)
 			return false
 		}
-		const updated: StoredHistoryEntry = {
+		const updated = normalizeStoredRecord({
 			...existing,
 			...patch,
 			id,
-		}
-		updated.importedIndex = updated.imported ? 1 : 0
-		updated.normalizedUrlKey =
-			updated.normalizedUrlKey ||
-			getURLMatchingKey(updated.url, { normalizeRepeatedQuery: true }) ||
-			getURLMatchingKey(updated.urlKey, { normalizeRepeatedQuery: true }) ||
-			updated.urlKey
-		if (!updated.finalUrlKey || updated.finalUrlKey === updated.urlKey) {
-			delete updated.finalUrlKey
-			delete updated.finalUrl
-			delete updated.normalizedFinalUrlKey
-		} else {
-			updated.normalizedFinalUrlKey =
-				updated.normalizedFinalUrlKey ||
-				getURLMatchingKey(updated.finalUrl || undefined, { normalizeRepeatedQuery: true }) ||
-				getURLMatchingKey(updated.finalUrlKey, { normalizeRepeatedQuery: true }) ||
-				updated.finalUrlKey
-		}
+		})
 		await Promise.all([idbTransaction(tx), idbRequest(store.put(updated))])
 		return true
 	}
@@ -583,16 +572,6 @@ export class DownloadHistoryStore {
 		})())
 	}
 
-	private async computeUrlCounts(store: IDBObjectStore): Promise<Map<string, number>> {
-		const counts = new Map<string, number>()
-		const index = store.index(DOWNLOAD_HISTORY_INDEXES.byUrlKey)
-		for await (const cursor of idbCursorRequest(index.openKeyCursor())) {
-			const key = String(cursor.key)
-			counts.set(key, (counts.get(key) ?? 0) + 1)
-		}
-		return counts
-	}
-
 	async getAllEntries(): Promise<DownloadHistoryEntry[]> {
 		await this.flushPendingWrites()
 		const store = await this.store('readonly')
@@ -656,9 +635,16 @@ export class DownloadHistoryStore {
 				}
 			}
 		} else {
-			const urlCounts = duplicates === 'duplicates' ? await this.computeUrlCounts(store) : undefined
 			const raw = await idbRequest<StoredHistoryEntry[]>(store.getAll())
 			const allEntries = raw.map(toPublicEntry)
+			let urlCounts: Map<string, number> | undefined
+			if (duplicates === 'duplicates') {
+				urlCounts = new Map<string, number>()
+				for (const entry of allEntries) {
+					const key = String(entry.urlKey)
+					urlCounts.set(key, (urlCounts.get(key) ?? 0) + 1)
+				}
+			}
 			matching = applyHistoryFilters(allEntries, query, urlCounts)
 		}
 

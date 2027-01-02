@@ -1201,7 +1201,14 @@ export class MultithreadedTask extends Task<MultithreadedTaskData> {
 		}
 	}
 
-	private async finalizeDirectFile(directStorage: DirectFileChunkStorage, totalSize: number) {
+	private async runWithFilenameFallback<T>(
+		backend: string,
+		execute: (candidate: string) => Promise<T>,
+		options: {
+			isRejection(error: unknown): boolean
+			onUnexpectedError?(error: unknown): never
+		},
+	): Promise<T> {
 		let candidate = this.data.filename || `download-${this.id}`
 		const original = this.data.originalFilename || candidate
 		let fallbackUsed = false
@@ -1216,18 +1223,15 @@ export class MultithreadedTask extends Task<MultithreadedTaskData> {
 			attempted.add(candidate)
 			this.update({ filename: candidate })
 			try {
-				return await directStorage.finalizeToDisk({
-					relativeTargetPath: candidate,
-					expectedTotalSize: totalSize,
-					checksum: this.data.checksum || undefined,
-				})
+				return await execute(candidate)
 			} catch (error: any) {
 				if (this.removed || isAbortError(error)) throw error
-				if (!isNativeHostError(error, 'FILENAME_INVALID') && !isFilenameRejection(error)) {
+				if (!options.isRejection(error)) {
+					if (options.onUnexpectedError) options.onUnexpectedError(error)
 					throw error
 				}
 				const diagnostic = {
-					stage: 'final-export', backend: `direct-disk/${platformOS}`,
+					stage: 'final-export', backend,
 					source: this.data.filenameMetadata?.source || 'template',
 					encoding: this.data.filenameMetadata?.encoding || 'unicode',
 					original: filenameDiagnostic(this.data.filenameMetadata?.name || original),
@@ -1253,21 +1257,24 @@ export class MultithreadedTask extends Task<MultithreadedTaskData> {
 		throw new ReportedError(M.e_filenameRejected)
 	}
 
-	private async exportFile(blobURL: string, saveAs?: boolean) {
-		let candidate = this.data.filename || `download-${this.id}`
-		const original = this.data.originalFilename || candidate
-		let fallbackUsed = false
-		const meaningfulBase = candidate.split('/').pop()!.replace(/\.[^.]*$/, '')
-		if (!hasMeaningfulFilename(meaningfulBase)) {
-			candidate = fallbackFilename(candidate, this.id, platformOS, this.data.filenameMetadata?.fallbackName)
-			fallbackUsed = true
-			this.logger.w(M.i_filenameFallback)
-		}
-		const attempted = new Set<string>()
-		while (!attempted.has(candidate) && attempted.size < 3) {
-			attempted.add(candidate)
-			this.update({ filename: candidate })
-			try {
+	private finalizeDirectFile(directStorage: DirectFileChunkStorage, totalSize: number) {
+		return this.runWithFilenameFallback(
+			`direct-disk/${platformOS}`,
+			candidate => directStorage.finalizeToDisk({
+				relativeTargetPath: candidate,
+				expectedTotalSize: totalSize,
+				checksum: this.data.checksum || undefined,
+			}),
+			{
+				isRejection: error => isNativeHostError(error, 'FILENAME_INVALID') || isFilenameRejection(error),
+			},
+		)
+	}
+
+	private exportFile(blobURL: string, saveAs?: boolean) {
+		return this.runWithFilenameFallback(
+			`firefox-downloads/${platformOS}`,
+			async candidate => {
 				const id = (await browser.downloads.download({ url: blobURL,
 					filename: candidate, saveAs, conflictAction: 'uniquify' }))!
 				if (this.removed) {
@@ -1278,37 +1285,15 @@ export class MultithreadedTask extends Task<MultithreadedTaskData> {
 				try { await browserDownloadResult(id) }
 				finally { this.activeBrowserDownloadId = undefined }
 				return id
-			} catch (error: any) {
-				if (this.removed || isAbortError(error)) throw error
-				if (!isFilenameRejection(error)) {
+			},
+			{
+				isRejection: error => isFilenameRejection(error),
+				onUnexpectedError: () => {
 					// Raw browser errors can contain URLs or credentials; do not log them.
 					throw new ReportedError(M.e_saveRetained)
-				}
-				const diagnostic = {
-					stage: 'final-export', backend: `firefox-downloads/${platformOS}`,
-					source: this.data.filenameMetadata?.source || 'template',
-					encoding: this.data.filenameMetadata?.encoding || 'unicode',
-					original: filenameDiagnostic(this.data.filenameMetadata?.name || original),
-					rejected: filenameDiagnostic(candidate), attempt: attempted.size,
-				}
-				const repaired = sanitizeFilenamePath(original, platformOS)
-				const useRepair = !fallbackUsed && !attempted.has(repaired)
-				if (fallbackUsed || attempted.size >= 3)
-					throw new ReportedError(M.e_filenameRejected, JSON.stringify(diagnostic))
-				let next = repaired
-				if (!useRepair) {
-					next = fallbackFilename(candidate, this.id, platformOS, this.data.filenameMetadata?.fallbackName)
-					if (attempted.has(next)) next = fallbackFilename(candidate, this.id, platformOS)
-					fallbackUsed = true
-				}
-				if (attempted.has(next))
-					throw new ReportedError(M.e_filenameRejected, JSON.stringify(diagnostic))
-				this.logger.w(useRepair ? M.i_filenameRepair : M.i_filenameFallback,
-					{ ...diagnostic, repair: filenameDiagnostic(next) })
-				candidate = next
-			}
-		}
-		throw new ReportedError(M.e_filenameRejected)
+				},
+			},
+		)
 	}
 
 	async getChecksum(length: number) {
