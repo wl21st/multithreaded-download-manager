@@ -823,4 +823,97 @@ describe('src/background/download-history.ts (DownloadHistoryStore)', () => {
 		await store.markIncompleteRemovedAsFailed(999999, 'paused')
 		assert.equal(await store.getEntry(999999), undefined)
 	})
+
+	it('findBlockingHistoryMatchesBatch deduplicates keys, uses one flush and one readonly transaction, and matches single lookups', async () => {
+		const base = {
+			host: 'batch.example', filename: 'file.bin', totalSize: null,
+			createdDate: '2026-12-20T00:00:00.000Z', updatedDate: '2026-12-20T00:00:00.000Z',
+			completedDate: null, referrer: null, imported: false, importDate: null,
+		}
+		const repeatedBase = 'https://batch.example/dl?click=1'
+		const repeatedDup = `${repeatedBase}?click=1`
+		const redirectSubmitted = 'https://batch.example/go'
+		const redirectFinal = 'https://cdn.batch.example/target.bin'
+		const pausedUrl = 'https://batch.example/paused.bin'
+		const failedUrl = 'https://batch.example/failed.bin'
+		const freshUrl = 'https://batch.example/fresh.bin'
+
+		await store.addEntry({
+			...base, urlKey: redirectSubmitted, url: redirectSubmitted, finalUrlKey: redirectFinal, finalUrl: redirectFinal,
+			status: 'downloaded', completedDate: '2026-12-20T00:01:00.000Z',
+		})
+		await store.addEntry({
+			...base, urlKey: repeatedDup, url: repeatedDup, status: 'queued',
+		})
+		const pausedId = await store.addEntry({
+			...base, urlKey: pausedUrl, url: pausedUrl, status: 'paused',
+		})
+		await store.addEntry({
+			...base, urlKey: failedUrl, url: failedUrl, status: 'failed',
+		})
+
+		const db = await (store as unknown as { openDatabase(): Promise<IDBDatabase> }).openDatabase()
+		let readonlyTxCount = 0
+		const originalTransaction = db.transaction.bind(db)
+		db.transaction = ((storeNames: string | Iterable<string>, mode?: IDBTransactionMode, options?: IDBTransactionOptions) => {
+			if (mode === 'readonly') readonlyTxCount++
+			return originalTransaction(storeNames, mode, options)
+		}) as typeof db.transaction
+
+		let flushCount = 0
+		const originalFlush = store.flushPendingWrites.bind(store)
+		store.flushPendingWrites = async () => {
+			flushCount++
+			return originalFlush()
+		}
+
+		try {
+			const groups = [
+				[redirectSubmitted, redirectFinal],
+				[redirectFinal],
+				[repeatedBase],
+				[pausedUrl],
+				[failedUrl],
+				[freshUrl],
+				[],
+			]
+
+			const rawResults = await store.findBlockingHistoryMatchesBatch(groups, { normalized: false })
+			assert.equal(flushCount, 1)
+			assert.equal(readonlyTxCount, 1)
+			assert.deepEqual(rawResults, [
+				{ statuses: ['downloaded'], downloadedKeys: [redirectSubmitted, redirectFinal] },
+				{ statuses: ['downloaded'], downloadedKeys: [redirectFinal] },
+				{ statuses: [], downloadedKeys: [] },
+				{ statuses: ['paused'], downloadedKeys: [] },
+				{ statuses: [], downloadedKeys: [] },
+				{ statuses: [], downloadedKeys: [] },
+				{ statuses: [], downloadedKeys: [] },
+			])
+
+			// Normalized mode matches repeated-query URLs in one more flush + tx
+			const normalizedResults = await store.findBlockingHistoryMatchesBatch(groups, { normalized: true })
+			assert.equal(flushCount, 2)
+			assert.equal(readonlyTxCount, 2)
+			assert.deepEqual(normalizedResults[2], { statuses: ['queued'], downloadedKeys: [] })
+
+			// excludeId excludes only the matching row
+			const excludedResults = await store.findBlockingHistoryMatchesBatch(
+				[[pausedUrl], [redirectFinal]],
+				{ excludeId: pausedId },
+			)
+			assert.deepEqual(excludedResults, [
+				{ statuses: [], downloadedKeys: [] },
+				{ statuses: ['downloaded'], downloadedKeys: [redirectFinal] },
+			])
+			assert.deepEqual(await store.findBlockingHistoryMatchesBatch([]), [])
+			assert.deepEqual(await store.findBlockingHistoryMatchesBatch([[], ['']]), [
+				{ statuses: [], downloadedKeys: [] },
+				{ statuses: [], downloadedKeys: [] },
+			])
+		} finally {
+			db.transaction = originalTransaction
+			store.flushPendingWrites = originalFlush
+		}
+	})
 })

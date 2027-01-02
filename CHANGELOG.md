@@ -10,6 +10,11 @@ Format conventions for build-time parsing (`scripts/release-meta.cjs`):
 - Category headings: `### Added`, `### Changed`, `### Fixed`, `### Removed`
 - Entries: `- Single-line summary of the change`
 -->
+## [3.12.1] - 2027-01-02
+
+### Changed
+- Pipelined download history admission lookups inside a single readonly IndexedDB transaction and batched multi-URL admission checks (`DuplicateUrlGuard.admitBatch`) with key deduplication to reduce lookup overhead.
+
 ## [3.12.0] - 2026-12-26
 
 ### Fixed

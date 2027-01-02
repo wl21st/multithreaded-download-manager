@@ -43,6 +43,10 @@ export interface PersistentHistorySource {
 		urlKeys: readonly string[],
 		options?: HistoryLookupOptions,
 	): Promise<BlockingHistoryMatches>
+	findBlockingMatchesBatch?(
+		keyGroups: readonly (readonly string[])[],
+		options?: HistoryLookupOptions,
+	): Promise<BlockingHistoryMatches[]>
 }
 
 export interface UrlAdmissionOptions {
@@ -242,10 +246,14 @@ export class DuplicateUrlGuard {
 		inFlight: boolean,
 		options?: UrlAdmissionOptions,
 		normalized = this.shouldNormalizeRepeatedQuery(),
+		preloadedHistory?: { matches: BlockingHistoryMatches; failed: boolean },
 	): Promise<AdmissionFacts> {
 		let matches: BlockingHistoryMatches = { statuses: [], downloadedKeys: [] }
 		let historyFailed = false
-		if (keys.length) {
+		if (preloadedHistory) {
+			matches = preloadedHistory.matches
+			historyFailed = preloadedHistory.failed
+		} else if (keys.length) {
 			try {
 				const lookupOptions: HistoryLookupOptions = {
 					normalized,
@@ -274,8 +282,9 @@ export class DuplicateUrlGuard {
 		inFlight: boolean,
 		options?: UrlAdmissionOptions,
 		normalized = this.shouldNormalizeRepeatedQuery(),
+		preloadedHistory?: { matches: BlockingHistoryMatches; failed: boolean },
 	): Promise<UrlAdmissionDecision> {
-		const facts = await this.collectFacts(keys, snapshot, inFlight, options, normalized)
+		const facts = await this.collectFacts(keys, snapshot, inFlight, options, normalized, preloadedHistory)
 		return this.policy.decide({ keys, facts, options })
 	}
 
@@ -314,13 +323,49 @@ export class DuplicateUrlGuard {
 		const normalized = this.shouldNormalizeRepeatedQuery()
 		const snapshot = this.snapshotTransientKeys(options?.excludeTaskId, normalized)
 
-		return Promise.all(items.map(async (item): Promise<R> => {
+		// Reserve all candidate keys synchronously before any await.
+		const prepared = items.map(item => {
 			const keys = this.normalizeCandidateKeys(item, normalized)
 			const inFlight = keys.some(key => this.inFlightKeys.has(key))
 			const reservedKeys = inFlight && !options?.overrideDuplicates ? [] : keys
 			this.reserve(reservedKeys)
+			return { item, keys, inFlight, reservedKeys }
+		})
+
+		let batchHistoryPromise: Promise<{ matches: BlockingHistoryMatches[]; failed: boolean }> | undefined
+		if (this.historySource.findBlockingMatchesBatch && prepared.some(entry => entry.keys.length > 0)) {
+			const lookupOptions: HistoryLookupOptions = {
+				normalized,
+				...(options?.excludeHistoryId !== undefined
+					? { excludeHistoryId: options.excludeHistoryId }
+					: {}),
+			}
+			const batchLookup = this.historySource.findBlockingMatchesBatch.bind(this.historySource)
+			batchHistoryPromise = (async () => {
+				try {
+					const matches = await batchLookup(prepared.map(entry => entry.keys), lookupOptions)
+					return { matches, failed: false }
+				} catch (error) {
+					this.onHistoryError?.(error)
+					return { matches: [], failed: true }
+				}
+			})()
+		}
+
+		return Promise.all(prepared.map(async ({ item, keys, inFlight, reservedKeys }, index): Promise<R> => {
 			try {
-				const decision = await this.evaluate(keys, snapshot, inFlight, options, normalized)
+				let preloaded: { matches: BlockingHistoryMatches; failed: boolean } | undefined
+				if (batchHistoryPromise) {
+					if (keys.length) {
+						const batchResult = await batchHistoryPromise
+						preloaded = batchResult.failed
+							? { matches: { statuses: [], downloadedKeys: [] }, failed: true }
+							: { matches: batchResult.matches[index] ?? { statuses: [], downloadedKeys: [] }, failed: false }
+					} else {
+						preloaded = { matches: { statuses: [], downloadedKeys: [] }, failed: false }
+					}
+				}
+				const decision = await this.evaluate(keys, snapshot, inFlight, options, normalized, preloaded)
 				if (!decision.allowed) {
 					return handlers.onDuplicate(item, decision)
 				}

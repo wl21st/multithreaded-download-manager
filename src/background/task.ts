@@ -52,6 +52,13 @@ export abstract class Task<Data extends TaskData = TaskData> {
 					...(options?.normalized !== undefined ? { normalized: options.normalized } : {}),
 				},
 			),
+			findBlockingMatchesBatch: (urlKeyGroups, options) => DownloadHistory.findBlockingHistoryMatchesBatch(
+				urlKeyGroups,
+				{
+					...(options?.excludeHistoryId !== undefined ? { excludeId: options.excludeHistoryId } : {}),
+					...(options?.normalized !== undefined ? { normalized: options.normalized } : {}),
+				},
+			),
 		},
 		error => console.error('Failed to query download history; falling back to retained tasks:', error),
 		{
