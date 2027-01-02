@@ -769,23 +769,22 @@ document.getElementById('open-helper-options')!.addEventListener('click', async 
 	if (!await browser.tabs.getCurrent()) window.close()
 })
 
-void async function () {
-	const [helperStatus, storageAvailable, connectionAvailable, warningDismissed] =
-		await Promise.all([
-			backgroundRemote.getHelperStatus(),
-			backgroundRemote.isStorageAvailable(),
-			backgroundRemote.isConnectionAPIAvailable(),
-			remoteSettings.get('firefox75WarningDismissed'),
-		])
+void backgroundRemote.getHelperStatus().then(helperStatus => {
 	if (!helperStatus || !helperStatus.available)
 		document.getElementById('native-helper-unavailable')!.hidden = false
+}).catch(() => { })
+void backgroundRemote.isStorageAvailable().then(storageAvailable => {
 	if (!storageAvailable)
 		document.getElementById('no-storage-access')!.hidden = false
+}).catch(() => { })
+void backgroundRemote.isConnectionAPIAvailable().then(connectionAvailable => {
 	if (!connectionAvailable)
 		document.getElementById('connection-api-unavailable')!.hidden = false
+}).catch(() => { })
+void remoteSettings.get('firefox75WarningDismissed').then(warningDismissed => {
 	if (!warningDismissed)
 		document.getElementById('firefox-75-warning')!.hidden = false
-}()
+}).catch(() => { })
 
 let filenameSearchMenuItems:
 	import('../background/filename-search').FilenameSearchMenuItem[] = []

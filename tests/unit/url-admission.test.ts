@@ -671,6 +671,32 @@ describe('src/common/url-admission.ts (DuplicateUrlGuard standalone)', () => {
 		assert.deepEqual(errorOutcomes, ['task:downloading', 'retained-completion', 'created'])
 		assert.equal(errors.length, 1)
 	})
+
+	it('releases earlier reservations when admitBatch throws during synchronous preparation', async () => {
+		const { guard } = createInMemoryGuard()
+		const firstUrl = 'https://example.com/first.bin'
+		const failingCandidate: UrlAdmissionCandidate = {
+			get url(): string {
+				throw new Error('bad candidate url')
+			},
+		}
+
+		await assert.rejects(
+			() => guard.admitBatch(
+				[{ url: firstUrl }, failingCandidate],
+				{
+					create: async () => 'created',
+					onDuplicate: () => 'duplicate',
+					onError: () => 'error',
+				},
+			),
+			/bad candidate url/,
+		)
+
+		assert.equal(guard.hasTransientConflict({ url: firstUrl }), false)
+		const decision = await guard.checkCandidate({ url: firstUrl })
+		assert.equal(decision.allowed, true)
+	})
 })
 
 describe('AdmissionPolicy (stateless, reused across decisions)', () => {

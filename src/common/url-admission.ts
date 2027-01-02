@@ -324,13 +324,19 @@ export class DuplicateUrlGuard {
 		const snapshot = this.snapshotTransientKeys(options?.excludeTaskId, normalized)
 
 		// Reserve all candidate keys synchronously before any await.
-		const prepared = items.map(item => {
-			const keys = this.normalizeCandidateKeys(item, normalized)
-			const inFlight = keys.some(key => this.inFlightKeys.has(key))
-			const reservedKeys = inFlight && !options?.overrideDuplicates ? [] : keys
-			this.reserve(reservedKeys)
-			return { item, keys, inFlight, reservedKeys }
-		})
+		const prepared: Array<{ item: T; keys: string[]; inFlight: boolean; reservedKeys: string[] }> = []
+		try {
+			for (const item of items) {
+				const keys = this.normalizeCandidateKeys(item, normalized)
+				const inFlight = keys.some(key => this.inFlightKeys.has(key))
+				const reservedKeys = inFlight && !options?.overrideDuplicates ? [] : keys
+				this.reserve(reservedKeys)
+				prepared.push({ item, keys, inFlight, reservedKeys })
+			}
+		} catch (error) {
+			for (const entry of prepared) this.release(entry.reservedKeys)
+			throw error
+		}
 
 		let batchHistoryPromise: Promise<{ matches: BlockingHistoryMatches[]; failed: boolean }> | undefined
 		if (this.historySource.findBlockingMatchesBatch && prepared.some(entry => entry.keys.length > 0)) {

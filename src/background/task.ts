@@ -447,7 +447,16 @@ export abstract class Task<Data extends TaskData = TaskData> {
 		if (!this.allCompletedSoundURL)
 			this.allCompletedSoundURL = fetch('/sounds/completed.ogg')
 				.then(r => r.blob()).then(b => URL.createObjectURL(b))
-		new Audio(await this.allCompletedSoundURL).play().catch(() => { })
+		const soundURLPromise = this.allCompletedSoundURL
+		let soundURL: string
+		try {
+			soundURL = await soundURLPromise
+		} catch {
+			if (this.allCompletedSoundURL === soundURLPromise)
+				this.allCompletedSoundURL = undefined
+			return
+		}
+		new Audio(soundURL).play().catch(() => { })
 	}
 
 	private static notifyCompleted() {
