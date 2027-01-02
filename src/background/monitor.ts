@@ -34,7 +34,7 @@ export function isContentTypeIncluded(type: string) {
 
 // Note: do not use another browser.runtime.onConnect in background page
 const portListeners = new Map<string, (port: browser.runtime.Port) => void>()
-browser.runtime.onConnect.addListener(async port => {
+browser.runtime.onConnect.addListener(port => {
 	const listener = portListeners.get(port.name)
 	if (!listener) return
 	portListeners.delete(port.name)
@@ -237,7 +237,7 @@ export function monitorDownloadListener({
 
 		const result = new Promise<BlockingResponse>(resolve => {
 			let timeoutId: ReturnType<typeof setTimeout> | undefined
-			portListeners.set(portName, async port => {
+			portListeners.set(portName, port => {
 				if (timeoutId !== undefined) clearTimeout(timeoutId)
 				// Bug 1392067 fixed in Firefox 61 (onDisconnect not fired on close)
 				port.onDisconnect.addListener(() => resolve({ cancel: true }))

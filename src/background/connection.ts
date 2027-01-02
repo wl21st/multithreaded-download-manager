@@ -254,6 +254,7 @@ const connectionRequestFilter: browser.webRequest.RequestFilter = {
 }
 
 browser.webRequest.onBeforeSendHeaders.addListener(details => {
+	if (!connectionInitIdMap.size) return {}
 	for (const header of details.requestHeaders!) {
 		if (header.name.toLowerCase() === connectionHeader) {
 			const initId = Number(header.value)
@@ -271,7 +272,7 @@ function onRequestStopped(details: OnCompletedDetails | OnErrorOccurredDetails) 
 	const connection = connectionRequestIdMap.get(details.requestId)
 	if (!connection) return
 	connectionRequestIdMap.delete(details.requestId)
-	connection.onStopped(details)
+	connection.onStopped(details).catch(error => console.error(error))
 }
 browser.webRequest.onErrorOccurred.addListener(onRequestStopped, connectionRequestFilter)
 browser.webRequest.onCompleted.addListener(onRequestStopped, connectionRequestFilter)
@@ -356,10 +357,18 @@ export class StreamFilterConnection extends Connection {
 			// Possible but unlikely to get data before this.info resolves.
 			this.enqueuePendingData(new Uint8Array(data))
 		}
-		filter.onstop = filter.onerror = e => {
-			console.warn(e); this.done = true; this.filter = undefined
+		const finishFilter = () => {
+			this.done = true; this.filter = undefined
 			if (this.onDataAvailable) this.onDataAvailable()
 			try { filter.close() } catch { }
+		}
+		filter.onstop = e => {
+			if (filter.error) console.warn(e)
+			finishFilter()
+		}
+		filter.onerror = e => {
+			console.warn(e)
+			finishFilter()
 		}
 		if (this.paused) this.onPauseChanged(true)
 		return result

@@ -567,6 +567,136 @@ describe('src/common/url-admission.ts (DuplicateUrlGuard standalone)', () => {
 		assert.deepEqual(await override, ['created'])
 		assert.equal(guard.hasTransientConflict({ url }), false)
 	})
+
+	it('uses findBlockingMatchesBatch once per admitBatch, propagates excludeHistoryId, falls back when omitted, and degrades on error', async () => {
+		const downloadedUrl = 'https://cdn.example/downloaded.bin'
+		const pausedUrl = 'https://cdn.example/paused.bin'
+		const liveUrl = 'https://cdn.example/live.bin'
+		const completedUrl = 'https://cdn.example/completed.bin'
+		const freshUrl = 'https://cdn.example/fresh.bin'
+
+		const tasks: TransientTaskRecord[] = [
+			{ id: 1, url: liveUrl, state: 'downloading' },
+			{ id: 2, url: completedUrl, state: 'completed', historyUnpersisted: false },
+		]
+		const history = new Map<string, { id: number; status: HistoryRecordStatus }[]>([
+			[downloadedUrl, [{ id: 10, status: 'downloaded' }]],
+			[pausedUrl, [{ id: 20, status: 'paused' }]],
+		])
+
+		const singleCalls: (readonly string[])[] = []
+		const batchCalls: { groups: readonly (readonly string[])[]; excludeHistoryId?: number; normalized?: boolean }[] = []
+		const batchSource: PersistentHistorySource = {
+			async findBlockingMatches(urlKeys) {
+				singleCalls.push(urlKeys)
+				return { statuses: [], downloadedKeys: [] }
+			},
+			async findBlockingMatchesBatch(keyGroups, lookupOpts) {
+				batchCalls.push({
+					groups: keyGroups.map(group => [...group]),
+					excludeHistoryId: lookupOpts?.excludeHistoryId,
+					normalized: lookupOpts?.normalized,
+				})
+				return keyGroups.map(group => {
+					const statuses = new Set<HistoryRecordStatus>()
+					const downloadedKeys = new Set<string>()
+					for (const key of group) {
+						for (const row of history.get(key) ?? []) {
+							if (lookupOpts?.excludeHistoryId !== undefined && row.id === lookupOpts.excludeHistoryId) continue
+							statuses.add(row.status)
+							if (row.status === 'downloaded') downloadedKeys.add(key)
+						}
+					}
+					return { statuses: [...statuses], downloadedKeys: [...downloadedKeys] }
+				})
+			},
+		}
+
+		const batchGuard = new DuplicateUrlGuard({ getTasks: () => tasks }, batchSource)
+		const handlers = {
+			create: async () => 'created',
+			onDuplicate: (_item: UrlAdmissionCandidate, decision: Extract<UrlAdmissionDecision, { allowed: false }>) =>
+				decision.reasons.map(r => r.kind === 'task' ? `task:${r.state}` : r.kind === 'history' ? `history:${r.status}` : r.kind).join(','),
+			onError: () => 'error',
+		}
+
+		const outcomes = await batchGuard.admitBatch(
+			[{ url: downloadedUrl }, { url: pausedUrl }, { url: liveUrl }, { url: freshUrl }],
+			handlers,
+			{ excludeHistoryId: 20 },
+		)
+		assert.deepEqual(outcomes, ['history:downloaded', 'created', 'task:downloading', 'created'])
+		assert.equal(singleCalls.length, 0)
+		assert.equal(batchCalls.length, 1)
+		assert.equal(batchCalls[0].excludeHistoryId, 20)
+		assert.equal(batchCalls[0].normalized, false)
+
+		// Fallback when findBlockingMatchesBatch is omitted
+		const fallbackLookups: number[] = []
+		const fallbackGuard = new DuplicateUrlGuard(
+			{ getTasks: () => tasks },
+			{
+				async findBlockingMatches(urlKeys) {
+					fallbackLookups.push(urlKeys.length)
+					const statuses: HistoryRecordStatus[] = urlKeys.includes(downloadedUrl) ? ['downloaded'] : []
+					return { statuses, downloadedKeys: statuses.length ? [downloadedUrl] : [] }
+				},
+			},
+		)
+		const fallbackOutcomes = await fallbackGuard.admitBatch(
+			[{ url: downloadedUrl }, { url: freshUrl }],
+			handlers,
+		)
+		assert.deepEqual(fallbackOutcomes, ['history:downloaded', 'created'])
+		assert.equal(fallbackLookups.length, 2)
+
+		// Batch error reports once and falls back to live-task & completed-fallback checks per entry
+		const errors: unknown[] = []
+		const errorGuard = new DuplicateUrlGuard(
+			{ getTasks: () => tasks },
+			{
+				async findBlockingMatches() {
+					return assert.fail('should not call single lookup when batch lookup exists')
+				},
+				async findBlockingMatchesBatch() {
+					throw new Error('batch IDB failure')
+				},
+			},
+			err => errors.push(err),
+		)
+		const errorOutcomes = await errorGuard.admitBatch(
+			[{ url: liveUrl }, { url: completedUrl }, { url: freshUrl }],
+			handlers,
+		)
+		assert.deepEqual(errorOutcomes, ['task:downloading', 'retained-completion', 'created'])
+		assert.equal(errors.length, 1)
+	})
+
+	it('releases earlier reservations when admitBatch throws during synchronous preparation', async () => {
+		const { guard } = createInMemoryGuard()
+		const firstUrl = 'https://example.com/first.bin'
+		const failingCandidate: UrlAdmissionCandidate = {
+			get url(): string {
+				throw new Error('bad candidate url')
+			},
+		}
+
+		await assert.rejects(
+			() => guard.admitBatch(
+				[{ url: firstUrl }, failingCandidate],
+				{
+					create: async () => 'created',
+					onDuplicate: () => 'duplicate',
+					onError: () => 'error',
+				},
+			),
+			/bad candidate url/,
+		)
+
+		assert.equal(guard.hasTransientConflict({ url: firstUrl }), false)
+		const decision = await guard.checkCandidate({ url: firstUrl })
+		assert.equal(decision.allowed, true)
+	})
 })
 
 describe('AdmissionPolicy (stateless, reused across decisions)', () => {

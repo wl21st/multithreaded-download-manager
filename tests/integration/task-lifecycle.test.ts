@@ -140,9 +140,7 @@ describe('Task & MultithreadedTask lifecycle integration', () => {
 		assert.equal(migrated.data.canResume, true)
 		assert.equal(migrated.data.fileAccessId, undefined)
 		assert.equal((migrated.data as MultithreadedTaskData).storageAPI, 'MutableFile')
-		// Characterizes pre-existing migration defect in src/background/task.ts:41 (`typeof data === 'string'`):
-		// string network option `'4'` is not coerced to number `4` during load.
-		assert.equal((migrated.data as any).maxThreads, '4')
+		assert.equal((migrated.data as any).maxThreads, 4)
 		const migratedHistoryId = migrated.data.historyId!
 		migrated.remove()
 		await new Promise(r => setTimeout(r, 20))

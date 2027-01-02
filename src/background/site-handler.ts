@@ -32,12 +32,17 @@ export class SiteHandlerInvoker {
 		try {
 			let suffix = '.' + new URL(url).hostname.toLowerCase() + '.'
 			for (; suffix; suffix = suffix.replace(/.[^.]*/, '')) {
-				const hander = siteHandlerMap.get(suffix)
-				if (!hander) continue
+				const handler = siteHandlerMap.get(suffix)
+				if (!handler) continue
 
 				const controller = this.lastController = new AbortController()
-				setTimeout(() => controller.abort(), 10000)
-				return hander(url, controller.signal)
+				const timer = setTimeout(() => controller.abort(), 10000)
+				try {
+					return handler(url, controller.signal).finally(() => clearTimeout(timer))
+				} catch (error) {
+					clearTimeout(timer)
+					throw error
+				}
 			}
 		} catch { }
 		return undefined

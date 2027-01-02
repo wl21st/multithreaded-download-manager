@@ -10,6 +10,18 @@ Format conventions for build-time parsing (`scripts/release-meta.cjs`):
 - Category headings: `### Added`, `### Changed`, `### Fixed`, `### Removed`
 - Entries: `- Single-line summary of the change`
 -->
+## [3.12.1] - 2027-01-02
+
+### Changed
+- Pipelined download history admission lookups inside a single readonly IndexedDB transaction and batched multi-URL admission checks (`DuplicateUrlGuard.admitBatch`) with key deduplication to reduce lookup overhead.
+- Added an early empty-map guard to `onBeforeSendHeaders`, batched panel startup IPC checks with `Promise.all`, and tallied duplicate history URL counts from the rows already loaded by `store.getAll()`.
+- Deduplicated filename fallback handling (`runWithFilenameFallback`), download history record normalization (`normalizeStoredRecord`), and removed unnecessary `async` callbacks, redundant `[...this.list]` copies, and `progress.items` typing mismatch.
+
+### Fixed
+- Coerced legacy v1 string-typed network parameters to numbers on startup (`typeof value === 'string'`).
+- Cleared the 10 s abort timer in `SiteHandlerInvoker.invoke` when the handler settles, caught `connection.onStopped` rejections, and separated `StreamFilter.onstop` from `onerror` to avoid false-positive warnings on normal stream completion.
+- Handled `new Audio(...).play()` rejections in `Task.playAllCompletedSound` and aligned `#clear-completed-tasks` with `#clear-failed-tasks`.
+
 ## [3.12.0] - 2026-12-26
 
 ### Fixed
